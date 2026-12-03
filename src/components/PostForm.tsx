@@ -2,6 +2,11 @@ import React, { useState, useRef, useEffect } from 'react';
 import { pool, DEFAULT_RELAYS } from '../lib/nostr';
 import { EmojiPicker } from './EmojiPicker';
 import { nip19 } from 'nostr-tools';
+import {
+  loadMediaCompressionSettings,
+  compressImageFile,
+  compressVideoFile,
+} from '../lib/mediaCompression';
 
 interface PostFormProps {
   isOpen: boolean;
@@ -198,9 +203,9 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
     }, 0);
   };
 
-  // 共通の画像アップロード処理（nostr.build / NIP-98認証対応）
+  // 共通の画像・動画アップロード処理（nostr.build / NIP-98認証・圧縮設定対応）
   const uploadFile = async (file: File) => {
-    if (!file.type.startsWith('image/')) return;
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return;
     if (!window.nostr) {
       alert('Nostr拡張機能（NIP-07）が見つかりません');
       return;
@@ -209,6 +214,13 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
     setIsUploading(true);
 
     try {
+      const settings = loadMediaCompressionSettings();
+      const processedFile = file.type.startsWith('image/')
+        ? await compressImageFile(file, settings.compressImage)
+        : file.type.startsWith('video/')
+          ? await compressVideoFile(file, settings.compressVideo)
+          : file;
+
       const uploadUrl = 'https://nostr.build/api/v2/nip96/upload';
 
       const authEventTemplate = {
@@ -225,7 +237,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
       const authHeader = `Nostr ${btoa(JSON.stringify(signedAuthEvent))}`;
 
       const formData = new FormData();
-      formData.append('file', file);
+      formData.append('file', processedFile);
 
       const response = await fetch(uploadUrl, {
         method: 'POST',
@@ -241,24 +253,24 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
       }
 
       const data = await response.json();
-      const imageUrl = 
+      const mediaUrl =
         data.data?.[0]?.url || 
         data.data?.url || 
         data.url || 
         data.file?.url ||
         data.nip94_event?.tags?.find((t: string[]) => t[0] === 'url')?.[1];
 
-      if (imageUrl) {
+      if (mediaUrl) {
         setContent((prev) => {
           const trimmed = prev.trim();
-          return trimmed ? `${trimmed}\n${imageUrl}` : imageUrl;
+          return trimmed ? `${trimmed}\n${mediaUrl}` : mediaUrl;
         });
       } else {
-        throw new Error('レスポンス内に画像URLが見つかりませんでした: ' + JSON.stringify(data));
+        throw new Error('レスポンス内にメディアURLが見つかりませんでした: ' + JSON.stringify(data));
       }
     } catch (error) {
-      console.error('画像アップロードエラー:', error);
-      alert('画像のアップロードに失敗しました。');
+      console.error('メディアアップロードエラー:', error);
+      alert('ファイルのアップロードに失敗しました。');
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) {
@@ -348,7 +360,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
               onChange={handleTextChange}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder={isUploading ? '画像をアップロード中...' : '今なにしてる？ (@でメンション)'}
+              placeholder={isUploading ? 'アップロード中...' : '今なにしてる？ (@でメンション / 画像はCtrl+Vでも添付可)'}
               disabled={isUploading}
               className="w-full h-32 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
             />
@@ -389,7 +401,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
                 className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition"
                 title="絵文字を挿入"
               >
-                😊
+                ☺
               </button>
 
               <button
@@ -397,7 +409,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
                 className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition disabled:opacity-50"
-                title="画像を添付"
+                title="画像・動画を添付"
               >
                 {isUploading ? '⏳' : '🖼️'}
               </button>
@@ -406,7 +418,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
                 type="file"
                 ref={fileInputRef}
                 onChange={handleImageUpload}
-                accept="image/*"
+                accept="image/*,video/*"
                 className="hidden"
               />
 
