@@ -198,16 +198,14 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
     }, 0);
   };
 
-  // nostr.build への画像アップロード処理（NIP-98認証対応）
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  // 共通の画像アップロード処理（nostr.build / NIP-98認証対応）
+  const uploadFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) return;
     if (!window.nostr) {
       alert('Nostr拡張機能（NIP-07）が見つかりません');
       return;
     }
 
-    const file = files[0];
     setIsUploading(true);
 
     try {
@@ -269,6 +267,36 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
     }
   };
 
+  // ファイル選択ボタンからのアップロード
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await uploadFile(files[0]);
+  };
+
+  // Ctrl+V（クリップボードからの画像貼り付け）アップロード
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isUploading) return;
+
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          const ext = file.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+          const namedFile = file.name ? file : new File([file], `clipboard.${ext}`, { type: file.type });
+
+          e.preventDefault();
+          await uploadFile(namedFile);
+          break;
+        }
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!content.trim() || !window.nostr) return;
@@ -319,7 +347,8 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
               value={content}
               onChange={handleTextChange}
               onKeyDown={handleKeyDown}
-              placeholder={isUploading ? '画像をアップロード中...' : '今なにしてる？ (@でメンション)'}
+              onPaste={handlePaste}
+              placeholder={isUploading ? '画像をアップロード中...' : '今なにしてる？ (@でメンション / 画像はCtrl+Vでも添付可)'}
               disabled={isUploading}
               className="w-full h-32 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
             />
@@ -360,7 +389,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
                 className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition"
                 title="絵文字を挿入"
               >
-                ☺
+                😊
               </button>
 
               <button
