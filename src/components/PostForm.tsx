@@ -360,7 +360,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
               onChange={handleTextChange}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder={isUploading ? 'アップロード中...' : '今なにしてる？ (@でメンション / 画像はCtrl+Vでも添付可)'}
+              placeholder={isUploading ? 'アップロード中...' : '今なにしてる？ (@でメンション)'}
               disabled={isUploading}
               className="w-full h-32 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
             />
