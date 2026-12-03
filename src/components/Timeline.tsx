@@ -5,7 +5,7 @@ import type { AppMode, TimelinePost } from '../types/nostr';
 interface TimelineProps {
   posts: TimelinePost[];
   pendingPosts: TimelinePost[];
-  onLoadNew: (options?: { scrollToTop?: boolean }) => void;
+  onLoadNew: () => void;
   onAtTopChange?: (isAtTop: boolean) => void;
   mode: AppMode;
 }
@@ -21,44 +21,33 @@ export function Timeline({
 }: TimelineProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isAtTop, setIsAtTop] = useState(true);
+  const onAtTopChangeRef = useRef(onAtTopChange);
+  onAtTopChangeRef.current = onAtTopChange;
 
-  const checkAtTop = useCallback(() => {
+  const updateScrollPosition = useCallback(() => {
     const el = containerRef.current;
-    if (!el) return true;
-    return el.scrollTop <= TOP_THRESHOLD;
-  }, []);
-
-  // マウント時・表示切り替え時の初期スクロール位置を反映
-  useEffect(() => {
-    const atTop = checkAtTop();
-    setIsAtTop(atTop);
-    onAtTopChange?.(atTop);
-  }, [checkAtTop, onAtTopChange, mode]);
-
-  const handleScroll = useCallback(() => {
-    const atTop = checkAtTop();
+    const atTop = el ? el.scrollTop <= TOP_THRESHOLD : true;
     setIsAtTop((prev) => {
       if (prev !== atTop) {
-        onAtTopChange?.(atTop);
+        onAtTopChangeRef.current?.(atTop);
       }
       return atTop;
     });
+  }, []);
 
-    // 遡った状態から一番上へ戻ってきたときは未反映の新着を取り込む
-    if (atTop && pendingPosts.length > 0) {
-      onLoadNew({ scrollToTop: false });
-    }
-  }, [checkAtTop, onAtTopChange, onLoadNew, pendingPosts.length]);
+  useEffect(() => {
+    updateScrollPosition();
+  }, [updateScrollPosition, mode]);
 
   const handleBannerClick = () => {
-    onLoadNew({ scrollToTop: true });
+    onLoadNew();
     containerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <div
       ref={containerRef}
-      onScroll={handleScroll}
+      onScroll={updateScrollPosition}
       className="flex-1 overflow-y-auto relative"
     >
       {!isAtTop && pendingPosts.length > 0 && (
