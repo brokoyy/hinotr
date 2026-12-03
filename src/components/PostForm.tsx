@@ -401,7 +401,7 @@ export function PostForm({ isOpen, onClose, pubkey }: PostFormProps) {
                 className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition"
                 title="絵文字を挿入"
               >
-                ☺
+                🙂
               </button>
 
               <button
