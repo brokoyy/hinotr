@@ -235,11 +235,15 @@ export function useNostrTimeline(
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // PHANTOMモード時のリアルタイムポーリング
+    // PHANTOMモード時のリアルタイムポーリング（1秒間隔）
     let intervalId: any;
+    let isPolling = false;
+
     if (mode === 'PHANTOM') {
       intervalId = setInterval(async () => {
-        if (!isMounted || document.visibilityState !== 'visible') return;
+        if (!isMounted || document.visibilityState !== 'visible' || isPolling) return;
+        isPolling = true;
+
         try {
           const latestQueryTime = Math.floor(Date.now() / 1000) - 600;
           const newRawPosts = (await pool.querySync(relays, {
@@ -289,10 +293,11 @@ export function useNostrTimeline(
           }
         } catch (err) {
           console.error('バックグラウンド更新エラー:', err);
+        } finally {
+          isPolling = false;
         }
-      }, 10000);
+      }, 1000);
     }
-
     return () => {
       isMounted = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
