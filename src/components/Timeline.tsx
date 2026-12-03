@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { PostCard } from './PostCard';
 import type { AppMode, TimelinePost } from '../types/nostr';
 
@@ -10,7 +10,15 @@ interface TimelineProps {
   mode: AppMode;
 }
 
-const TOP_THRESHOLD = 16;
+const TOP_THRESHOLD = 24;
+
+function getPageScrollTop(): number {
+  return Math.max(
+    window.scrollY || 0,
+    document.documentElement?.scrollTop || 0,
+    document.body?.scrollTop || 0
+  );
+}
 
 export function Timeline({
   posts,
@@ -19,14 +27,12 @@ export function Timeline({
   onAtTopChange,
   mode,
 }: TimelineProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
   const [isAtTop, setIsAtTop] = useState(true);
   const onAtTopChangeRef = useRef(onAtTopChange);
   onAtTopChangeRef.current = onAtTopChange;
 
   const updateScrollPosition = useCallback(() => {
-    const el = containerRef.current;
-    const atTop = el ? el.scrollTop <= TOP_THRESHOLD : true;
+    const atTop = getPageScrollTop() <= TOP_THRESHOLD;
     setIsAtTop((prev) => {
       if (prev !== atTop) {
         onAtTopChangeRef.current?.(atTop);
@@ -37,25 +43,27 @@ export function Timeline({
 
   useEffect(() => {
     updateScrollPosition();
+    window.addEventListener('scroll', updateScrollPosition, { passive: true });
+    document.addEventListener('scroll', updateScrollPosition, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('scroll', updateScrollPosition);
+      document.removeEventListener('scroll', updateScrollPosition, { capture: true });
+    };
   }, [updateScrollPosition, mode]);
 
   const handleBannerClick = () => {
     onLoadNew();
-    containerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   return (
-    <div
-      ref={containerRef}
-      onScroll={updateScrollPosition}
-      className="flex-1 overflow-y-auto relative"
-    >
+    <div className="flex-1 relative">
       {!isAtTop && pendingPosts.length > 0 && (
-        <div className="sticky top-3 z-30 flex justify-center pointer-events-none px-4">
+        <div className="fixed top-20 left-0 right-0 z-30 flex justify-center pointer-events-none px-4">
           <button
             type="button"
             onClick={handleBannerClick}
-            className="pointer-events-auto bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold px-4 py-2 rounded-full shadow-lg transition-all transform hover:scale-105 active:scale-95 flex items-center gap-1.5"
+            className="pointer-events-auto bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold px-4 py-2 rounded-full shadow-lg transition-transform active:scale-95 flex items-center gap-1.5"
           >
             <span>新着投稿が {pendingPosts.length} 件あります</span>
             <svg className="w-3.5 h-3.5 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24">
