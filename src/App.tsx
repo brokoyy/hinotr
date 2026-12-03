@@ -15,7 +15,7 @@ const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('PHANTOM');
-  
+
   const [theme, setTheme] = useState<Theme>(() => {
     try {
       const savedTheme = localStorage.getItem(STORAGE_KEY_THEME);
@@ -30,6 +30,7 @@ export default function App() {
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isAtTop, setIsAtTop] = useState(true);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const [lastReadTime, setLastReadTime] = useState<number>(() => {
@@ -54,7 +55,11 @@ export default function App() {
     } catch (e) {}
   }, [theme]);
 
-  const { posts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(pubkey, mode);
+  const { posts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
+    pubkey,
+    mode,
+    isAtTop
+  );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
   const hasUnread = notifications.length > 0 && notifications[0].created_at > lastReadTime;
@@ -97,7 +102,7 @@ export default function App() {
 
   return (
     <div className={`min-h-screen transition-colors duration-500 ${themeClasses}`}>
-      <div 
+      <div
         ref={scrollContainerRef}
         className="max-w-xl mx-auto min-h-screen border-x border-white/10 flex flex-col relative"
       >
@@ -128,11 +133,12 @@ export default function App() {
           )}
 
           {pubkey && posts.length > 0 && (
-            <Timeline 
-              posts={posts} 
-              pendingPosts={pendingPosts} 
-              onLoadNew={loadNewPosts} 
-              mode={mode} 
+            <Timeline
+              posts={posts}
+              pendingPosts={pendingPosts}
+              onLoadNew={loadNewPosts}
+              onAtTopChange={setIsAtTop}
+              mode={mode}
             />
           )}
         </main>
@@ -154,7 +160,7 @@ export default function App() {
         <PostForm
           isOpen={isPostFormOpen}
           onClose={() => setIsPostFormOpen(false)}
-          pubkey={pubkey} 
+          pubkey={pubkey}
         />
 
         <SettingsModal
