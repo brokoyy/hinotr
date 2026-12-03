@@ -11,7 +11,11 @@ const STORAGE_KEY_RELAYS = 'hinotr_relays';
 const STORAGE_KEY_POSTS_PHANTOM = 'hinotr_cached_posts_phantom';
 const STORAGE_KEY_POSTS_HINOTORI = 'hinotr_cached_posts_hinotori';
 
-export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
+export function useNostrTimeline(
+  pubkey: string | null,
+  mode: AppMode,
+  isAtTop: boolean = true
+) {
   // モードごとに独立したキャッシュを持つ
   const [phantomPosts, setPhantomPosts] = useState<TimelinePost[]>(() => {
     try {
@@ -40,7 +44,7 @@ export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
 
   const [pendingPosts, setPendingPosts] = useState<TimelinePost[]>([]);
   const [follows, setFollows] = useState<string[]>([]);
-  
+
   const [relays] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_RELAYS);
@@ -63,6 +67,8 @@ export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
   phantomPostsRef.current = phantomPosts;
   const pendingPostsRef = useRef(pendingPosts);
   pendingPostsRef.current = pendingPosts;
+  const isAtTopRef = useRef(isAtTop);
+  isAtTopRef.current = isAtTop;
 
   // 1. ユーザープロフィールの取得
   useEffect(() => {
@@ -135,13 +141,13 @@ export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
 
   // 3. 共通のターゲットオーサー定義
   const targetAuthors = follows.length > 0 && pubkey ? follows : (pubkey ? [pubkey] : []);
+  const authorsKey = targetAuthors.join(',');
 
   // 4. メインのタイムライン取得処理
   useEffect(() => {
     let isMounted = true;
     if (!pubkey) return;
 
-    const authorsKey = targetAuthors.join(',');
     const fetchKey = `${mode}_${authorsKey}`;
     if (lastFetchedAuthorsRef.current === fetchKey) return;
 
@@ -199,7 +205,7 @@ export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
           });
 
           const sorted = postsWithReactions.sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
-          
+
           if (mode === 'PHANTOM') {
             setPhantomPosts(sorted);
             localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(sorted));
@@ -249,7 +255,7 @@ export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
             ...phantomPostsRef.current.map((p) => p.id),
             ...pendingPostsRef.current.map((p) => p.id),
           ]);
-          
+
           const brandNew = newRawPosts.filter((p) => !existingIds.has(p.id));
           if (brandNew.length === 0) return;
 
@@ -257,14 +263,29 @@ export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
           const validNew = brandNew.filter((p) => currentTime - p.created_at < 600);
 
           if (validNew.length > 0) {
-            setPendingPosts((prev) => {
-              const prevIds = new Set(prev.map((p) => p.id));
-              const uniqueNew = validNew.filter((p) => !prevIds.has(p.id));
-              if (uniqueNew.length === 0) return prev;
-              
-              const formatted = uniqueNew.map((p) => ({ ...p, reactions: [] })) as TimelinePost[];
-              return [...formatted, ...prev].sort((a, b) => b.created_at - a.created_at);
-            });
+            const formatted = validNew.map((p) => ({ ...p, reactions: [] })) as TimelinePost[];
+
+            if (isAtTopRef.current) {
+              // 一番上にいるときはバナーを出さず即座にタイムラインへ反映
+              setPhantomPosts((prev) => {
+                const prevIds = new Set(prev.map((p) => p.id));
+                const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
+                if (uniqueNew.length === 0) return prev;
+                const updated = [...uniqueNew, ...prev].sort((a, b) => b.created_at - a.created_at);
+                try {
+                  localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
+                } catch {}
+                return updated;
+              });
+            } else {
+              // 遡っているときは保留してバナー表示対象にする
+              setPendingPosts((prev) => {
+                const prevIds = new Set(prev.map((p) => p.id));
+                const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
+                if (uniqueNew.length === 0) return prev;
+                return [...uniqueNew, ...prev].sort((a, b) => b.created_at - a.created_at);
+              });
+            }
           }
         } catch (err) {
           console.error('バックグラウンド更新エラー:', err);
@@ -277,13 +298,17 @@ export function useNostrTimeline(pubkey: string | null, mode: AppMode) {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (intervalId) clearInterval(intervalId);
     };
-  }, [follows, mode, pubkey, relays, targetAuthors]); // pendingPosts を依存配列から除外
+  }, [authorsKey, mode, pubkey, relays]);
 
   const loadNewPosts = () => {
     if (pendingPosts.length === 0) return;
     setPhantomPosts((prev) => {
-      const updated = [...pendingPosts, ...prev].sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
-      localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
+      const prevIds = new Set(prev.map((p) => p.id));
+      const uniquePending = pendingPosts.filter((p) => !prevIds.has(p.id));
+      const updated = [...uniquePending, ...prev].sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
+      try {
+        localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
+      } catch {}
       return updated;
     });
     setPendingPosts([]);
