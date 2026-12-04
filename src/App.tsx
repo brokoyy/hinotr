@@ -244,6 +244,7 @@ export default function App() {
           relays={relays}
           theme={theme}
           setTheme={setTheme}
+          auth={auth}
         />
 
         <NotificationsModal
