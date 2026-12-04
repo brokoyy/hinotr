@@ -38,14 +38,14 @@ export function PrivateKeyLoginModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl bg-slate-900 text-white border border-white/15 p-5 shadow-2xl space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold">秘密鍵でログイン</h2>
           <button
             type="button"
             onClick={handleClose}
-            className="text-sm opacity-70 hover:opacity-100"
+            className="text-xs opacity-70 hover:opacity-100"
           >
             閉じる
           </button>
