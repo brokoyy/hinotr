@@ -385,4 +385,107 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
               onPaste={handlePaste}
               placeholder={isUploading ? 'アップロード中...' : '今なにしてる？ (@でメンション)'}
               disabled={isUploading}
-              className="w-full h-32
+              className="w-full h-32 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
+            />
+
+            {mentionQuery !== null && filteredFollows.length > 0 && (
+              <div className="absolute left-0 bottom-full mb-2 w-full bg-slate-800 border border-white/15 rounded-xl shadow-xl overflow-hidden z-20">
+                <div className="p-1 text-xs text-gray-400 border-b border-white/10 px-3">
+                  メンバーを選択 (@{mentionQuery})
+                </div>
+                {filteredFollows.map((user, idx) => (
+                  <div
+                    key={user.pubkey}
+                    onClick={() => selectMention(user)}
+                    className={`flex items-center gap-2 px-3 py-2 cursor-pointer transition ${
+                      idx === selectedIndex
+                        ? 'bg-blue-600/40 text-white'
+                        : 'hover:bg-slate-700 text-gray-200'
+                    }`}
+                  >
+                    {user.picture ? (
+                      <img
+                        src={user.picture}
+                        alt=""
+                        className="w-6 h-6 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-xs">
+                        ?
+                      </div>
+                    )}
+                    <div className="truncate text-xs">
+                      <span className="font-bold">{user.name}</span>
+                      <span className="text-gray-400 ml-2 text-[10px]">{user.npub}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between mt-3">
+            <div className="flex items-center gap-1 relative">
+              <button
+                type="button"
+                onClick={() => setShowEmojiPicker((prev) => !prev)}
+                className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition"
+                title="絵文字を挿入"
+              >
+                🙂
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isUploading}
+                className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition disabled:opacity-50"
+                title="画像・動画を添付"
+              >
+                {isUploading ? '⏳' : '🖼️'}
+              </button>
+
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleImageUpload}
+                accept="image/*,video/*"
+                className="hidden"
+              />
+
+              {showEmojiPicker && (
+                <EmojiPicker
+                  theme="dark"
+                  pubkey={activePubkey}
+                  onSelect={handleSelectEmoji}
+                  onClose={() => setShowEmojiPicker(false)}
+                />
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-bold text-gray-400 hover:text-white"
+              >
+                キャンセル
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting || isUploading || !content.trim()}
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition"
+              >
+                {isSubmitting
+                  ? '送信中...'
+                  : isUploading
+                    ? 'アップロード中...'
+                    : '投稿する'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
