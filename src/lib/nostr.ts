@@ -16,8 +16,7 @@ export type AuthMethod = 'nip07' | 'nsec';
 export interface StoredAuth {
   method: AuthMethod;
   pubkey: string;
-  // nsecログイン時のみ端末内に保持
-  privkeyHex?: string;
+  privkeyHex?: string; // nsecログイン時のみ端末内（localStorage）に保管
 }
 
 export async function loginWithNip07(): Promise<string | null> {
@@ -34,9 +33,6 @@ export async function loginWithNip07(): Promise<string | null> {
   }
 }
 
-/**
- * nsec または 64文字の hex 秘密鍵から hex秘密鍵と公開鍵を導出する
- */
 export function parsePrivateKeyInput(rawInput: string): {
   privkeyHex: string;
   pubkey: string;
@@ -73,23 +69,25 @@ export function parsePrivateKeyInput(rawInput: string): {
   }
 }
 
-/**
- * 現在のログイン手段（NIP-07 または 端末保管の秘密鍵）でイベントに署名する
- */
+function hexToBytes(hex: string): Uint8Array {
+  const matched = hex.match(/.{1,2}/g);
+  if (!matched) return new Uint8Array();
+  return new Uint8Array(matched.map((byte) => parseInt(byte, 16)));
+}
+
 export async function signNostrEvent(
   template: EventTemplate,
-  auth: StoredAuth | null
+  auth?: StoredAuth | null
 ): Promise<NostrEvent | null> {
-  if (!auth) return null;
-
-  if (auth.method === 'nsec' && auth.privkeyHex) {
-    const bytes = new Uint8Array(
-      auth.privkeyHex.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
-    );
+  if (auth?.method === 'nsec' && auth.privkeyHex) {
+    const bytes = hexToBytes(auth.privkeyHex);
     return finalizeEvent(template, bytes) as unknown as NostrEvent;
   }
 
-  if (auth.method === 'nip07' && window.nostr?.signEvent) {
+  if (auth?.method === 'nip07' || !auth) {
+    if (!window.nostr?.signEvent) {
+      throw new Error('署名手段（NIP-07拡張機能または秘密鍵）が見つかりません。');
+    }
     const signed = await window.nostr.signEvent(template);
     return signed as unknown as NostrEvent;
   }
