@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Theme } from '../types/nostr';
-import type { StoredAuth } from '../lib/nostr';
+import {
+  HINOTR_CLIENT_NAME,
+  HINOTR_CREATOR_PUBKEY_HEX,
+  publishHinotrHandlerEvent,
+  type StoredAuth,
+} from '../lib/nostr';
 import {
   loadMediaCompressionSettings,
   saveMediaCompressionSettings,
@@ -38,6 +43,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showNsecValue, setShowNsecValue] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // NIP-89 (kind: 31990) 発行フォーム用ステート
+  const [handlerName, setHandlerName] = useState(HINOTR_CLIENT_NAME);
+  const [handlerAbout, setHandlerAbout] = useState('PHANTOM & HINOTORI timeline Nostr web client');
+  const [handlerAppUrl, setHandlerAppUrl] = useState(() =>
+    typeof window !== 'undefined' ? window.location.origin : ''
+  );
+  const [handlerPicture, setHandlerPicture] = useState('');
+  const [isPublishingHandler, setIsPublishingHandler] = useState(false);
+  const [handlerResultMessage, setHandlerResultMessage] = useState<string | null>(null);
+
   useEffect(() => {
     if (compressionSettings) {
       setLocalCompression(compressionSettings);
@@ -51,6 +66,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConfirmNsecLogout(false);
       setShowNsecValue(false);
       setCopied(false);
+      setHandlerResultMessage(null);
     }
   }, [isOpen]);
 
@@ -70,6 +86,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const isDark = theme === 'dark';
   const isNsecLogin = auth?.method === 'nsec';
+  const isCreator = auth?.pubkey === HINOTR_CREATOR_PUBKEY_HEX;
   const currentCompression = compressionSettings ?? localCompression;
 
   const updateCompression = (partial: Partial<MediaCompressionSettings>) => {
@@ -107,9 +124,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handlePublishHandler = async () => {
+    if (!auth || !isCreator || isPublishingHandler) return;
+
+    setIsPublishingHandler(true);
+    setHandlerResultMessage(null);
+    try {
+      const signed = await publishHinotrHandlerEvent(auth, {
+        name: handlerName,
+        about: handlerAbout,
+        appUrl: handlerAppUrl,
+        picture: handlerPicture,
+        targetRelays: relays,
+      });
+      setHandlerResultMessage(`✅ 発行完了 (event id: ${signed.id.slice(0, 12)}...)`);
+    } catch (e: any) {
+      console.error('kind: 31990 発行エラー:', e);
+      setHandlerResultMessage(`❌ 発行失敗: ${e?.message || '不明なエラー'}`);
+    } finally {
+      setIsPublishingHandler(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 max-w-md w-full shadow-xl text-gray-900 dark:text-gray-100 space-y-6">
+    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 max-w-md w-full shadow-xl text-gray-900 dark:text-gray-100 space-y-6 my-auto">
         <div className="flex justify-between items-center border-b border-gray-200 dark:border-gray-700 pb-3">
           <h2 className="text-xl font-bold">⚙️ 設定</h2>
           <button
@@ -185,6 +224,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 作成者アカウントでログイン中のみ表示される NIP-89 (kind: 31990) 発行セクション */}
+        {isCreator && (
+          <div className="space-y-3 rounded-xl border border-blue-400/40 bg-blue-50/60 dark:bg-blue-950/30 p-3.5">
+            <h3 className="font-bold text-xs text-blue-700 dark:text-blue-300">
+              🛠️ NIP-89 アプリ情報（kind: 31990）発行
+            </h3>
+            <div className="space-y-2 text-xs">
+              <div>
+                <label className="block text-[11px] opacity-75 mb-1">アプリ名</label>
+                <input
+                  type="text"
+                  value={handlerName}
+                  onChange={(e) => setHandlerName(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] opacity-75 mb-1">説明文（about）</label>
+                <input
+                  type="text"
+                  value={handlerAbout}
+                  onChange={(e) => setHandlerAbout(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] opacity-75 mb-1">アプリURL</label>
+                <input
+                  type="text"
+                  value={handlerAppUrl}
+                  onChange={(e) => setHandlerAppUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] opacity-75 mb-1">アイコン画像URL（任意）</label>
+                <input
+                  type="text"
+                  value={handlerPicture}
+                  onChange={(e) => setHandlerPicture(e.target.value)}
+                  placeholder="https://.../icon.png"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handlePublishHandler}
+                disabled={isPublishingHandler || !handlerName.trim()}
+                className="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold transition"
+              >
+                {isPublishingHandler ? 'リレーへ送信中...' : 'kind: 31990 をリレーに発行する'}
+              </button>
+              {handlerResultMessage && (
+                <p className="text-[11px] font-mono break-all pt-1">{handlerResultMessage}</p>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-3">
           <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">接続中リレー</h3>
