@@ -205,6 +205,7 @@ export default function App() {
               onLoadNew={loadNewPosts}
               onAtTopChange={setIsAtTop}
               mode={mode}
+              auth={auth}
             />
           )}
         </main>
