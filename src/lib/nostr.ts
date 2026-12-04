@@ -127,3 +127,61 @@ export function parseNip65Relays(event: NostrEvent): string[] {
   }
   return readRelays;
 }
+
+// NIP-89 (kind: 31990) Handler Information イベントを発行・更新する
+export async function publishHinotrHandlerEvent(
+  auth: StoredAuth,
+  params: {
+    name?: string;
+    about?: string;
+    picture?: string;
+    appUrl?: string;
+    targetRelays?: string[];
+  } = {}
+): Promise<NostrEvent> {
+  if (auth.pubkey !== HINOTR_CREATOR_PUBKEY_HEX) {
+    throw new Error('作成者アカウント（npub178takz...）でログインしている必要があります。');
+  }
+
+  const appName = (params.name || HINOTR_CLIENT_NAME).trim();
+  const baseUrl = (params.appUrl || window.location.origin).replace(/\/+$/, '');
+  const relaysToPublish = Array.from(
+    new Set([...(params.targetRelays || []), ...DEFAULT_RELAYS])
+  );
+
+  const tags: string[][] = [
+    ['d', HINOTR_NIP89_D_TAG],
+    ['k', '1'],
+    ['k', '6'],
+    ['k', '7'],
+    ['web', `${baseUrl}/<bech32>`, 'nevent'],
+    ['web', baseUrl],
+  ];
+
+  const profilePayload: Record<string, string> = {
+    name: appName,
+    display_name: appName,
+    about:
+      params.about?.trim() ||
+      'PHANTOM & HINOTORI timeline Nostr web client',
+  };
+
+  if (params.picture?.trim()) {
+    profilePayload.picture = params.picture.trim();
+  }
+
+  const template: EventTemplate = {
+    kind: 31990,
+    created_at: Math.floor(Date.now() / 1000),
+    tags,
+    content: JSON.stringify(profilePayload),
+  };
+
+  const signed = await signNostrEvent(template, auth);
+  if (!signed) {
+    throw new Error('kind: 31990 イベントの署名に失敗しました。');
+  }
+
+  await Promise.allSettled(pool.publish(relaysToPublish, signed as any));
+  return signed;
+}
