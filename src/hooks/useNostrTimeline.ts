@@ -1,7 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { SimplePool, type Event as NostrEvent } from 'nostr-tools';
-import type { AppMode, TimelinePost, UserProfile } from '../types/nostr';
-import { getUserRelays, getFollowList, DEFAULT_RELAYS } from '../lib/nostr';
+import type { AppMode, TimelinePost, NostrEvent } from '../types/nostr';
+import { DEFAULT_RELAYS, pool, parseNip65Relays } from '../lib/nostr';
+
+export interface UserProfile {
+  name?: string;
+  display_name?: string;
+  picture?: string;
+  about?: string;
+  nip05?: string;
+}
 
 const STORAGE_KEY_POSTS_PHANTOM = 'hinotr_posts_phantom';
 const STORAGE_KEY_POSTS_HINOTORI = 'hinotr_posts_hinotori';
@@ -78,17 +85,32 @@ export function useNostrTimeline(
     }
 
     let isMounted = true;
-    const pool = new SimplePool();
+    let activeRelays: string[] = DEFAULT_RELAYS;
     let intervalId: ReturnType<typeof setInterval> | undefined;
     let isPolling = false;
 
     const init = async () => {
       try {
-        const userRelays = await getUserRelays(pubkey);
+        // Kind 10002 からユーザーのリレーを取得（なければ DEFAULT_RELAYS）
+        const relayListEvents = (await pool.querySync(DEFAULT_RELAYS, {
+          kinds: [10002],
+          authors: [pubkey],
+          limit: 1,
+        } as any)) as NostrEvent[];
+
         if (!isMounted) return;
+
+        let userRelays = DEFAULT_RELAYS;
+        if (relayListEvents.length > 0) {
+          const parsed = parseNip65Relays(relayListEvents[0]);
+          if (parsed.length > 0) {
+            userRelays = Array.from(new Set([...parsed, ...DEFAULT_RELAYS]));
+          }
+        }
+        activeRelays = userRelays;
         setRelays(userRelays);
 
-        // プロフィール取得
+        // Kind 0 からプロフィール取得
         const profileEvents = (await pool.querySync(userRelays, {
           kinds: [0],
           authors: [pubkey],
@@ -97,15 +119,29 @@ export function useNostrTimeline(
 
         if (isMounted && profileEvents.length > 0) {
           try {
-            const parsed = JSON.parse(profileEvents[0].content);
-            setUserProfile(parsed);
-            localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(parsed));
+            const parsedProfile = JSON.parse(profileEvents[0].content);
+            setUserProfile(parsedProfile);
+            localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(parsedProfile));
           } catch {}
         }
 
-        // フォローリスト取得
-        const follows = await getFollowList(pubkey, userRelays);
+        // Kind 3 からフォローリスト取得
+        const contactEvents = (await pool.querySync(userRelays, {
+          kinds: [3],
+          authors: [pubkey],
+          limit: 1,
+        } as any)) as NostrEvent[];
+
         if (!isMounted) return;
+
+        const follows: string[] = [];
+        if (contactEvents.length > 0) {
+          for (const tag of contactEvents[0].tags) {
+            if (tag[0] === 'p' && tag[1]) {
+              follows.push(tag[1]);
+            }
+          }
+        }
         const targetAuthors = Array.from(new Set([pubkey, ...follows]));
 
         const now = Math.floor(Date.now() / 1000);
@@ -232,7 +268,7 @@ export function useNostrTimeline(
     return () => {
       isMounted = false;
       if (intervalId) clearInterval(intervalId);
-      pool.close(relays);
+      pool.close(activeRelays);
     };
   }, [pubkey, mode]);
 
