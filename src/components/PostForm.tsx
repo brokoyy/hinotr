@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { pool, DEFAULT_RELAYS, signNostrEvent, type StoredAuth } from '../lib/nostr';
+import { pool, DEFAULT_RELAYS, signNostrEvent, buildClientTag, type StoredAuth } from '../lib/nostr';
 import { EmojiPicker } from './EmojiPicker';
 import { nip19 } from 'nostr-tools';
 import {
@@ -322,7 +322,7 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
 
     setIsSubmitting(true);
     try {
-      const tags: string[][] = [['client', 'hinotr']];
+      const tags: string[][] = [buildClientTag()];
 
       follows.forEach((user) => {
         if (content.includes(`@${user.name}`)) {
