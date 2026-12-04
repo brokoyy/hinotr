@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { nip19 } from 'nostr-tools';
 import type { Theme } from '../types/nostr';
+import type { StoredAuth } from '../lib/nostr';
 import {
   loadMediaCompressionSettings,
   saveMediaCompressionSettings,
@@ -13,6 +15,7 @@ interface SettingsModalProps {
   relays: string[];
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  auth?: StoredAuth | null;
   compressionSettings?: MediaCompressionSettings;
   onChangeCompressionSettings?: (settings: MediaCompressionSettings) => void;
 }
@@ -24,12 +27,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   relays,
   theme,
   setTheme,
+  auth,
   compressionSettings,
   onChangeCompressionSettings,
 }) => {
   const [localCompression, setLocalCompression] = useState<MediaCompressionSettings>(() =>
     compressionSettings ?? loadMediaCompressionSettings()
   );
+  const [confirmNsecLogout, setConfirmNsecLogout] = useState(false);
+  const [showNsecValue, setShowNsecValue] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (compressionSettings) {
@@ -39,9 +46,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [compressionSettings, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      setConfirmNsecLogout(false);
+      setShowNsecValue(false);
+      setCopied(false);
+    }
+  }, [isOpen]);
+
+  const encodedNsec = useMemo(() => {
+    if (auth?.method !== 'nsec' || !auth.privkeyHex) return null;
+    try {
+      const matched = auth.privkeyHex.match(/.{1,2}/g);
+      if (!matched) return null;
+      const bytes = new Uint8Array(matched.map((byte) => parseInt(byte, 16)));
+      return nip19.nsecEncode(bytes);
+    } catch {
+      return null;
+    }
+  }, [auth]);
+
   if (!isOpen) return null;
 
   const isDark = theme === 'dark';
+  const isNsecLogin = auth?.method === 'nsec';
   const currentCompression = compressionSettings ?? localCompression;
 
   const updateCompression = (partial: Partial<MediaCompressionSettings>) => {
@@ -51,12 +79,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onChangeCompressionSettings?.(next);
   };
 
+  const executeLogout = () => {
+    setConfirmNsecLogout(false);
+    setShowNsecValue(false);
+    setCopied(false);
+    onLogout();
+    onClose();
+  };
+
+  const handleLogoutClick = () => {
+    if (isNsecLogin) {
+      setConfirmNsecLogout(true);
+      return;
+    }
+    executeLogout();
+  };
+
+  const handleCopyNsec = async () => {
+    const valueToCopy = encodedNsec || auth?.privkeyHex;
+    if (!valueToCopy) return;
+    try {
+      await navigator.clipboard.writeText(valueToCopy);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setShowNsecValue(true);
+    }
+  };
+
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
       <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 max-w-md w-full shadow-xl text-gray-900 dark:text-gray-100 space-y-6">
         <div className="flex justify-between items-center border-b border-gray-200 dark:border-gray-700 pb-3">
           <h2 className="text-xl font-bold">⚙️ 設定</h2>
           <button
+            type="button"
             onClick={onClose}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
               isDark
@@ -72,6 +129,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="space-y-3">
           <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">テーマ設定</h3>
           <button
+            type="button"
             onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
             className="w-full py-2.5 px-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 hover:bg-gray-100 dark:hover:bg-gray-700 text-xs font-bold flex items-center justify-between transition"
           >
@@ -132,23 +190,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">接続中リレー</h3>
           <div className="bg-gray-100 dark:bg-gray-700/50 p-3 rounded-xl space-y-2">
             {relays.map((relay) => (
-              <div key={relay} className="text-xs font-mono text-gray-700 dark:text-gray-300 truncate">
+              <div
+                key={relay}
+                className="text-xs font-mono text-gray-700 dark:text-gray-300 truncate"
+              >
                 - {relay}
               </div>
             ))}
           </div>
         </div>
 
-        <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
-          <button
-            onClick={() => {
-              onLogout();
-              onClose();
-            }}
-            className="w-full py-2 bg-red-500/10 text-red-600 border border-red-200 dark:border-red-800/40 rounded-xl font-medium hover:bg-red-500 hover:text-white transition"
-          >
-            ログアウト
-          </button>
+        <div className="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-3">
+          {!confirmNsecLogout ? (
+            <button
+              type="button"
+              onClick={handleLogoutClick}
+              className="w-full py-2 bg-red-500/10 text-red-600 border border-red-200 dark:border-red-800/40 rounded-xl font-medium hover:bg-red-500 hover:text-white transition"
+            >
+              ログアウト
+            </button>
+          ) : (
+            <div className="rounded-xl border border-amber-400/60 bg-amber-50 dark:bg-amber-950/50 p-3.5 space-y-3 text-xs">
+              <div className="font-bold text-amber-800 dark:text-amber-300">
+                ⚠️ 秘密鍵の回収忘れにご注意ください
+              </div>
+              <p className="text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
+                秘密鍵ログイン中のため、ログアウトするとこの端末に保存されている秘密鍵が削除されます。再ログイン用に秘密鍵を控えているか必ずご確認ください。
+              </p>
+
+              {(encodedNsec || auth?.privkeyHex) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowNsecValue((prev) => !prev)}
+                      className="underline text-amber-800 dark:text-amber-300 font-semibold"
+                    >
+                      {showNsecValue ? '秘密鍵を隠す' : '秘密鍵を表示する'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyNsec}
+                      className="px-2.5 py-1 rounded-lg bg-amber-200/80 dark:bg-amber-800/70 text-amber-950 dark:text-amber-100 font-semibold hover:opacity-90 transition"
+                    >
+                      {copied ? 'コピーしました' : '秘密鍵をコピー'}
+                    </button>
+                  </div>
+                  {showNsecValue && (
+                    <div className="p-2 rounded-lg bg-black/10 dark:bg-black/40 font-mono text-[11px] break-all select-all">
+                      {encodedNsec || auth?.privkeyHex}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmNsecLogout(false);
+                    setShowNsecValue(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 font-semibold"
+                >
+                  やめる
+                </button>
+                <button
+                  type="button"
+                  onClick={executeLogout}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold transition"
+                >
+                  秘密鍵を削除してログアウト
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
