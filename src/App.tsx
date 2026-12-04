@@ -62,6 +62,13 @@ export default function App() {
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
+  // 一番上に戻ったとき、保留されていた新着投稿を自動的にタイムラインへ反映する
+  useEffect(() => {
+    if (isAtTop && pendingPosts.length > 0) {
+      loadNewPosts();
+    }
+  }, [isAtTop, pendingPosts.length, loadNewPosts]);
+
   const hasUnread = notifications.length > 0 && notifications[0].created_at > lastReadTime;
 
   const handleOpenNotifications = () => {
@@ -88,7 +95,7 @@ export default function App() {
     setPubkey(null);
   };
 
-  // タイムラインの長さに応じて伸びる元のグラデーション定義
+  // タイムラインの長さに応じて伸びるグラデーション定義
   const themeClasses = {
     PHANTOM: {
       light: 'bg-gradient-to-b from-white via-white/90 to-blue-400 text-slate-900',
