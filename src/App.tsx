@@ -212,6 +212,7 @@ export default function App() {
         {/* 投稿ボタン：羽ペンアイコン */}
         {mode === 'PHANTOM' && pubkey && (
           <button
+            type="button"
             onClick={() => setIsPostFormOpen(true)}
             className="fixed bottom-6 right-6 lg:left-[calc(50%+30rem)] lg:bottom-6 w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105 z-40"
             title="投稿する"
@@ -231,4 +232,28 @@ export default function App() {
 
         <PostForm
           isOpen={isPostFormOpen}
-          onClose={() => setIsPostFormOpen(
+          onClose={() => setIsPostFormOpen(false)}
+          pubkey={pubkey}
+          auth={auth}
+        />
+
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          onLogout={handleLogout}
+          relays={relays}
+          theme={theme}
+          setTheme={setTheme}
+        />
+
+        <NotificationsModal
+          isOpen={isNotificationsOpen}
+          onClose={() => setIsNotificationsOpen(false)}
+          theme={theme}
+          notifications={notifications}
+          loading={notificationsLoading}
+        />
+      </div>
+    </div>
+  );
+}
