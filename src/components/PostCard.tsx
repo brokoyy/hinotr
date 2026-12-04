@@ -81,9 +81,9 @@ function LinkCard({ url }: { url: string }) {
         href={url}
         target="_blank"
         rel="noopener noreferrer"
-        className="block border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
+        className="block min-w-0 max-w-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
       >
-        <div className="flex flex-col sm:flex-row">
+        <div className="flex flex-col sm:flex-row min-w-0">
           <img
             src={`https://img.youtube.com/vi/${youtubeId}/hqdefault.jpg`}
             alt="YouTube thumbnail"
@@ -108,12 +108,12 @@ function LinkCard({ url }: { url: string }) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="block border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
+      className="block min-w-0 max-w-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
     >
       {loading ? (
         <div className="p-3 text-xs opacity-50 truncate">プレビューを読み込み中... ({url})</div>
       ) : ogp && (ogp.title || ogp.image) ? (
-        <div className="flex flex-col sm:flex-row">
+        <div className="flex flex-col sm:flex-row min-w-0">
           {ogp.image?.url && (
             <img
               src={ogp.image.url}
@@ -214,10 +214,10 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
   if (loading) {
     return (
       <div 
-        className="my-2 p-3 rounded-xl text-xs animate-pulse"
+        className="my-2 p-3 rounded-xl text-xs animate-pulse truncate min-w-0"
         style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
       >
-        引用投稿を読み込み中... ({beacon.slice(0, 16)}...)
+        引用投稿を読み込み中... ({beacon})
       </div>
     );
   }
@@ -225,7 +225,7 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
   if (!targetEvent) {
     return (
       <div 
-        className="my-2 p-3 rounded-xl text-xs font-mono"
+        className="my-2 p-3 rounded-xl text-xs font-mono truncate min-w-0"
         style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
       >
         引用投稿が見つかりませんでした ({beacon})
@@ -237,21 +237,21 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
 
   return (
     <div 
-      className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm"
+      className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden"
       style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#f8fafc', borderWidth: '1px' }}
     >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           {profile?.picture ? (
-            <img src={profile.picture} alt="" className="w-5 h-5 rounded-full object-cover" />
+            <img src={profile.picture} alt="" className="w-5 h-5 rounded-full object-cover flex-shrink-0" />
           ) : (
-            <div className="w-5 h-5 rounded-full bg-slate-700" />
+            <div className="w-5 h-5 rounded-full bg-slate-700 flex-shrink-0" />
           )}
           <span className="font-bold truncate max-w-[120px]">{displayName}</span>
-          <span style={{ color: '#94a3b8' }}>{formatPubkey(targetEvent.pubkey)}</span>
+          <span className="truncate" style={{ color: '#94a3b8' }}>{formatPubkey(targetEvent.pubkey)}</span>
         </div>
       </div>
-      <p className="line-clamp-3 whitespace-pre-wrap" style={{ color: '#e2e8f0' }}>
+      <p className="line-clamp-3 whitespace-pre-wrap break-words min-w-0" style={{ color: '#e2e8f0' }}>
         {targetEvent.content}
       </p>
     </div>
@@ -347,7 +347,7 @@ function MentionTextRenderer({ text, tags }: { text: string; tags: string[][] })
 
     const displayName = resolvedNames[npub] || `@${npub.slice(0, 8)}...`;
     parts.push(
-      <span key={`npub-${startIndex}`} className="text-blue-400 font-semibold bg-blue-500/10 px-1 rounded inline-block">
+      <span key={`npub-${startIndex}`} className="text-blue-400 font-semibold bg-blue-500/10 px-1 rounded inline-block max-w-full truncate align-bottom">
         @{displayName}
       </span>
     );
@@ -609,8 +609,8 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
     );
 
     return (
-      <div>
-        <p className="whitespace-pre-wrap break-words">
+      <div className="min-w-0 max-w-full overflow-hidden">
+        <p className="whitespace-pre-wrap break-words min-w-0">
           <MentionTextRenderer text={textOnly} tags={tags} />
         </p>
         
@@ -623,7 +623,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
             key={i}
             src={img}
             alt="media"
-            className="mt-2 rounded-lg max-h-96 object-cover"
+            className="mt-2 rounded-lg max-h-96 max-w-full object-cover"
             onError={(e) => (e.currentTarget.style.display = 'none')}
           />
         ))}
@@ -633,7 +633,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
             key={i}
             src={vid}
             controls
-            className="mt-2 rounded-lg max-h-96 w-full"
+            className="mt-2 rounded-lg max-h-96 max-w-full w-full"
           />
         ))}
 
@@ -648,28 +648,28 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
 
   return (
     <div
-      className={`p-4 transition-opacity duration-1000 ${
+      className={`p-4 transition-opacity duration-1000 overflow-hidden ${
         post.isFading ? 'opacity-20' : 'opacity-100'
       }`}
       style={{ borderBottom: '1px solid #1e293b' }}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 min-w-0">
         {profile?.picture ? (
           <img
             src={profile.picture}
             alt={displayName}
-            className="w-10 h-10 rounded-full object-cover"
+            className="w-10 h-10 rounded-full object-cover flex-shrink-0"
             onError={(e) => (e.currentTarget.style.display = 'none')}
           />
         ) : (
-          <div className="w-10 h-10 rounded-full bg-slate-300 dark:bg-slate-700 flex items-center justify-center text-xs font-bold">
+          <div className="w-10 h-10 rounded-full bg-slate-300 dark:bg-slate-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
             {displayName.slice(0, 2).toUpperCase()}
           </div>
         )}
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between mb-1">
-            <div className="flex items-center gap-2 truncate">
+          <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
+            <div className="flex items-center gap-2 truncate min-w-0">
               <span className="font-bold truncate">{displayName}</span>
               <span className="text-xs opacity-50 truncate">
                 {formatNpub(post.pubkey)}
@@ -687,7 +687,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
               className="cursor-pointer my-2 p-6 rounded-2xl flex flex-col items-center justify-center gap-2 bg-white text-slate-900 border border-slate-200 dark:bg-black dark:text-slate-100 dark:border-slate-800 shadow-md transition hover:opacity-90"
             >
               <AlertTriangle className="w-10 h-10 text-amber-500" />
-              <span className="text-sm font-bold tracking-wide">{warningReason}</span>
+              <span className="text-sm font-bold tracking-wide truncate max-w-full">{warningReason}</span>
               <span className="text-xs text-blue-500 dark:text-blue-400 underline mt-1">
                 タップして表示
               </span>
@@ -697,7 +697,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
           )}
 
           {mode === 'PHANTOM' && (
-            <div className="flex items-center justify-between mt-3 text-xs opacity-70">
+            <div className="flex items-center justify-between gap-2 mt-3 text-xs opacity-70 min-w-0">
               <div className="flex items-center gap-4 flex-wrap">
                 <button
                   type="button"
@@ -738,7 +738,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
               </div>
 
               {getClientName(post.tags) && (
-                <span className="opacity-60 text-[11px]">
+                <span className="opacity-60 text-[11px] truncate max-w-[120px]">
                   via <span className="font-semibold">{getClientName(post.tags)}</span>
                 </span>
               )}
@@ -746,19 +746,19 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
           )}
 
           {showReplyBox && (
-            <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex gap-2 min-w-0">
               <input
                 type="text"
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 placeholder="返信を入力..."
-                className="flex-1 px-3 py-1 text-sm rounded border border-slate-300 dark:border-slate-700 bg-transparent"
+                className="flex-1 min-w-0 px-3 py-1 text-sm rounded border border-slate-300 dark:border-slate-700 bg-transparent"
               />
               <button
                 type="button"
                 onClick={handleSendReply}
                 disabled={isSubmitting}
-                className="px-3 py-1 bg-blue-500 text-white text-xs rounded hover:bg-blue-600 disabled:opacity-50"
+                className="px-3 py-1 bg-blue-500 text-white text-xs rounded hover:bg-blue-600 disabled:opacity-50 flex-shrink-0"
               >
                 送信
               </button>
