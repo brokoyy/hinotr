@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { nip19 } from 'nostr-tools';
 import { AlertTriangle } from 'lucide-react'; // ← ここに必ず記述してください
 import type { AppMode, TimelinePost } from '../types/nostr';
-import { pool, DEFAULT_RELAYS, signNostrEvent, type StoredAuth } from '../lib/nostr';
+import { pool, DEFAULT_RELAYS, signNostrEvent, buildClientTag, type StoredAuth } from '../lib/nostr';
 import type { Event as NostrEvent } from 'nostr-tools';
 import { ParsedContent } from './EmojiParser';
 
@@ -488,7 +488,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
         tags: [
           ['e', post.id],
           ['p', post.pubkey],
-          ['client', 'hinotr'],
+          buildClientTag(),
         ],
         content: nextEmoji,
       };
@@ -525,7 +525,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
         tags: [
           ['e', post.id],
           ['p', post.pubkey],
-          ['client', 'hinotr'],
+          buildClientTag(),
         ],
         content: JSON.stringify(post),
       };
@@ -554,7 +554,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
         tags: [
           ['e', post.id, '', 'reply'],
           ['p', post.pubkey],
-          ['client', 'hinotr'],
+          buildClientTag(),
         ],
         content: replyText,
       };
