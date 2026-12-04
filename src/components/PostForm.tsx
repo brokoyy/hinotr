@@ -237,3 +237,152 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
       const signedAuthEvent = await signNostrEvent(authEventTemplate, auth);
       if (!signedAuthEvent) {
         throw new Error('認証イベントの署名に失敗しました。');
+      }
+
+      const authHeader = `Nostr ${btoa(JSON.stringify(signedAuthEvent))}`;
+
+      const formData = new FormData();
+      formData.append('file', processedFile);
+
+      const response = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+        },
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`アップロード失敗 (${response.status}): ${errText}`);
+      }
+
+      const data = await response.json();
+      const mediaUrl =
+        data.data?.[0]?.url ||
+        data.data?.url ||
+        data.url ||
+        data.file?.url ||
+        data.nip94_event?.tags?.find((t: string[]) => t[0] === 'url')?.[1];
+
+      if (mediaUrl) {
+        setContent((prev) => {
+          const trimmed = prev.trim();
+          return trimmed ? `${trimmed}\n${mediaUrl}` : mediaUrl;
+        });
+      } else {
+        throw new Error('レスポンス内にメディアURLが見つかりませんでした: ' + JSON.stringify(data));
+      }
+    } catch (error) {
+      console.error('メディアアップロードエラー:', error);
+      alert('ファイルのアップロードに失敗しました。');
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  // ファイル選択ボタンからのアップロード
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await uploadFile(files[0]);
+  };
+
+  // Ctrl+V（クリップボードからの画像貼り付け）アップロード
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isUploading) return;
+
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          const ext = file.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+          const namedFile = file.name
+            ? file
+            : new File([file], `clipboard.${ext}`, { type: file.type });
+
+          e.preventDefault();
+          await uploadFile(namedFile);
+          break;
+        }
+      }
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!content.trim()) return;
+
+    setIsSubmitting(true);
+    try {
+      const tags: string[][] = [['client', 'hinotr']];
+
+      follows.forEach((user) => {
+        if (content.includes(`@${user.name}`)) {
+          tags.push(['p', user.pubkey]);
+        }
+      });
+
+      // ハッシュタグを抽出して ['t', 'タグ名'] を追加（NIP-12準拠）
+      const hashtagRegex = /(?:^|[\s\u3000])#([^\s\u3000#.,!?;:'"()[\]{}<>]+)/g;
+      const addedHashtags = new Set<string>();
+      let match: RegExpExecArray | null;
+
+      while ((match = hashtagRegex.exec(content)) !== null) {
+        const normalizedTag = match[1].toLowerCase();
+        if (normalizedTag && !addedHashtags.has(normalizedTag)) {
+          addedHashtags.add(normalizedTag);
+          tags.push(['t', normalizedTag]);
+        }
+      }
+
+      const template = {
+        kind: 1,
+        created_at: Math.floor(Date.now() / 1000),
+        tags,
+        content,
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('投稿イベントの署名に失敗しました。');
+      }
+
+      await pool.publish(DEFAULT_RELAYS, signedEvent as any);
+      setContent('');
+      setShowEmojiPicker(false);
+      setMentionQuery(null);
+      onClose();
+    } catch (error) {
+      console.error('投稿失敗:', error);
+      alert('投稿に失敗しました。ログイン状態や拡張機能を確認してください。');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+      <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative">
+        <h2 className="text-lg font-bold mb-3">投稿</h2>
+
+        <form onSubmit={handleSubmit}>
+          <div className="relative">
+            <textarea
+              ref={textareaRef}
+              value={content}
+              onChange={handleTextChange}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={isUploading ? 'アップロード中...' : '今なにしてる？ (@でメンション)'}
+              disabled={isUploading}
+              className="w-full h-32
