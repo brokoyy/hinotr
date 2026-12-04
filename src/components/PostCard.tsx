@@ -2,13 +2,14 @@ import { useState, useEffect } from 'react';
 import { nip19 } from 'nostr-tools';
 import { AlertTriangle } from 'lucide-react'; // ← ここに必ず記述してください
 import type { AppMode, TimelinePost } from '../types/nostr';
-import { pool, DEFAULT_RELAYS } from '../lib/nostr';
+import { pool, DEFAULT_RELAYS, signNostrEvent, type StoredAuth } from '../lib/nostr';
 import type { Event as NostrEvent } from 'nostr-tools';
 import { ParsedContent } from './EmojiParser';
 
 interface PostCardProps {
   post: TimelinePost;
   mode: AppMode;
+  auth?: StoredAuth | null;
 }
 
 interface Profile {
@@ -367,7 +368,7 @@ function MentionTextRenderer({ text, tags }: { text: string; tags: string[][] })
   return <>{parts.length > 0 ? parts : <ParsedContent content={text} tags={tags} />}</>;
 }
 
-export function PostCard({ post, mode }: PostCardProps) {
+export function PostCard({ post, mode, auth }: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(
     profileCache[post.pubkey] || null
   );
@@ -375,6 +376,8 @@ export function PostCard({ post, mode }: PostCardProps) {
   const [replyText, setReplyText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReacting, setIsReacting] = useState(false);
+  const [isReposting, setIsReposting] = useState(false);
+  const [hasReposted, setHasReposted] = useState(false);
 
   // NIP-36 Content Warning の判定
   const contentWarningTag = post.tags?.find((tag) => tag[0] === 'content-warning');
@@ -395,22 +398,36 @@ export function PostCard({ post, mode }: PostCardProps) {
   const [hasMyReactionOnRelay, setHasMyReactionOnRelay] = useState(false);
 
   useEffect(() => {
-    if (window.nostr && typeof window.nostr.getPublicKey === 'function') {
-      window.nostr.getPublicKey().then((pubkey) => {
-        if (pubkey) {
-          const myExistingReactionEvent = fetchedReactions.find((r) => r.pubkey === pubkey);
-          if (myExistingReactionEvent) {
-            setHasMyReactionOnRelay(true);
-            const emoji = myExistingReactionEvent.content.trim() === '' ? '♡' : myExistingReactionEvent.content;
-            setMyReaction(emoji);
-            try {
-              localStorage.setItem(`hinotr_reaction_${post.id}`, emoji);
-            } catch {}
-          }
+    const resolveActivePubkey = async (): Promise<string | null> => {
+      if (auth?.pubkey) return auth.pubkey;
+      if (!auth && window.nostr && typeof window.nostr.getPublicKey === 'function') {
+        try {
+          return await window.nostr.getPublicKey();
+        } catch {
+          return null;
         }
-      }).catch(() => {});
-    }
-  }, [fetchedReactions, post.id]);
+      }
+      return null;
+    };
+
+    let isMounted = true;
+    resolveActivePubkey().then((activePubkey) => {
+      if (!isMounted || !activePubkey) return;
+      const myExistingReactionEvent = fetchedReactions.find((r) => r.pubkey === activePubkey);
+      if (myExistingReactionEvent) {
+        setHasMyReactionOnRelay(true);
+        const emoji = myExistingReactionEvent.content.trim() === '' ? '♡' : myExistingReactionEvent.content;
+        setMyReaction(emoji);
+        try {
+          localStorage.setItem(`hinotr_reaction_${post.id}`, emoji);
+        } catch {}
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [fetchedReactions, post.id, auth]);
 
   const totalFetchedCount = fetchedReactions.length;
   const isLocalStorageActive = !!myReaction && !hasMyReactionOnRelay;
@@ -453,7 +470,7 @@ export function PostCard({ post, mode }: PostCardProps) {
   }, [post.pubkey]);
 
   const handleReactionClick = async () => {
-    if (mode === 'HINOTORI' || !window.nostr || isReacting) return;
+    if (mode === 'HINOTORI' || isReacting) return;
 
     const nextEmoji = Math.random() < 0.5 ? '🎤' : '🎸';
     const prevReaction = myReaction;
@@ -475,8 +492,11 @@ export function PostCard({ post, mode }: PostCardProps) {
         ],
         content: nextEmoji,
       };
-      const signedEvent = await window.nostr.signEvent(template);
-      await pool.publish(DEFAULT_RELAYS, signedEvent);
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リアクションイベントの署名に失敗しました。');
+      }
+      await pool.publish(DEFAULT_RELAYS, signedEvent as any);
     } catch (e) {
       console.error('リアクション失敗:', e);
       setMyReaction(prevReaction);
@@ -487,13 +507,44 @@ export function PostCard({ post, mode }: PostCardProps) {
           localStorage.removeItem(`hinotr_reaction_${post.id}`);
         }
       } catch {}
+      alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
     } finally {
       setIsReacting(false);
     }
   };
 
+  const handleRepostClick = async () => {
+    if (mode === 'HINOTORI' || isReposting) return;
+    if (!confirm('この投稿をリポストしますか？')) return;
+
+    setIsReposting(true);
+    try {
+      const template = {
+        kind: 6,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', post.id],
+          ['p', post.pubkey],
+          ['client', 'hinotr'],
+        ],
+        content: JSON.stringify(post),
+      };
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リポストイベントの署名に失敗しました。');
+      }
+      await pool.publish(DEFAULT_RELAYS, signedEvent as any);
+      setHasReposted(true);
+    } catch (e) {
+      console.error('リポスト失敗:', e);
+      alert('リポストに失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsReposting(false);
+    }
+  };
+
   const handleSendReply = async () => {
-    if (mode === 'HINOTORI' || !window.nostr || !replyText.trim()) return;
+    if (mode === 'HINOTORI' || isSubmitting || !replyText.trim()) return;
 
     setIsSubmitting(true);
     try {
@@ -507,12 +558,16 @@ export function PostCard({ post, mode }: PostCardProps) {
         ],
         content: replyText,
       };
-      const signedEvent = await window.nostr.signEvent(template);
-      await pool.publish(DEFAULT_RELAYS, signedEvent);
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リプライイベントの署名に失敗しました。');
+      }
+      await pool.publish(DEFAULT_RELAYS, signedEvent as any);
       setReplyText('');
       setShowReplyBox(false);
     } catch (e) {
       console.error('リプライ失敗:', e);
+      alert('返信の送信に失敗しました。ログイン状態を確認してください。');
     } finally {
       setIsSubmitting(false);
     }
@@ -645,6 +700,7 @@ export function PostCard({ post, mode }: PostCardProps) {
             <div className="flex items-center justify-between mt-3 text-xs opacity-70">
               <div className="flex items-center gap-4 flex-wrap">
                 <button
+                  type="button"
                   onClick={() => setShowReplyBox(!showReplyBox)}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
                 >
@@ -652,14 +708,21 @@ export function PostCard({ post, mode }: PostCardProps) {
                 </button>
                 
                 <button
-                  onClick={() => confirm('この投稿をリポストしますか？') && alert('リポスト機能は調整中です')}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 hover:text-green-500 transition-colors"
+                  type="button"
+                  onClick={handleRepostClick}
+                  disabled={isReposting}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                    hasReposted
+                      ? 'border-green-500 text-green-500 bg-green-500/10'
+                      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                  }`}
                 >
-                  <span>🔁</span> <span>リポスト</span>
+                  <span>🔁</span> <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
                 </button>
                 
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={handleReactionClick}
                     disabled={isReacting}
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
@@ -692,6 +755,7 @@ export function PostCard({ post, mode }: PostCardProps) {
                 className="flex-1 px-3 py-1 text-sm rounded border border-slate-300 dark:border-slate-700 bg-transparent"
               />
               <button
+                type="button"
                 onClick={handleSendReply}
                 disabled={isSubmitting}
                 className="px-3 py-1 bg-blue-500 text-white text-xs rounded hover:bg-blue-600 disabled:opacity-50"
