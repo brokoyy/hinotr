@@ -1,261 +1,194 @@
-import { useState, useEffect, useRef } from 'react';
-import type { AppMode, Theme } from './types/nostr';
-import { loginWithNip07, type StoredAuth } from './lib/nostr';
-import { useNostrTimeline } from './hooks/useNostrTimeline';
-import { useNostrNotifications } from './hooks/useNostrNotifications';
-import { Header } from './components/Header';
-import { Timeline } from './components/Timeline';
-import { PostForm } from './components/PostForm';
-import { SettingsModal } from './components/SettingsModal';
-import { NotificationsModal } from './components/NotificationsModal';
-import { PrivateKeyLoginModal } from './components/PrivateKeyLoginModal';
+import { SimplePool, getPublicKey, nip19, finalizeEvent, type EventTemplate } from 'nostr-tools';
+import type { NostrEvent } from '../types/nostr';
 
-const STORAGE_KEY_PUBKEY = 'hinotr_pubkey';
-const STORAGE_KEY_AUTH = 'hinotr_auth';
-const STORAGE_KEY_THEME = 'hinotr_theme';
-const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
+// デフォルト接続用リレー
+export const DEFAULT_RELAYS = [
+  'wss://r.kojira.io',
+  'wss://relay-jp.nostr.wirednet.jp',
+  'wss://nos.lol',
+  'wss://relay.nostr.band',
+];
 
-function loadInitialAuth(): StoredAuth | null {
+export const pool = new SimplePool();
+
+// NIP-89 (kind: 31990) クライアント識別子設定
+export const HINOTR_CLIENT_NAME = 'hinotr';
+export const HINOTR_CREATOR_NPUB =
+  'npub178takzd7kyxec2drcnjczxhvkpx2yry0dvraaj7ydf3xv0m4wqpspgnjhp';
+export const HINOTR_CREATOR_PUBKEY_HEX: string = (() => {
   try {
-    const savedAuth = localStorage.getItem(STORAGE_KEY_AUTH);
-    if (savedAuth) {
-      const parsed = JSON.parse(savedAuth) as StoredAuth;
-      if (parsed?.pubkey && (parsed.method === 'nip07' || parsed.method === 'nsec')) {
-        return parsed;
-      }
-    }
-  } catch {}
+    const decoded = nip19.decode(HINOTR_CREATOR_NPUB);
+    return decoded.type === 'npub' ? (decoded.data as string) : '';
+  } catch {
+    return '';
+  }
+})();
+export const HINOTR_NIP89_D_TAG = 'hinotr';
+export const HINOTR_NIP89_ADDRESS = `31990:${HINOTR_CREATOR_PUBKEY_HEX}:${HINOTR_NIP89_D_TAG}`;
+export const HINOTR_NIP89_RELAY_HINT = 'wss://relay.nostr.band';
+
+export function buildClientTag(): string[] {
+  return [
+    'client',
+    HINOTR_CLIENT_NAME,
+    HINOTR_NIP89_ADDRESS,
+    HINOTR_NIP89_RELAY_HINT,
+  ];
+}
+
+export type AuthMethod = 'nip07' | 'nsec';
+
+export interface StoredAuth {
+  method: AuthMethod;
+  pubkey: string;
+  privkeyHex?: string; // nsecログイン時のみ端末内（localStorage）に保管
+}
+
+export async function loginWithNip07(): Promise<string | null> {
+  if (!window.nostr) {
+    alert('NIP-07拡張機能（nos2x, Albyなど）が見つかりません。');
+    return null;
+  }
+  try {
+    const pubkey = await window.nostr.getPublicKey();
+    return pubkey;
+  } catch (error) {
+    console.error('ログインに失敗しました:', error);
+    return null;
+  }
+}
+
+export function parsePrivateKeyInput(rawInput: string): {
+  privkeyHex: string;
+  pubkey: string;
+} | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
 
   try {
-    const legacyPubkey = localStorage.getItem(STORAGE_KEY_PUBKEY);
-    if (legacyPubkey) {
-      return { method: 'nip07', pubkey: legacyPubkey };
+    if (trimmed.startsWith('nsec1')) {
+      const decoded = nip19.decode(trimmed);
+      if (decoded.type !== 'nsec') return null;
+
+      const bytes = decoded.data as Uint8Array;
+      const privkeyHex = Array.from(bytes)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      const pubkey = getPublicKey(bytes);
+      return { privkeyHex, pubkey };
     }
-  } catch {}
+
+    if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+      const privkeyHex = trimmed.toLowerCase();
+      const bytes = new Uint8Array(
+        privkeyHex.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
+      );
+      const pubkey = getPublicKey(bytes);
+      return { privkeyHex, pubkey };
+    }
+
+    return null;
+  } catch (error) {
+    console.error('秘密鍵の解析に失敗しました:', error);
+    return null;
+  }
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const matched = hex.match(/.{1,2}/g);
+  if (!matched) return new Uint8Array();
+  return new Uint8Array(matched.map((byte) => parseInt(byte, 16)));
+}
+
+export async function signNostrEvent(
+  template: EventTemplate,
+  auth?: StoredAuth | null
+): Promise<NostrEvent | null> {
+  if (auth?.method === 'nsec' && auth.privkeyHex) {
+    const bytes = hexToBytes(auth.privkeyHex);
+    return finalizeEvent(template, bytes) as unknown as NostrEvent;
+  }
+
+  if (auth?.method === 'nip07' || !auth) {
+    if (!window.nostr?.signEvent) {
+      throw new Error('署名手段（NIP-07拡張機能または秘密鍵）が見つかりません。');
+    }
+    const signed = await window.nostr.signEvent(template);
+    return signed as unknown as NostrEvent;
+  }
 
   return null;
 }
 
-export default function App() {
-  const [mode, setMode] = useState<AppMode>('PHANTOM');
-
-  const [theme, setTheme] = useState<Theme>(() => {
-    try {
-      const savedTheme = localStorage.getItem(STORAGE_KEY_THEME);
-      if (savedTheme === 'light' || savedTheme === 'dark') {
-        return savedTheme;
+// Kind 10002 から Read リレーを抽出
+export function parseNip65Relays(event: NostrEvent): string[] {
+  const readRelays: string[] = [];
+  for (const tag of event.tags) {
+    if (tag[0] === 'r' && tag[1]) {
+      const url = tag[1];
+      const marker = tag[2]; // 'read', 'write', または未指定
+      if (!marker || marker === 'read') {
+        readRelays.push(url);
       }
-    } catch (e) {}
-    return 'light';
-  });
-
-  const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
-  const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
-  const [isPostFormOpen, setIsPostFormOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [isAtTop, setIsAtTop] = useState(true);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-
-  const pubkey = auth?.pubkey ?? null;
-
-  const [lastReadTime, setLastReadTime] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_LAST_READ);
-      return saved ? Number(saved) : 0;
-    } catch {
-      return 0;
     }
-  });
+  }
+  return readRelays;
+}
 
-  useEffect(() => {
-    try {
-      if (auth) {
-        localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(auth));
-        localStorage.setItem(STORAGE_KEY_PUBKEY, auth.pubkey);
-      } else {
-        localStorage.removeItem(STORAGE_KEY_AUTH);
-        localStorage.removeItem(STORAGE_KEY_PUBKEY);
-      }
-    } catch (e) {}
-  }, [auth]);
+// NIP-89 (kind: 31990) Handler Information イベントを発行・更新する
+export async function publishHinotrHandlerEvent(
+  auth: StoredAuth,
+  params: {
+    name?: string;
+    about?: string;
+    picture?: string;
+    appUrl?: string;
+    targetRelays?: string[];
+  } = {}
+): Promise<NostrEvent> {
+  if (!HINOTR_CREATOR_PUBKEY_HEX || auth.pubkey !== HINOTR_CREATOR_PUBKEY_HEX) {
+    throw new Error('作成者アカウント（npub178takz...）でログインしている必要があります。');
+  }
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_THEME, theme);
-    } catch (e) {}
-  }, [theme]);
-
-  const { posts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
-    pubkey,
-    mode,
-    isAtTop
+  const appName = (params.name || HINOTR_CLIENT_NAME).trim();
+  const baseUrl = (params.appUrl || window.location.origin).replace(/\/+$/, '');
+  const relaysToPublish = Array.from(
+    new Set([...(params.targetRelays || []), ...DEFAULT_RELAYS])
   );
-  const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
-  // 一番上に戻ったとき、保留されていた新着投稿を自動的にタイムラインへ反映する
-  useEffect(() => {
-    if (isAtTop && pendingPosts.length > 0) {
-      loadNewPosts();
-    }
-  }, [isAtTop, pendingPosts.length, loadNewPosts]);
+  const tags: string[][] = [
+    ['d', HINOTR_NIP89_D_TAG],
+    ['k', '1'],
+    ['k', '6'],
+    ['k', '7'],
+    ['web', `${baseUrl}/<bech32>`, 'nevent'],
+    ['web', baseUrl],
+  ];
 
-  const hasUnread = notifications.length > 0 && notifications[0].created_at > lastReadTime;
-
-  const handleOpenNotifications = () => {
-    setIsNotificationsOpen(true);
-    if (notifications.length > 0) {
-      const latestTime = notifications[0].created_at;
-      setLastReadTime(latestTime);
-      try {
-        localStorage.setItem(STORAGE_KEY_LAST_READ, String(latestTime));
-      } catch {}
-    }
+  const profilePayload: Record<string, string> = {
+    name: appName,
+    display_name: appName,
+    about:
+      params.about?.trim() ||
+      'PHANTOM & HINOTORI timeline Nostr web client',
   };
 
-  const handleLogin = async () => {
-    const key = await loginWithNip07();
-    if (key) {
-      setAuth({ method: 'nip07', pubkey: key });
-    }
+  if (params.picture?.trim()) {
+    profilePayload.picture = params.picture.trim();
+  }
+
+  const template: EventTemplate = {
+    kind: 31990,
+    created_at: Math.floor(Date.now() / 1000),
+    tags,
+    content: JSON.stringify(profilePayload),
   };
 
-  const handlePrivateKeyLoginSuccess = ({
-    pubkey: derivedPubkey,
-    privkeyHex,
-  }: {
-    pubkey: string;
-    privkeyHex: string;
-  }) => {
-    setAuth({
-      method: 'nsec',
-      pubkey: derivedPubkey,
-      privkeyHex,
-    });
-  };
+  const signed = await signNostrEvent(template, auth);
+  if (!signed) {
+    throw new Error('kind: 31990 イベントの署名に失敗しました。');
+  }
 
-  const handleLogout = () => {
-    setAuth(null);
-  };
-
-  // タイムラインの長さに応じて伸びるグラデーション定義
-  const themeClasses = {
-    PHANTOM: {
-      light: 'bg-gradient-to-b from-white via-white/90 to-blue-400 text-slate-900',
-      dark: 'bg-gradient-to-b from-black via-slate-950 to-blue-950 text-white',
-    },
-    HINOTORI: {
-      light: 'bg-gradient-to-b from-white to-orange-300 text-slate-900',
-      dark: 'bg-gradient-to-b from-black via-orange-950 to-orange-900 text-white',
-    },
-  }[mode][theme];
-
-  return (
-    <div className={`min-h-screen transition-colors duration-500 ${themeClasses}`}>
-      <div
-        ref={scrollContainerRef}
-        className="max-w-xl mx-auto min-h-screen border-x border-white/10 flex flex-col relative"
-      >
-        <Header
-          mode={mode}
-          setMode={setMode}
-          theme={theme}
-          setTheme={setTheme}
-          pubkey={pubkey}
-          userProfile={userProfile}
-          onLogin={handleLogin}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenNotifications={handleOpenNotifications}
-          hasUnread={hasUnread}
-        />
-
-        <main className="flex-1 flex flex-col">
-          {!pubkey && (
-            <div className="p-12 text-center text-sm opacity-80 flex flex-col items-center gap-4">
-              <p>NIP-07 拡張機能または秘密鍵でログインするとタイムラインが表示されます。</p>
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleLogin}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition"
-                >
-                  NIP-07 でログイン
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsPrivateKeyModalOpen(true)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-white/15 transition"
-                >
-                  秘密鍵でログイン
-                </button>
-              </div>
-            </div>
-          )}
-
-          {pubkey && posts.length === 0 && (
-            <div className="p-8 text-center text-xs opacity-60">
-              タイムラインを読み込み中...
-            </div>
-          )}
-
-          {pubkey && posts.length > 0 && (
-            <Timeline
-              posts={posts}
-              pendingPosts={pendingPosts}
-              onLoadNew={loadNewPosts}
-              onAtTopChange={setIsAtTop}
-              mode={mode}
-              auth={auth}
-            />
-          )}
-        </main>
-
-        {/* 投稿ボタン：羽ペンアイコン */}
-        {mode === 'PHANTOM' && pubkey && (
-          <button
-            type="button"
-            onClick={() => setIsPostFormOpen(true)}
-            className="fixed bottom-6 right-6 lg:left-[calc(50%+30rem)] lg:bottom-6 w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105 z-40"
-            title="投稿する"
-          >
-            <svg className="w-7 h-7 fill-current" viewBox="0 0 512 512">
-              <path d="M447.1 64.9c-29.2-29.2-76.6-29.2-105.8 0L77.7 328.5c-7.5 7.5-12.8 16.8-15.1 27L41.3 454.4c-3.1 13.7 9 25.8 22.7 22.7l98.9-21.3c10.2-2.2 19.5-7.6 27-15.1L447.2 170.7c29.2-29.2 29.2-76.6 0-105.8zM147.2 419.2l-58.4 12.6 12.6-58.4L278 194.2l45.8 45.8-176.6 179.2zM336.5 208.5l-45.8-45.8 43.1-43.1c14.6-14.6 38.3-14.6 52.9 0l31.5 31.5c14.6 14.6 14.6 38.3 0 52.9l-81.7 44.5z" />
-              <path fill="#2563EB" d="M192.2 301.2l128-128c6.2-6.2 6.2-16.4 0-22.6s-16.4-6.2-22.6 0l-128 128c-6.2 6.2-6.2 16.4 0 22.6s16.4 6.2 22.6 0z" />
-            </svg>
-          </button>
-        )}
-
-        <PrivateKeyLoginModal
-          isOpen={isPrivateKeyModalOpen}
-          onClose={() => setIsPrivateKeyModalOpen(false)}
-          onSuccess={handlePrivateKeyLoginSuccess}
-        />
-
-        <PostForm
-          isOpen={isPostFormOpen}
-          onClose={() => setIsPostFormOpen(false)}
-          pubkey={pubkey}
-          auth={auth}
-        />
-
-        <SettingsModal
-          isOpen={isSettingsOpen}
-          onClose={() => setIsSettingsOpen(false)}
-          onLogout={handleLogout}
-          relays={relays}
-          theme={theme}
-          setTheme={setTheme}
-          auth={auth}
-        />
-
-        <NotificationsModal
-          isOpen={isNotificationsOpen}
-          onClose={() => setIsNotificationsOpen(false)}
-          theme={theme}
-          notifications={notifications}
-          loading={notificationsLoading}
-        />
-      </div>
-    </div>
-  );
+  await Promise.allSettled(pool.publish(relaysToPublish, signed as any));
+  return signed;
 }
