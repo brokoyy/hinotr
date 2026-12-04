@@ -11,6 +11,24 @@ export const DEFAULT_RELAYS = [
 
 export const pool = new SimplePool();
 
+// NIP-89 (kind: 31990) クライアント識別子設定
+// npub178takzd7kyxec2drcnjczxhvkpx2yry0dvraaj7ydf3xv0m4wqpspgnjhp に対応する hex 公開鍵
+export const HINOTR_CLIENT_NAME = 'hinotr';
+export const HINOTR_CREATOR_PUBKEY_HEX =
+  '25573c46c976b7cf1a59907fe2812c464ba277f9cd4330c22416d1ec677c5f44';
+export const HINOTR_NIP89_D_TAG = 'hinotr';
+export const HINOTR_NIP89_ADDRESS = `31990:${HINOTR_CREATOR_PUBKEY_HEX}:${HINOTR_NIP89_D_TAG}`;
+export const HINOTR_NIP89_RELAY_HINT = 'wss://relay.nostr.band';
+
+export function buildClientTag(): string[] {
+  return [
+    'client',
+    HINOTR_CLIENT_NAME,
+    HINOTR_NIP89_ADDRESS,
+    HINOTR_NIP89_RELAY_HINT,
+  ];
+}
+
 export type AuthMethod = 'nip07' | 'nsec';
 
 export interface StoredAuth {
