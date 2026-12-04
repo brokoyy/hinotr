@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import type { AppMode, Theme } from './types/nostr';
-import { loginWithNip07 } from './lib/nostr';
+import { loginWithNip07, type StoredAuth } from './lib/nostr';
 import { useNostrTimeline } from './hooks/useNostrTimeline';
 import { useNostrNotifications } from './hooks/useNostrNotifications';
 import { Header } from './components/Header';
@@ -8,10 +8,33 @@ import { Timeline } from './components/Timeline';
 import { PostForm } from './components/PostForm';
 import { SettingsModal } from './components/SettingsModal';
 import { NotificationsModal } from './components/NotificationsModal';
+import { PrivateKeyLoginModal } from './components/PrivateKeyLoginModal';
 
 const STORAGE_KEY_PUBKEY = 'hinotr_pubkey';
+const STORAGE_KEY_AUTH = 'hinotr_auth';
 const STORAGE_KEY_THEME = 'hinotr_theme';
 const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
+
+function loadInitialAuth(): StoredAuth | null {
+  try {
+    const savedAuth = localStorage.getItem(STORAGE_KEY_AUTH);
+    if (savedAuth) {
+      const parsed = JSON.parse(savedAuth) as StoredAuth;
+      if (parsed?.pubkey && (parsed.method === 'nip07' || parsed.method === 'nsec')) {
+        return parsed;
+      }
+    }
+  } catch {}
+
+  try {
+    const legacyPubkey = localStorage.getItem(STORAGE_KEY_PUBKEY);
+    if (legacyPubkey) {
+      return { method: 'nip07', pubkey: legacyPubkey };
+    }
+  } catch {}
+
+  return null;
+}
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('PHANTOM');
@@ -26,12 +49,15 @@ export default function App() {
     return 'light';
   });
 
-  const [pubkey, setPubkey] = useState<string | null>(null);
+  const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
+  const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isAtTop, setIsAtTop] = useState(true);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const pubkey = auth?.pubkey ?? null;
 
   const [lastReadTime, setLastReadTime] = useState<number>(() => {
     try {
@@ -43,11 +69,16 @@ export default function App() {
   });
 
   useEffect(() => {
-    const savedKey = localStorage.getItem(STORAGE_KEY_PUBKEY);
-    if (savedKey) {
-      setPubkey(savedKey);
-    }
-  }, []);
+    try {
+      if (auth) {
+        localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(auth));
+        localStorage.setItem(STORAGE_KEY_PUBKEY, auth.pubkey);
+      } else {
+        localStorage.removeItem(STORAGE_KEY_AUTH);
+        localStorage.removeItem(STORAGE_KEY_PUBKEY);
+      }
+    } catch (e) {}
+  }, [auth]);
 
   useEffect(() => {
     try {
@@ -85,14 +116,26 @@ export default function App() {
   const handleLogin = async () => {
     const key = await loginWithNip07();
     if (key) {
-      localStorage.setItem(STORAGE_KEY_PUBKEY, key);
-      setPubkey(key);
+      setAuth({ method: 'nip07', pubkey: key });
     }
   };
 
+  const handlePrivateKeyLoginSuccess = ({
+    pubkey: derivedPubkey,
+    privkeyHex,
+  }: {
+    pubkey: string;
+    privkeyHex: string;
+  }) => {
+    setAuth({
+      method: 'nsec',
+      pubkey: derivedPubkey,
+      privkeyHex,
+    });
+  };
+
   const handleLogout = () => {
-    localStorage.removeItem(STORAGE_KEY_PUBKEY);
-    setPubkey(null);
+    setAuth(null);
   };
 
   // タイムラインの長さに応じて伸びるグラデーション定義
@@ -129,7 +172,23 @@ export default function App() {
         <main className="flex-1 flex flex-col">
           {!pubkey && (
             <div className="p-12 text-center text-sm opacity-80 flex flex-col items-center gap-4">
-              <p>NIP-07 拡張機能でログインするとタイムラインが表示されます。</p>
+              <p>NIP-07 拡張機能または秘密鍵でログインするとタイムラインが表示されます。</p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleLogin}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition"
+                >
+                  NIP-07 でログイン
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPrivateKeyModalOpen(true)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-white/15 transition"
+                >
+                  秘密鍵でログイン
+                </button>
+              </div>
             </div>
           )}
 
@@ -164,29 +223,12 @@ export default function App() {
           </button>
         )}
 
+        <PrivateKeyLoginModal
+          isOpen={isPrivateKeyModalOpen}
+          onClose={() => setIsPrivateKeyModalOpen(false)}
+          onSuccess={handlePrivateKeyLoginSuccess}
+        />
+
         <PostForm
           isOpen={isPostFormOpen}
-          onClose={() => setIsPostFormOpen(false)}
-          pubkey={pubkey}
-        />
-
-        <SettingsModal
-          isOpen={isSettingsOpen}
-          onClose={() => setIsSettingsOpen(false)}
-          onLogout={handleLogout}
-          relays={relays}
-          theme={theme}
-          setTheme={setTheme}
-        />
-
-        <NotificationsModal
-          isOpen={isNotificationsOpen}
-          onClose={() => setIsNotificationsOpen(false)}
-          theme={theme}
-          notifications={notifications}
-          loading={notificationsLoading}
-        />
-      </div>
-    </div>
-  );
-}
+          onClose={() => setIsPostFormOpen(
