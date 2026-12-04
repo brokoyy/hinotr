@@ -238,11 +238,16 @@ export function useNostrTimeline(
             }
           }, 1000);
         } else {
-          // HINOTORIモード（過去24時間〜10分前の投稿）
+          // HINOTORIモード：ちょうど1年前（365日前）から6時間分の投稿を取得
+          const oneYearAgo = now - 365 * 86400;
+          const sixHoursSeconds = 6 * 3600;
+          const sinceTime = oneYearAgo - sixHoursSeconds;
+          const untilTime = oneYearAgo;
+
           const rawPosts = (await pool.querySync(userRelays, {
             kinds: [1],
-            since: now - 86400,
-            until: now - 600,
+            since: sinceTime,
+            until: untilTime,
             limit: 100,
             authors: targetAuthors,
           } as any)) as NostrEvent[];
@@ -250,6 +255,7 @@ export function useNostrTimeline(
           if (!isMounted) return;
 
           const formatted = rawPosts
+            .filter((p) => p.created_at >= sinceTime && p.created_at <= untilTime)
             .map((p) => ({ ...p, reactions: [] }))
             .sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
 
