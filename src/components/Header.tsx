@@ -10,10 +10,10 @@ interface HeaderProps {
   setTheme: (theme: Theme) => void;
   pubkey: string | null;
   userProfile?: UserProfile | null;
-  onLogin: () => void;
+  onLogin?: () => void;
   onOpenSettings: () => void;
   onOpenNotifications?: () => void;
-  hasUnread?: boolean; // ★ 追加: 未読があるかどうかのフラグ
+  hasUnread?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -22,10 +22,9 @@ export const Header: React.FC<HeaderProps> = ({
   theme,
   pubkey,
   userProfile,
-  onLogin,
   onOpenSettings,
   onOpenNotifications,
-  hasUnread = false, // デフォルトは false
+  hasUnread = false,
 }) => {
   const isDark = theme === 'dark';
 
@@ -104,14 +103,13 @@ export const Header: React.FC<HeaderProps> = ({
           title="通知"
         >
           <span className="inline-block">🔥</span>
-          {/* 未読時にさらに分かりやすくするための赤色ドット（お好みで併用） */}
           {hasUnread && (
             <span className="absolute top-1 right-1 w-2 h-2 bg-orange-500 rounded-full animate-ping" />
           )}
         </button>
 
-        {/* ログインアイコン ＆ 設定 */}
-        {pubkey ? (
+        {/* ログイン後のプロフィール＆設定ボタン */}
+        {pubkey && (
           <button
             onClick={onOpenSettings}
             className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition border ${
@@ -133,13 +131,6 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="text-xs font-mono opacity-80 hidden sm:inline">
               {formatNpub(pubkey)}
             </span>
-          </button>
-        ) : (
-          <button
-            onClick={onLogin}
-            className="px-3 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-xl shadow-sm transition"
-          >
-            NIP-07でログイン
           </button>
         )}
       </div>
