@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { PostCard } from './PostCard';
 import type { AppMode, TimelinePost } from '../types/nostr';
+import type { StoredAuth } from '../lib/nostr';
 
 interface TimelineProps {
   posts: TimelinePost[];
@@ -8,6 +9,7 @@ interface TimelineProps {
   onLoadNew: () => void;
   onAtTopChange?: (isAtTop: boolean) => void;
   mode: AppMode;
+  auth?: StoredAuth | null;
 }
 
 const TOP_THRESHOLD = 24;
@@ -26,6 +28,7 @@ export function Timeline({
   onLoadNew,
   onAtTopChange,
   mode,
+  auth,
 }: TimelineProps) {
   const [isAtTop, setIsAtTop] = useState(true);
   const onAtTopChangeRef = useRef(onAtTopChange);
@@ -75,7 +78,7 @@ export function Timeline({
 
       <div>
         {posts.map((post) => (
-          <PostCard key={post.id} post={post} mode={mode} />
+          <PostCard key={post.id} post={post} mode={mode} auth={auth} />
         ))}
       </div>
     </div>
