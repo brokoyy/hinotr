@@ -151,10 +151,10 @@ export default function App() {
   }[mode][theme];
 
   return (
-    <div className={`min-h-screen transition-colors duration-500 ${themeClasses}`}>
+    <div className={`min-h-screen overflow-x-hidden transition-colors duration-500 ${themeClasses}`}>
       <div
         ref={scrollContainerRef}
-        className="max-w-xl mx-auto min-h-screen border-x border-white/10 flex flex-col relative"
+        className="max-w-xl mx-auto min-h-screen border-x border-white/10 flex flex-col relative overflow-x-hidden"
       >
         <Header
           mode={mode}
@@ -169,7 +169,7 @@ export default function App() {
           hasUnread={hasUnread}
         />
 
-        <main className="flex-1 flex flex-col">
+        <main className="flex-1 flex flex-col min-w-0">
           {!pubkey && (
             <div className="p-12 text-center text-sm opacity-80 flex flex-col items-center gap-4">
               <p>NIP-07 拡張機能または秘密鍵でログインするとタイムラインが表示されます。</p>
