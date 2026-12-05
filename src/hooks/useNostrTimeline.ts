@@ -108,6 +108,7 @@ export function useNostrTimeline(
   const isAtTopRef = useRef<boolean>(isAtTop);
   isAtTopRef.current = isAtTop;
 
+  const allowedAuthorsRef = useRef<Set<string>>(new Set(pubkey ? [pubkey] : []));
   const lastFetchAtRef = useRef<number>(0);
 
   const loadNewPosts = useCallback(() => {
@@ -133,6 +134,7 @@ export function useNostrTimeline(
     if (!pubkey) {
       setUserProfile(null);
       setPendingPosts([]);
+      allowedAuthorsRef.current = new Set();
       return;
     }
 
@@ -152,6 +154,9 @@ export function useNostrTimeline(
       return [];
     };
 
+    const initialCachedFollows = loadCachedFollows();
+    allowedAuthorsRef.current = new Set([pubkey, ...initialCachedFollows]);
+
     const fetchTimelineOnce = async (isTabReturn: boolean = false) => {
       if (!isMounted) return;
       if (isTabReturn && Date.now() - lastFetchAtRef.current < TAB_RETURN_COOLDOWN_MS) {
@@ -160,10 +165,9 @@ export function useNostrTimeline(
       lastFetchAtRef.current = Date.now();
 
       try {
-        // 1. キャッシュ済みフォローリストで即座にクエリを開始しつつ、
-        //    Kind 10002 / Kind 0 / Kind 3 を並列取得
         const cachedFollows = loadCachedFollows();
         const initialAuthors = Array.from(new Set([pubkey, ...cachedFollows]));
+        allowedAuthorsRef.current = new Set(initialAuthors);
 
         const [relayListEvents, profileEvents, contactEvents] = await Promise.all([
           queryWithTimeout<NostrEvent>(DEFAULT_RELAYS, {
@@ -223,6 +227,8 @@ export function useNostrTimeline(
             ? Array.from(new Set([pubkey, ...follows]))
             : initialAuthors;
 
+        allowedAuthorsRef.current = new Set(targetAuthors);
+
         const now = Math.floor(Date.now() / 1000);
 
         if (mode === 'PHANTOM') {
@@ -236,7 +242,11 @@ export function useNostrTimeline(
           if (!isMounted) return;
 
           const validPosts = rawPosts
-            .filter((p) => now - p.created_at < 600)
+            .filter(
+              (p) =>
+                now - p.created_at < 600 &&
+                allowedAuthorsRef.current.has(p.pubkey)
+            )
             .map((p) => ({ ...p, reactions: [] }))
             .sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
 
@@ -244,7 +254,11 @@ export function useNostrTimeline(
             const existingIds = new Set(prev.map((p) => p.id));
             const newItems = validPosts.filter((p) => !existingIds.has(p.id));
             const merged = [...newItems, ...prev]
-              .filter((p) => now - p.created_at < 600)
+              .filter(
+                (p) =>
+                  now - p.created_at < 600 &&
+                  allowedAuthorsRef.current.has(p.pubkey)
+              )
               .sort((a, b) => b.created_at - a.created_at);
             try {
               localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(merged));
@@ -269,7 +283,12 @@ export function useNostrTimeline(
           if (!isMounted) return;
 
           const formatted = rawPosts
-            .filter((p) => p.created_at >= sinceTime && p.created_at <= untilTime)
+            .filter(
+              (p) =>
+                p.created_at >= sinceTime &&
+                p.created_at <= untilTime &&
+                allowedAuthorsRef.current.has(p.pubkey)
+            )
             .map((p) => ({ ...p, reactions: [] }))
             .sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
 
@@ -298,11 +317,15 @@ export function useNostrTimeline(
         isPolling = true;
 
         try {
+          const targetAuthors = Array.from(allowedAuthorsRef.current);
+          if (targetAuthors.length === 0) return;
+
           const latestQueryTime = Math.floor(Date.now() / 1000) - 600;
           const newRawPosts = await queryWithTimeout<NostrEvent>(activeRelays, {
             kinds: [1],
             since: latestQueryTime,
             limit: 30,
+            authors: targetAuthors,
           });
 
           if (!isMounted || newRawPosts.length === 0) return;
@@ -312,7 +335,9 @@ export function useNostrTimeline(
             ...pendingPostsRef.current.map((p) => p.id),
           ]);
 
-          const brandNew = newRawPosts.filter((p) => !existingIds.has(p.id));
+          const brandNew = newRawPosts.filter(
+            (p) => !existingIds.has(p.id) && allowedAuthorsRef.current.has(p.pubkey)
+          );
           if (brandNew.length === 0) return;
 
           const currentTime = Math.floor(Date.now() / 1000);
@@ -329,9 +354,9 @@ export function useNostrTimeline(
                 const prevIds = new Set(prev.map((p) => p.id));
                 const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
                 if (uniqueNew.length === 0) return prev;
-                const updated = [...uniqueNew, ...prev].sort(
-                  (a, b) => b.created_at - a.created_at
-                );
+                const updated = [...uniqueNew, ...prev]
+                  .filter((p) => allowedAuthorsRef.current.has(p.pubkey))
+                  .sort((a, b) => b.created_at - a.created_at);
                 try {
                   localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
                 } catch {}
@@ -342,9 +367,9 @@ export function useNostrTimeline(
                 const prevIds = new Set(prev.map((p) => p.id));
                 const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
                 if (uniqueNew.length === 0) return prev;
-                return [...uniqueNew, ...prev].sort(
-                  (a, b) => b.created_at - a.created_at
-                );
+                return [...uniqueNew, ...prev]
+                  .filter((p) => allowedAuthorsRef.current.has(p.pubkey))
+                  .sort((a, b) => b.created_at - a.created_at);
               });
             }
           }
