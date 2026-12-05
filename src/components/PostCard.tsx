@@ -1,8 +1,16 @@
 import { useState, useEffect } from 'react';
 import { nip19 } from 'nostr-tools';
-import { AlertTriangle } from 'lucide-react'; // ← ここに必ず記述してください
+import { AlertTriangle } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
-import { pool, DEFAULT_RELAYS, signNostrEvent, buildClientTag, type StoredAuth } from '../lib/nostr';
+import {
+  pool,
+  DEFAULT_RELAYS,
+  getWriteRelays,
+  normalizeRelayUrl,
+  signNostrEvent,
+  buildClientTag,
+  type StoredAuth,
+} from '../lib/nostr';
 import type { Event as NostrEvent } from 'nostr-tools';
 import { ParsedContent } from './EmojiParser';
 
@@ -38,6 +46,13 @@ const getClientName = (tags: string[][]) => {
   const clientTag = tags?.find((tag) => tag[0] === 'client');
   return clientTag ? clientTag[1] : null;
 };
+
+function getPublishTargetRelays(): string[] {
+  const writeRelays = getWriteRelays();
+  return Array.from(
+    new Set([...writeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
 
 function LinkCard({ url }: { url: string }) {
   const [ogp, setOgp] = useState<OgpData | null>(null);
@@ -472,7 +487,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
   const handleReactionClick = async () => {
     if (mode === 'HINOTORI' || isReacting) return;
 
-    const nextEmoji = Math.random() < 0.5 ? '🎤' : '🎸';
+    const nextEmoji = '🎸🎤';
     const prevReaction = myReaction;
 
     setIsReacting(true);
@@ -496,7 +511,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
       if (!signedEvent) {
         throw new Error('リアクションイベントの署名に失敗しました。');
       }
-      await pool.publish(DEFAULT_RELAYS, signedEvent as any);
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
     } catch (e) {
       console.error('リアクション失敗:', e);
       setMyReaction(prevReaction);
@@ -533,7 +548,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
       if (!signedEvent) {
         throw new Error('リポストイベントの署名に失敗しました。');
       }
-      await pool.publish(DEFAULT_RELAYS, signedEvent as any);
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
       setHasReposted(true);
     } catch (e) {
       console.error('リポスト失敗:', e);
@@ -562,7 +577,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
       if (!signedEvent) {
         throw new Error('リプライイベントの署名に失敗しました。');
       }
-      await pool.publish(DEFAULT_RELAYS, signedEvent as any);
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
       setReplyText('');
       setShowReplyBox(false);
     } catch (e) {
