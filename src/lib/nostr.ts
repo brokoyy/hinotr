@@ -334,7 +334,7 @@ export async function publishHinotrHandlerEvent(
     display_name: appName,
     about:
       params.about?.trim() ||
-      'PHANTOM & HINOTORI timeline Nostr web client',
+      'リアクションは🎸と🎤',
   };
 
   if (params.picture?.trim()) {
