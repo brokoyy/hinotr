@@ -5,8 +5,8 @@ import type { NostrEvent } from '../types/nostr';
 export const DEFAULT_RELAYS = [
   'wss://r.kojira.io',
   'wss://relay-jp.nostr.wirednet.jp',
-  'wss://nos.lol',
-  'wss://relay.nostr.band',
+  'wss://yabu.me',
+  'wss://snowflare.cc',
 ];
 
 export const pool = new SimplePool();
