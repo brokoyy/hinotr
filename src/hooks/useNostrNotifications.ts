@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { Event as NostrEvent, Filter } from 'nostr-tools';
 import { SimplePool } from 'nostr-tools';
-import { DEFAULT_RELAYS } from '../lib/nostr';
+import { DEFAULT_RELAYS, getReadRelays } from '../lib/nostr';
 
 export interface UserProfileMeta {
   name?: string;
@@ -14,12 +14,24 @@ export interface NotificationItem extends NostrEvent {
   userProfile?: UserProfileMeta;
 }
 
-// 確実に対象の投稿ID（eタグ）を抽出するヘルパー関数
+// 確実に対象の投稿ID（eタグ / NIP-22のEタグ）を抽出するヘルパー関数
 function getTargetEventId(event: NostrEvent): string | undefined {
-  const eTags = event.tags.filter((tag) => tag[0] === 'e');
-  if (eTags.length === 0) return undefined;
-  const targetTag = eTags[eTags.length - 1];
-  return targetTag ? targetTag[1] : undefined;
+  const eTags = event.tags.filter((tag) => tag[0] === 'e' && tag[1]);
+  if (eTags.length > 0) {
+    const replyTag = eTags.find((tag) => tag[3] === 'reply');
+    if (replyTag) return replyTag[1];
+    const targetTag = eTags[eTags.length - 1];
+    return targetTag ? targetTag[1] : undefined;
+  }
+
+  // NIP-22 (kind: 1111) でルート投稿のみ指している場合の大文字 E タグ
+  const upperETags = event.tags.filter((tag) => tag[0] === 'E' && tag[1]);
+  if (upperETags.length > 0) {
+    const targetTag = upperETags[upperETags.length - 1];
+    return targetTag ? targetTag[1] : undefined;
+  }
+
+  return undefined;
 }
 
 export function useNostrNotifications(pubkey: string | null) {
@@ -34,18 +46,30 @@ export function useNostrNotifications(pubkey: string | null) {
       return;
     }
 
+    const activeRelays = getReadRelays();
+    const relayTargets = activeRelays.length > 0 ? activeRelays : DEFAULT_RELAYS;
     const pool = new SimplePool();
     setLoading(true);
 
-    const filter: Filter = {
-      '#p': [pubkey],
-      kinds: [1, 6, 7],
-      limit: 50,
-    };
+    const fetchedTargetIds = new Set<string>();
+    const fetchedProfilePubkeys = new Set<string>();
+
+    const filters: Filter[] = [
+      {
+        '#p': [pubkey],
+        kinds: [1, 6, 7, 1111],
+        limit: 50,
+      },
+      {
+        '#P': [pubkey],
+        kinds: [1111],
+        limit: 30,
+      },
+    ];
 
     const sub = pool.subscribeMany(
-      DEFAULT_RELAYS,
-      filter,
+      relayTargets,
+      filters as any,
       {
         onevent(event: NostrEvent) {
           if (event.pubkey === pubkey) return;
@@ -57,8 +81,9 @@ export function useNostrNotifications(pubkey: string | null) {
 
           // ターゲット投稿の取得
           const targetEventId = getTargetEventId(event);
-          if (targetEventId && !targetEvents[targetEventId]) {
-            pool.get(DEFAULT_RELAYS, { ids: [targetEventId] }).then((target) => {
+          if (targetEventId && !fetchedTargetIds.has(targetEventId)) {
+            fetchedTargetIds.add(targetEventId);
+            pool.get(relayTargets, { ids: [targetEventId] }).then((target) => {
               if (target) {
                 setTargetEvents((prev) => ({ ...prev, [targetEventId]: target }));
               }
@@ -66,8 +91,9 @@ export function useNostrNotifications(pubkey: string | null) {
           }
 
           // 送信者プロフィールの取得
-          if (!profiles[event.pubkey]) {
-            pool.get(DEFAULT_RELAYS, { kinds: [0], authors: [event.pubkey] }).then((profileEvent) => {
+          if (!fetchedProfilePubkeys.has(event.pubkey)) {
+            fetchedProfilePubkeys.add(event.pubkey);
+            pool.get(relayTargets, { kinds: [0], authors: [event.pubkey] }).then((profileEvent) => {
               if (profileEvent) {
                 try {
                   const profile: UserProfileMeta = JSON.parse(profileEvent.content);
@@ -83,9 +109,14 @@ export function useNostrNotifications(pubkey: string | null) {
       }
     );
 
+    const fallbackTimer = setTimeout(() => {
+      setLoading(false);
+    }, 3000);
+
     return () => {
+      clearTimeout(fallbackTimer);
       sub.close();
-      pool.close(DEFAULT_RELAYS);
+      pool.close(relayTargets);
     };
   }, [pubkey]);
 
