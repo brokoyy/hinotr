@@ -1,6 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { AppMode, TimelinePost, NostrEvent } from '../types/nostr';
-import { DEFAULT_RELAYS, pool, parseNip65Relays } from '../lib/nostr';
+import {
+  DEFAULT_RELAYS,
+  pool,
+  parseNip65RelayConfigs,
+  loadStoredRelayConfigs,
+  saveStoredRelayConfigs,
+  getReadRelays,
+  normalizeRelayUrl,
+  STORAGE_KEY_RELAY_CONFIGS,
+} from '../lib/nostr';
 
 export interface UserProfile {
   name?: string;
@@ -14,16 +23,17 @@ const STORAGE_KEY_POSTS_PHANTOM = 'hinotr_posts_phantom';
 const STORAGE_KEY_POSTS_HINOTORI = 'hinotr_posts_hinotori';
 const STORAGE_KEY_PROFILE = 'hinotr_user_profile';
 const STORAGE_KEY_FOLLOWS = 'hinotr_user_follows';
-const STORAGE_KEY_RELAYS = 'hinotr_user_relays';
 
-const QUERY_TIMEOUT_MS = 1500;
+const QUERY_TIMEOUT_MS = 2500;
 const TAB_RETURN_COOLDOWN_MS = 3000;
+const AUTHORS_CHUNK_SIZE = 100;
 
 async function queryWithTimeout<T>(
   relayList: string[],
   filter: Record<string, unknown>,
   timeoutMs: number = QUERY_TIMEOUT_MS
 ): Promise<T[]> {
+  if (!relayList || relayList.length === 0) return [];
   return new Promise<T[]>((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
@@ -50,6 +60,40 @@ async function queryWithTimeout<T>(
         }
       });
   });
+}
+
+async function queryPostsByAuthorsChunked(
+  relayList: string[],
+  authors: string[],
+  baseFilter: Record<string, unknown>
+): Promise<NostrEvent[]> {
+  if (authors.length === 0) {
+    return queryWithTimeout<NostrEvent>(relayList, baseFilter);
+  }
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < authors.length; i += AUTHORS_CHUNK_SIZE) {
+    chunks.push(authors.slice(i, i + AUTHORS_CHUNK_SIZE));
+  }
+
+  const results = await Promise.all(
+    chunks.map((chunk) =>
+      queryWithTimeout<NostrEvent>(relayList, {
+        ...baseFilter,
+        authors: chunk,
+      })
+    )
+  );
+
+  const map = new Map<string, NostrEvent>();
+  for (const list of results) {
+    for (const ev of list) {
+      if (ev?.id && !map.has(ev.id)) {
+        map.set(ev.id, ev);
+      }
+    }
+  }
+  return Array.from(map.values());
 }
 
 export function useNostrTimeline(
@@ -79,16 +123,9 @@ export function useNostrTimeline(
   });
 
   const [pendingPosts, setPendingPosts] = useState<TimelinePost[]>([]);
-  const [relays, setRelays] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_RELAYS);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return DEFAULT_RELAYS;
-  });
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
+
+  const [relays, setRelays] = useState<string[]>(() => getReadRelays());
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(() => {
     try {
@@ -134,12 +171,17 @@ export function useNostrTimeline(
     if (!pubkey) {
       setUserProfile(null);
       setPendingPosts([]);
+      setHasLoadedOnce(false);
       allowedAuthorsRef.current = new Set();
       return;
     }
 
     let isMounted = true;
-    let activeRelays: string[] = relays.length > 0 ? relays : DEFAULT_RELAYS;
+    setHasLoadedOnce(false);
+
+    let activeRelays: string[] = getReadRelays();
+    setRelays(activeRelays);
+
     let intervalId: ReturnType<typeof setInterval> | undefined;
     let isPolling = false;
 
@@ -169,12 +211,17 @@ export function useNostrTimeline(
         const initialAuthors = Array.from(new Set([pubkey, ...cachedFollows]));
         allowedAuthorsRef.current = new Set(initialAuthors);
 
+        const hasLocalCustomRelays = !!localStorage.getItem(STORAGE_KEY_RELAY_CONFIGS);
+
         const [relayListEvents, profileEvents, contactEvents] = await Promise.all([
-          queryWithTimeout<NostrEvent>(DEFAULT_RELAYS, {
-            kinds: [10002],
-            authors: [pubkey],
-            limit: 1,
-          }),
+          queryWithTimeout<NostrEvent>(
+            Array.from(new Set([...activeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl))),
+            {
+              kinds: [10002],
+              authors: [pubkey],
+              limit: 1,
+            }
+          ),
           queryWithTimeout<NostrEvent>(activeRelays, {
             kinds: [0],
             authors: [pubkey],
@@ -190,15 +237,16 @@ export function useNostrTimeline(
         if (!isMounted) return;
 
         let userRelays = activeRelays;
-        if (relayListEvents.length > 0) {
-          const parsed = parseNip65Relays(relayListEvents[0]);
-          if (parsed.length > 0) {
-            userRelays = Array.from(new Set([...parsed, ...DEFAULT_RELAYS])).slice(0, 6);
-            activeRelays = userRelays;
-            setRelays(userRelays);
-            try {
-              localStorage.setItem(STORAGE_KEY_RELAYS, JSON.stringify(userRelays));
-            } catch {}
+        if (!hasLocalCustomRelays && relayListEvents.length > 0) {
+          const parsedConfigs = parseNip65RelayConfigs(relayListEvents[0]);
+          if (parsedConfigs.length > 0) {
+            const savedConfigs = saveStoredRelayConfigs(parsedConfigs);
+            const readUrls = savedConfigs.filter((r) => r.read).map((r) => r.url);
+            if (readUrls.length > 0) {
+              userRelays = readUrls;
+              activeRelays = readUrls;
+              setRelays(readUrls);
+            }
           }
         }
 
@@ -232,12 +280,15 @@ export function useNostrTimeline(
         const now = Math.floor(Date.now() / 1000);
 
         if (mode === 'PHANTOM') {
-          const rawPosts = await queryWithTimeout<NostrEvent>(userRelays, {
-            kinds: [1],
-            since: now - 600,
-            limit: 50,
-            authors: targetAuthors,
-          });
+          const rawPosts = await queryPostsByAuthorsChunked(
+            userRelays,
+            targetAuthors,
+            {
+              kinds: [1],
+              since: now - 600,
+              limit: 50,
+            }
+          );
 
           if (!isMounted) return;
 
@@ -266,19 +317,21 @@ export function useNostrTimeline(
             return merged;
           });
         } else {
-          // HINOTORIモード：ちょうど1年前（365日前）から6時間分の投稿を取得
           const oneYearAgo = now - 365 * 86400;
           const sixHoursSeconds = 6 * 3600;
           const sinceTime = oneYearAgo - sixHoursSeconds;
           const untilTime = oneYearAgo;
 
-          const rawPosts = await queryWithTimeout<NostrEvent>(userRelays, {
-            kinds: [1],
-            since: sinceTime,
-            until: untilTime,
-            limit: 100,
-            authors: targetAuthors,
-          });
+          const rawPosts = await queryPostsByAuthorsChunked(
+            userRelays,
+            targetAuthors,
+            {
+              kinds: [1],
+              since: sinceTime,
+              until: untilTime,
+              limit: 100,
+            }
+          );
 
           if (!isMounted) return;
 
@@ -299,7 +352,19 @@ export function useNostrTimeline(
         }
       } catch (err) {
         console.error('タイムライン取得エラー:', err);
+      } finally {
+        if (isMounted) {
+          setHasLoadedOnce(true);
+        }
       }
+    };
+
+    const handleRelaysUpdated = () => {
+      const nextRead = getReadRelays();
+      activeRelays = nextRead;
+      setRelays(nextRead);
+      lastFetchAtRef.current = 0;
+      fetchTimelineOnce(false);
     };
 
     const handleVisibilityChange = () => {
@@ -309,6 +374,7 @@ export function useNostrTimeline(
     };
 
     fetchTimelineOnce(false);
+    window.addEventListener('hinotr:relays-updated', handleRelaysUpdated);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     if (mode === 'PHANTOM') {
@@ -321,12 +387,15 @@ export function useNostrTimeline(
           if (targetAuthors.length === 0) return;
 
           const latestQueryTime = Math.floor(Date.now() / 1000) - 600;
-          const newRawPosts = await queryWithTimeout<NostrEvent>(activeRelays, {
-            kinds: [1],
-            since: latestQueryTime,
-            limit: 30,
-            authors: targetAuthors,
-          });
+          const newRawPosts = await queryPostsByAuthorsChunked(
+            activeRelays,
+            targetAuthors,
+            {
+              kinds: [1],
+              since: latestQueryTime,
+              limit: 30,
+            }
+          );
 
           if (!isMounted || newRawPosts.length === 0) return;
 
@@ -383,6 +452,7 @@ export function useNostrTimeline(
 
     return () => {
       isMounted = false;
+      window.removeEventListener('hinotr:relays-updated', handleRelaysUpdated);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (intervalId) clearInterval(intervalId);
       pool.close(activeRelays);
@@ -397,5 +467,6 @@ export function useNostrTimeline(
     loadNewPosts,
     relays,
     userProfile,
+    hasLoadedOnce,
   };
 }
