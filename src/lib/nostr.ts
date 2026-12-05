@@ -131,6 +131,8 @@ export const HINOTR_CREATOR_PUBKEY_HEX: string = (() => {
 export const HINOTR_NIP89_D_TAG = 'hinotr';
 export const HINOTR_NIP89_ADDRESS = `31990:${HINOTR_CREATOR_PUBKEY_HEX}:${HINOTR_NIP89_D_TAG}`;
 export const HINOTR_NIP89_RELAY_HINT = 'wss://relay.nostr.band';
+export const DEFAULT_HINOTR_PICTURE_URL =
+  'https://image.nostr.build/50282959f7c4b2db7ce65f971d2ffab63328f5fbf42419c2fad752fb14acc819.png';
 
 export function buildClientTag(): string[] {
   return [
@@ -319,15 +321,19 @@ export async function publishHinotrHandlerEvent(
   const relaysToPublish = Array.from(
     new Set([...(params.targetRelays || []), ...DEFAULT_RELAYS].map(normalizeRelayUrl))
   );
+  const relayHint = relaysToPublish[0] || normalizeRelayUrl(HINOTR_NIP89_RELAY_HINT);
 
   const tags: string[][] = [
     ['d', HINOTR_NIP89_D_TAG],
     ['k', '1'],
     ['k', '6'],
     ['k', '7'],
-    ['web', `${baseUrl}/<bech32>`, 'nevent'],
+    ['web', `${baseUrl}/<bech32>`, 'nevent', relayHint],
     ['web', baseUrl],
+    ...relaysToPublish.map((url) => ['r', url]),
   ];
+
+  const pictureUrl = (params.picture || '').trim() || DEFAULT_HINOTR_PICTURE_URL;
 
   const profilePayload: Record<string, string> = {
     name: appName,
@@ -335,11 +341,8 @@ export async function publishHinotrHandlerEvent(
     about:
       params.about?.trim() ||
       'リアクションは🎸と🎤',
+    picture: pictureUrl,
   };
-
-  if (params.picture?.trim()) {
-    profilePayload.picture = params.picture.trim();
-  }
 
   const template: EventTemplate = {
     kind: 31990,
