@@ -61,44 +61,42 @@ export function useNostrNotifications(pubkey: string | null) {
       return;
     }
 
+    let isMounted = true;
+
     try {
       const saved = localStorage.getItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`);
       if (saved) {
-        setRawEvents(JSON.parse(saved) as NostrEvent[]);
+        const parsed = JSON.parse(saved) as NostrEvent[];
+        if (Array.isArray(parsed) && parsed.length > 0 && isMounted) {
+          setRawEvents(parsed);
+        }
       }
     } catch {}
 
     const activeRelays = getReadRelays();
     const relayTargets = Array.from(
-      new Set([...activeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+      new Set([
+        ...activeRelays,
+        ...DEFAULT_RELAYS,
+        'wss://relay.nostr.band',
+        'wss://nos.lol',
+      ].map(normalizeRelayUrl).filter(Boolean))
     );
+
     const pool = new SimplePool();
     setLoading(true);
 
     const fetchedTargetIds = new Set<string>();
     const fetchedProfilePubkeys = new Set<string>();
 
-    const handleIncomingEvent = (event: NostrEvent) => {
-      if (event.pubkey === pubkey) return;
-
-      setRawEvents((prev) => {
-        if (prev.some((n) => n.id === event.id)) return prev;
-        const next = [event, ...prev]
-          .sort((a, b) => b.created_at - a.created_at)
-          .slice(0, 80);
-        try {
-          localStorage.setItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`, JSON.stringify(next));
-        } catch {}
-        return next;
-      });
-
+    const fetchMetaForEvent = (event: NostrEvent) => {
       const targetEventId = getTargetEventId(event);
       if (targetEventId && !fetchedTargetIds.has(targetEventId)) {
         fetchedTargetIds.add(targetEventId);
         pool
           .get(relayTargets, { ids: [targetEventId] })
           .then((target) => {
-            if (target) {
+            if (target && isMounted) {
               setTargetEvents((prev) => ({ ...prev, [targetEventId]: target }));
             }
           })
@@ -110,7 +108,7 @@ export function useNostrNotifications(pubkey: string | null) {
         pool
           .get(relayTargets, { kinds: [0], authors: [event.pubkey] })
           .then((profileEvent) => {
-            if (profileEvent) {
+            if (profileEvent && isMounted) {
               try {
                 const profile: UserProfileMeta = JSON.parse(profileEvent.content);
                 setProfiles((prev) => ({ ...prev, [event.pubkey]: profile }));
@@ -121,72 +119,105 @@ export function useNostrNotifications(pubkey: string | null) {
       }
     };
 
-    const primaryFilter: Filter = {
-      '#p': [pubkey],
-      kinds: [1, 6, 7, 1111],
-      limit: 50,
+    const mergeEvents = (incomingList: NostrEvent[]) => {
+      if (!isMounted || incomingList.length === 0) return;
+
+      const filtered = incomingList.filter((ev) => ev && ev.pubkey && ev.pubkey !== pubkey);
+      if (filtered.length === 0) return;
+
+      for (const ev of filtered) {
+        fetchMetaForEvent(ev);
+      }
+
+      setRawEvents((prev) => {
+        const map = new Map<string, NostrEvent>();
+        for (const item of prev) {
+          map.set(item.id, item);
+        }
+        for (const item of filtered) {
+          map.set(item.id, item);
+        }
+        const merged = Array.from(map.values())
+          .sort((a, b) => b.created_at - a.created_at)
+          .slice(0, 80);
+
+        try {
+          localStorage.setItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`, JSON.stringify(merged));
+        } catch {}
+        return merged;
+      });
     };
 
-    const nip22RootFilter: Filter = {
-      '#P': [pubkey],
-      kinds: [1111],
-      limit: 30,
-    };
+    // 1. querySync で過去の通知を一括取得
+    const runInitialQuery = async () => {
+      try {
+        const [pEvents, upperPEvents] = await Promise.all([
+          pool.querySync(relayTargets, {
+            '#p': [pubkey],
+            kinds: [1, 6, 7, 1111],
+            limit: 60,
+          } as any),
+          pool.querySync(relayTargets, {
+            '#P': [pubkey],
+            kinds: [1111],
+            limit: 30,
+          } as any),
+        ]);
 
-    const sub1 = pool.subscribeMany(relayTargets, [primaryFilter] as any, {
-      onevent: handleIncomingEvent,
-      oneose() {
-        setLoading(false);
-      },
-    });
-
-    const sub2 = pool.subscribeMany(relayTargets, [nip22RootFilter] as any, {
-      onevent: handleIncomingEvent,
-    });
-
-    try {
-      const saved = localStorage.getItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`);
-      if (saved) {
-        const cachedList = JSON.parse(saved) as NostrEvent[];
-        for (const ev of cachedList.slice(0, 30)) {
-          const targetEventId = getTargetEventId(ev);
-          if (targetEventId && !fetchedTargetIds.has(targetEventId)) {
-            fetchedTargetIds.add(targetEventId);
-            pool
-              .get(relayTargets, { ids: [targetEventId] })
-              .then((target) => {
-                if (target) {
-                  setTargetEvents((prev) => ({ ...prev, [targetEventId]: target }));
-                }
-              })
-              .catch(() => {});
-          }
-          if (!fetchedProfilePubkeys.has(ev.pubkey)) {
-            fetchedProfilePubkeys.add(ev.pubkey);
-            pool
-              .get(relayTargets, { kinds: [0], authors: [ev.pubkey] })
-              .then((profileEvent) => {
-                if (profileEvent) {
-                  try {
-                    const profile: UserProfileMeta = JSON.parse(profileEvent.content);
-                    setProfiles((prev) => ({ ...prev, [ev.pubkey]: profile }));
-                  } catch {}
-                }
-              })
-              .catch(() => {});
-          }
+        if (!isMounted) return;
+        mergeEvents([...(pEvents || []), ...(upperPEvents || [])]);
+      } catch (e) {
+        console.error('通知の初期取得エラー:', e);
+      } finally {
+        if (isMounted) {
+          setLoading(false);
         }
       }
-    } catch {}
+    };
+
+    runInitialQuery();
+
+    // 2. リアルタイム購読
+    const sinceNow = Math.floor(Date.now() / 1000) - 60;
+    const liveFilter: Filter = {
+      '#p': [pubkey],
+      kinds: [1, 6, 7, 1111],
+      since: sinceNow,
+    };
+
+    let sub: { close: () => void } | null = null;
+    try {
+      sub = pool.subscribeMany(relayTargets, [liveFilter] as any, {
+        onevent(event: NostrEvent) {
+          mergeEvents([event]);
+        },
+        oneose() {
+          if (isMounted) setLoading(false);
+        },
+      });
+    } catch {
+      try {
+        sub = pool.subscribeMany(relayTargets, liveFilter as any, {
+          onevent(event: NostrEvent) {
+            mergeEvents([event]);
+          },
+          oneose() {
+            if (isMounted) setLoading(false);
+          },
+        });
+      } catch {}
+    }
 
     const fallbackTimer = setTimeout(() => {
-      setLoading(false);
-    }, 5000);
+      if (isMounted) setLoading(false);
+    }, 4000);
 
     return () => {
+      isMounted = false;
       clearTimeout(fallbackTimer);
-      sub1.close();
-      sub2.close();
+      try {
+        sub?.close();
+      } catch {}
       pool.close(relayTargets);
     };
   }, [pubkey, relayVersion]);
