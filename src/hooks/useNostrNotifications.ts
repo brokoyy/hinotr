@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { Event as NostrEvent, Filter } from 'nostr-tools';
-import { SimplePool } from 'nostr-tools';
-import { DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl } from '../lib/nostr';
+import { DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl, pool } from '../lib/nostr';
 
 export interface UserProfileMeta {
   name?: string;
@@ -30,6 +29,36 @@ function getTargetEventId(event: NostrEvent): string | undefined {
   }
 
   return undefined;
+}
+
+function subscribeFilterSafe(
+  relays: string[],
+  filter: Filter,
+  onEvent: (ev: NostrEvent) => void,
+  onEose?: () => void
+): () => void {
+  let sub: any = null;
+  try {
+    sub = pool.subscribeMany(relays, filter as any, {
+      onevent: onEvent,
+      oneose: onEose,
+    });
+  } catch {
+    try {
+      sub = pool.subscribeMany(relays, [filter] as any, {
+        onevent: onEvent,
+        oneose: onEose,
+      });
+    } catch {
+      onEose?.();
+    }
+  }
+
+  return () => {
+    try {
+      sub?.close?.();
+    } catch {}
+  };
 }
 
 export function useNostrNotifications(pubkey: string | null) {
@@ -72,53 +101,48 @@ export function useNostrNotifications(pubkey: string | null) {
       new Set([...readRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
     );
 
-    const pool = new SimplePool();
     setLoading(true);
 
     const requestedTargetIds = new Set<string>();
     const requestedProfilePubkeys = new Set<string>();
+    const metaTimers: Array<ReturnType<typeof setTimeout>> = [];
+    const metaCleanups: Array<() => void> = [];
 
     const ensureMeta = (event: NostrEvent) => {
       const targetId = getTargetEventId(event);
       if (targetId && !requestedTargetIds.has(targetId)) {
         requestedTargetIds.add(targetId);
-        const subTarget = pool.subscribeMany(
+        const stopTarget = subscribeFilterSafe(
           relayTargets,
-          [{ ids: [targetId], limit: 1 }] as any,
-          {
-            onevent(target: NostrEvent) {
-              if (!isMounted) return;
-              setTargetEvents((prev) => (prev[targetId] ? prev : { ...prev, [targetId]: target }));
-            },
-            oneose() {
-              subTarget.close();
-            },
-          }
+          { ids: [targetId], limit: 1 } as Filter,
+          (target) => {
+            if (!isMounted) return;
+            setTargetEvents((prev) => (prev[targetId] ? prev : { ...prev, [targetId]: target }));
+          },
+          () => stopTarget()
         );
-        setTimeout(() => subTarget.close(), 3000);
+        metaCleanups.push(stopTarget);
+        metaTimers.push(setTimeout(stopTarget, 3000));
       }
 
       if (!requestedProfilePubkeys.has(event.pubkey)) {
         requestedProfilePubkeys.add(event.pubkey);
-        const subProfile = pool.subscribeMany(
+        const stopProfile = subscribeFilterSafe(
           relayTargets,
-          [{ kinds: [0], authors: [event.pubkey], limit: 1 }] as any,
-          {
-            onevent(profileEvent: NostrEvent) {
-              if (!isMounted) return;
-              try {
-                const parsedProfile = JSON.parse(profileEvent.content) as UserProfileMeta;
-                setProfiles((prev) =>
-                  prev[event.pubkey] ? prev : { ...prev, [event.pubkey]: parsedProfile }
-                );
-              } catch {}
-            },
-            oneose() {
-              subProfile.close();
-            },
-          }
+          { kinds: [0], authors: [event.pubkey], limit: 1 } as Filter,
+          (profileEvent) => {
+            if (!isMounted) return;
+            try {
+              const parsedProfile = JSON.parse(profileEvent.content) as UserProfileMeta;
+              setProfiles((prev) =>
+                prev[event.pubkey] ? prev : { ...prev, [event.pubkey]: parsedProfile }
+              );
+            } catch {}
+          },
+          () => stopProfile()
         );
-        setTimeout(() => subProfile.close(), 3000);
+        metaCleanups.push(stopProfile);
+        metaTimers.push(setTimeout(stopProfile, 3000));
       }
     };
 
@@ -138,7 +162,6 @@ export function useNostrNotifications(pubkey: string | null) {
       });
     };
 
-    // キャッシュ済みイベントのメタデータも取得
     try {
       const saved = localStorage.getItem(cacheKey);
       if (saved) {
@@ -161,16 +184,11 @@ export function useNostrNotifications(pubkey: string | null) {
       limit: 30,
     };
 
-    const subP = pool.subscribeMany(relayTargets, [pFilter] as any, {
-      onevent: handleEvent,
-      oneose() {
-        if (isMounted) setLoading(false);
-      },
+    const stopP = subscribeFilterSafe(relayTargets, pFilter, handleEvent, () => {
+      if (isMounted) setLoading(false);
     });
 
-    const subUpperP = pool.subscribeMany(relayTargets, [upperPFilter] as any, {
-      onevent: handleEvent,
-    });
+    const stopUpperP = subscribeFilterSafe(relayTargets, upperPFilter, handleEvent);
 
     const loadingTimer = setTimeout(() => {
       if (isMounted) setLoading(false);
@@ -179,9 +197,10 @@ export function useNostrNotifications(pubkey: string | null) {
     return () => {
       isMounted = false;
       clearTimeout(loadingTimer);
-      subP.close();
-      subUpperP.close();
-      pool.close(relayTargets);
+      for (const t of metaTimers) clearTimeout(t);
+      for (const fn of metaCleanups) fn();
+      stopP();
+      stopUpperP();
     };
   }, [pubkey, relayVersion]);
 
