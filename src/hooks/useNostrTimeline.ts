@@ -4,7 +4,6 @@ import {
   DEFAULT_RELAYS,
   pool,
   parseNip65RelayConfigs,
-  loadStoredRelayConfigs,
   saveStoredRelayConfigs,
   getReadRelays,
   normalizeRelayUrl,
