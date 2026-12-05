@@ -13,6 +13,44 @@ export interface UserProfile {
 const STORAGE_KEY_POSTS_PHANTOM = 'hinotr_posts_phantom';
 const STORAGE_KEY_POSTS_HINOTORI = 'hinotr_posts_hinotori';
 const STORAGE_KEY_PROFILE = 'hinotr_user_profile';
+const STORAGE_KEY_FOLLOWS = 'hinotr_user_follows';
+const STORAGE_KEY_RELAYS = 'hinotr_user_relays';
+
+const QUERY_TIMEOUT_MS = 1500;
+const TAB_RETURN_COOLDOWN_MS = 3000;
+
+async function queryWithTimeout<T>(
+  relayList: string[],
+  filter: Record<string, unknown>,
+  timeoutMs: number = QUERY_TIMEOUT_MS
+): Promise<T[]> {
+  return new Promise<T[]>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve([]);
+      }
+    }, timeoutMs);
+
+    pool
+      .querySync(relayList, filter as any)
+      .then((res) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve((res as unknown as T[]) || []);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve([]);
+        }
+      });
+  });
+}
 
 export function useNostrTimeline(
   pubkey: string | null,
@@ -22,7 +60,10 @@ export function useNostrTimeline(
   const [phantomPosts, setPhantomPosts] = useState<TimelinePost[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_POSTS_PHANTOM);
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved) as TimelinePost[];
+      const now = Math.floor(Date.now() / 1000);
+      return parsed.filter((p) => now - p.created_at < 600);
     } catch {
       return [];
     }
@@ -38,7 +79,16 @@ export function useNostrTimeline(
   });
 
   const [pendingPosts, setPendingPosts] = useState<TimelinePost[]>([]);
-  const [relays, setRelays] = useState<string[]>(DEFAULT_RELAYS);
+  const [relays, setRelays] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_RELAYS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return DEFAULT_RELAYS;
+  });
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(() => {
     try {
@@ -57,6 +107,8 @@ export function useNostrTimeline(
 
   const isAtTopRef = useRef<boolean>(isAtTop);
   isAtTopRef.current = isAtTop;
+
+  const lastFetchAtRef = useRef<number>(0);
 
   const loadNewPosts = useCallback(() => {
     const currentPending = pendingPostsRef.current;
@@ -85,54 +137,74 @@ export function useNostrTimeline(
     }
 
     let isMounted = true;
-    let activeRelays: string[] = DEFAULT_RELAYS;
+    let activeRelays: string[] = relays.length > 0 ? relays : DEFAULT_RELAYS;
     let intervalId: ReturnType<typeof setInterval> | undefined;
     let isPolling = false;
 
-    const init = async () => {
+    const loadCachedFollows = (): string[] => {
       try {
-        // Kind 10002 からユーザーのリレーを取得（なければ DEFAULT_RELAYS）
-        const relayListEvents = (await pool.querySync(DEFAULT_RELAYS, {
-          kinds: [10002],
-          authors: [pubkey],
-          limit: 1,
-        } as any)) as NostrEvent[];
+        const saved = localStorage.getItem(`${STORAGE_KEY_FOLLOWS}_${pubkey}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+      return [];
+    };
+
+    const fetchTimelineOnce = async (isTabReturn: boolean = false) => {
+      if (!isMounted) return;
+      if (isTabReturn && Date.now() - lastFetchAtRef.current < TAB_RETURN_COOLDOWN_MS) {
+        return;
+      }
+      lastFetchAtRef.current = Date.now();
+
+      try {
+        // 1. キャッシュ済みフォローリストで即座にクエリを開始しつつ、
+        //    Kind 10002 / Kind 0 / Kind 3 を並列取得
+        const cachedFollows = loadCachedFollows();
+        const initialAuthors = Array.from(new Set([pubkey, ...cachedFollows]));
+
+        const [relayListEvents, profileEvents, contactEvents] = await Promise.all([
+          queryWithTimeout<NostrEvent>(DEFAULT_RELAYS, {
+            kinds: [10002],
+            authors: [pubkey],
+            limit: 1,
+          }),
+          queryWithTimeout<NostrEvent>(activeRelays, {
+            kinds: [0],
+            authors: [pubkey],
+            limit: 1,
+          }),
+          queryWithTimeout<NostrEvent>(activeRelays, {
+            kinds: [3],
+            authors: [pubkey],
+            limit: 1,
+          }),
+        ]);
 
         if (!isMounted) return;
 
-        let userRelays = DEFAULT_RELAYS;
+        let userRelays = activeRelays;
         if (relayListEvents.length > 0) {
           const parsed = parseNip65Relays(relayListEvents[0]);
           if (parsed.length > 0) {
-            userRelays = Array.from(new Set([...parsed, ...DEFAULT_RELAYS]));
+            userRelays = Array.from(new Set([...parsed, ...DEFAULT_RELAYS])).slice(0, 6);
+            activeRelays = userRelays;
+            setRelays(userRelays);
+            try {
+              localStorage.setItem(STORAGE_KEY_RELAYS, JSON.stringify(userRelays));
+            } catch {}
           }
         }
-        activeRelays = userRelays;
-        setRelays(userRelays);
 
-        // Kind 0 からプロフィール取得
-        const profileEvents = (await pool.querySync(userRelays, {
-          kinds: [0],
-          authors: [pubkey],
-          limit: 1,
-        } as any)) as NostrEvent[];
-
-        if (isMounted && profileEvents.length > 0) {
+        if (profileEvents.length > 0) {
           try {
             const parsedProfile = JSON.parse(profileEvents[0].content);
             setUserProfile(parsedProfile);
             localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(parsedProfile));
           } catch {}
         }
-
-        // Kind 3 からフォローリスト取得
-        const contactEvents = (await pool.querySync(userRelays, {
-          kinds: [3],
-          authors: [pubkey],
-          limit: 1,
-        } as any)) as NostrEvent[];
-
-        if (!isMounted) return;
 
         const follows: string[] = [];
         if (contactEvents.length > 0) {
@@ -141,19 +213,25 @@ export function useNostrTimeline(
               follows.push(tag[1]);
             }
           }
+          try {
+            localStorage.setItem(`${STORAGE_KEY_FOLLOWS}_${pubkey}`, JSON.stringify(follows));
+          } catch {}
         }
-        const targetAuthors = Array.from(new Set([pubkey, ...follows]));
+
+        const targetAuthors =
+          follows.length > 0
+            ? Array.from(new Set([pubkey, ...follows]))
+            : initialAuthors;
 
         const now = Math.floor(Date.now() / 1000);
 
         if (mode === 'PHANTOM') {
-          // 直近10分以内の投稿を取得
-          const rawPosts = (await pool.querySync(userRelays, {
+          const rawPosts = await queryWithTimeout<NostrEvent>(userRelays, {
             kinds: [1],
             since: now - 600,
             limit: 50,
             authors: targetAuthors,
-          } as any)) as NostrEvent[];
+          });
 
           if (!isMounted) return;
 
@@ -173,70 +251,6 @@ export function useNostrTimeline(
             } catch {}
             return merged;
           });
-
-          // 1秒ごとのリアルタイムポーリング
-          intervalId = setInterval(async () => {
-            if (!isMounted || document.visibilityState !== 'visible' || isPolling) return;
-            isPolling = true;
-
-            try {
-              const latestQueryTime = Math.floor(Date.now() / 1000) - 600;
-              const newRawPosts = (await pool.querySync(userRelays, {
-                kinds: [1],
-                since: latestQueryTime,
-                limit: 30,
-                authors: targetAuthors,
-              } as any)) as NostrEvent[];
-
-              if (!isMounted || newRawPosts.length === 0) return;
-
-              const existingIds = new Set([
-                ...phantomPostsRef.current.map((p) => p.id),
-                ...pendingPostsRef.current.map((p) => p.id),
-              ]);
-
-              const brandNew = newRawPosts.filter((p) => !existingIds.has(p.id));
-              if (brandNew.length === 0) return;
-
-              const currentTime = Math.floor(Date.now() / 1000);
-              const validNew = brandNew.filter((p) => currentTime - p.created_at < 600);
-
-              if (validNew.length > 0) {
-                const formatted = validNew.map((p) => ({
-                  ...p,
-                  reactions: [],
-                })) as TimelinePost[];
-
-                if (isAtTopRef.current) {
-                  setPhantomPosts((prev) => {
-                    const prevIds = new Set(prev.map((p) => p.id));
-                    const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
-                    if (uniqueNew.length === 0) return prev;
-                    const updated = [...uniqueNew, ...prev].sort(
-                      (a, b) => b.created_at - a.created_at
-                    );
-                    try {
-                      localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
-                    } catch {}
-                    return updated;
-                  });
-                } else {
-                  setPendingPosts((prev) => {
-                    const prevIds = new Set(prev.map((p) => p.id));
-                    const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
-                    if (uniqueNew.length === 0) return prev;
-                    return [...uniqueNew, ...prev].sort(
-                      (a, b) => b.created_at - a.created_at
-                    );
-                  });
-                }
-              }
-            } catch (err) {
-              console.error('バックグラウンド更新エラー:', err);
-            } finally {
-              isPolling = false;
-            }
-          }, 1000);
         } else {
           // HINOTORIモード：ちょうど1年前（365日前）から6時間分の投稿を取得
           const oneYearAgo = now - 365 * 86400;
@@ -244,13 +258,13 @@ export function useNostrTimeline(
           const sinceTime = oneYearAgo - sixHoursSeconds;
           const untilTime = oneYearAgo;
 
-          const rawPosts = (await pool.querySync(userRelays, {
+          const rawPosts = await queryWithTimeout<NostrEvent>(userRelays, {
             kinds: [1],
             since: sinceTime,
             until: untilTime,
             limit: 100,
             authors: targetAuthors,
-          } as any)) as NostrEvent[];
+          });
 
           if (!isMounted) return;
 
@@ -269,10 +283,82 @@ export function useNostrTimeline(
       }
     };
 
-    init();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchTimelineOnce(true);
+      }
+    };
+
+    fetchTimelineOnce(false);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    if (mode === 'PHANTOM') {
+      intervalId = setInterval(async () => {
+        if (!isMounted || document.visibilityState !== 'visible' || isPolling) return;
+        isPolling = true;
+
+        try {
+          const latestQueryTime = Math.floor(Date.now() / 1000) - 600;
+          const newRawPosts = await queryWithTimeout<NostrEvent>(activeRelays, {
+            kinds: [1],
+            since: latestQueryTime,
+            limit: 30,
+          });
+
+          if (!isMounted || newRawPosts.length === 0) return;
+
+          const existingIds = new Set([
+            ...phantomPostsRef.current.map((p) => p.id),
+            ...pendingPostsRef.current.map((p) => p.id),
+          ]);
+
+          const brandNew = newRawPosts.filter((p) => !existingIds.has(p.id));
+          if (brandNew.length === 0) return;
+
+          const currentTime = Math.floor(Date.now() / 1000);
+          const validNew = brandNew.filter((p) => currentTime - p.created_at < 600);
+
+          if (validNew.length > 0) {
+            const formatted = validNew.map((p) => ({
+              ...p,
+              reactions: [],
+            })) as TimelinePost[];
+
+            if (isAtTopRef.current) {
+              setPhantomPosts((prev) => {
+                const prevIds = new Set(prev.map((p) => p.id));
+                const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
+                if (uniqueNew.length === 0) return prev;
+                const updated = [...uniqueNew, ...prev].sort(
+                  (a, b) => b.created_at - a.created_at
+                );
+                try {
+                  localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
+                } catch {}
+                return updated;
+              });
+            } else {
+              setPendingPosts((prev) => {
+                const prevIds = new Set(prev.map((p) => p.id));
+                const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
+                if (uniqueNew.length === 0) return prev;
+                return [...uniqueNew, ...prev].sort(
+                  (a, b) => b.created_at - a.created_at
+                );
+              });
+            }
+          }
+        } catch (err) {
+          console.error('バックグラウンド更新エラー:', err);
+        } finally {
+          isPolling = false;
+        }
+      }, 1000);
+    }
 
     return () => {
       isMounted = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (intervalId) clearInterval(intervalId);
       pool.close(activeRelays);
     };
