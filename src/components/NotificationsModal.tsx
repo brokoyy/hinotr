@@ -2,7 +2,7 @@ import React from 'react';
 import type { Theme } from '../types/nostr';
 import type { NotificationItem } from '../hooks/useNostrNotifications';
 import { nip19 } from 'nostr-tools';
-import { ParsedContent } from './EmojiParser'; // ← EmojiParserをインポート
+import { ParsedContent } from './EmojiParser';
 
 interface NotificationsModalProps {
   isOpen: boolean;
@@ -35,6 +35,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   const getNotificationBadge = (kind: number) => {
     switch (kind) {
       case 1:
+      case 1111:
         return { icon: '💬', label: 'リプライ', color: 'text-blue-500 bg-blue-500/10' };
       case 6:
         return { icon: '🔁', label: 'リポスト', color: 'text-green-500 bg-green-500/10' };
@@ -69,7 +70,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         </div>
 
         {/* 通知一覧エリア */}
-        <div className="space-y-3 overflow-y-auto flex-1 pr-1">
+        <div className="space-y-3 overflow-y-auto flex-1 pr-1 min-w-0">
           {loading && notifications.length === 0 && (
             <div className="py-8 text-center text-xs opacity-60">
               通知を読み込み中...
@@ -91,33 +92,34 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           {notifications.map((item) => {
             const badge = getNotificationBadge(item.kind);
             const profile = item.userProfile;
+            const isReply = item.kind === 1 || item.kind === 1111;
 
             return (
               <div
                 key={item.id}
-                className={`p-3.5 rounded-xl border transition space-y-2.5 ${
+                className={`p-3.5 rounded-xl border transition space-y-2.5 min-w-0 ${
                   isDark
                     ? 'bg-gray-700/40 border-gray-700 hover:bg-gray-700/70'
                     : 'bg-gray-50 border-gray-200 hover:bg-gray-100/80'
                 }`}
               >
                 {/* ヘッダー情報（バッジ ＆ 送信者アイコン・名前） */}
-                <div className="flex items-center justify-between text-xs">
-                  <span className={`px-2.5 py-1 rounded-full font-bold flex items-center gap-1.5 ${badge.color}`}>
+                <div className="flex items-center justify-between gap-2 text-xs min-w-0">
+                  <span className={`px-2.5 py-1 rounded-full font-bold flex items-center gap-1.5 flex-shrink-0 ${badge.color}`}>
                     <span className="text-sm">{badge.icon}</span>
                     <span className="font-mono">{badge.label}</span>
                   </span>
 
                   {/* 送信者アイコン ＆ 名前 */}
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     {profile?.picture ? (
                       <img
                         src={profile.picture}
                         alt="Avatar"
-                        className="w-5 h-5 rounded-full object-cover"
+                        className="w-5 h-5 rounded-full object-cover flex-shrink-0"
                       />
                     ) : (
-                      <div className="w-5 h-5 rounded-full bg-slate-400 animate-pulse" />
+                      <div className="w-5 h-5 rounded-full bg-slate-400 animate-pulse flex-shrink-0" />
                     )}
                     <span className="font-medium opacity-90 truncate max-w-[140px]">
                       {profile?.display_name || profile?.name || formatPubkey(item.pubkey)}
@@ -126,13 +128,13 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 </div>
 
                 {/* リプライやリアクションの内容表示（ParsedContentを使用） */}
-                {item.kind === 1 && item.content && (
-                  <div className="text-sm whitespace-pre-wrap break-words opacity-90 font-medium">
+                {isReply && item.content && (
+                  <div className="text-sm whitespace-pre-wrap break-words opacity-90 font-medium min-w-0">
                     <ParsedContent content={item.content} tags={item.tags} />
                   </div>
                 )}
                 {item.kind === 7 && item.content && (
-                  <p className="text-xs opacity-80">
+                  <p className="text-xs opacity-80 break-words">
                     リアクション:{' '}
                     <span className="font-bold">
                       <ParsedContent content={item.content} tags={item.tags} />
@@ -143,17 +145,17 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 {/* 対象となった元の自分の投稿（引用風カード） */}
                 {item.targetEvent && (
                   <div
-                    className={`mt-1 p-2.5 rounded-lg border text-xs space-y-1 ${
+                    className={`mt-1 p-2.5 rounded-lg border text-xs space-y-1 min-w-0 ${
                       isDark
                         ? 'bg-black/30 border-white/10 text-gray-300'
                         : 'bg-white border-gray-200 text-gray-700 shadow-2xs'
                     }`}
                   >
-                    <div className="flex items-center justify-between opacity-50 text-[10px] font-mono">
-                      <span>対象の投稿</span>
-                      <span>{formatPubkey(item.targetEvent.pubkey)}</span>
+                    <div className="flex items-center justify-between gap-2 opacity-50 text-[10px] font-mono min-w-0">
+                      <span className="flex-shrink-0">対象の投稿</span>
+                      <span className="truncate">{formatPubkey(item.targetEvent.pubkey)}</span>
                     </div>
-                    <div className="line-clamp-2 opacity-90">
+                    <div className="line-clamp-2 opacity-90 break-words">
                       <ParsedContent content={item.targetEvent.content} tags={item.targetEvent.tags} />
                     </div>
                   </div>
