@@ -9,6 +9,111 @@ export const DEFAULT_RELAYS = [
   'wss://snowflare.cc',
 ];
 
+export interface RelayConfig {
+  url: string;
+  read: boolean;
+  write: boolean;
+}
+
+export const STORAGE_KEY_RELAY_CONFIGS = 'hinotr_relay_configs';
+export const STORAGE_KEY_RELAYS = 'hinotr_user_relays';
+
+export function normalizeRelayUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+export function getDefaultRelayConfigs(): RelayConfig[] {
+  return DEFAULT_RELAYS.map((url) => ({
+    url: normalizeRelayUrl(url),
+    read: true,
+    write: true,
+  }));
+}
+
+export function loadStoredRelayConfigs(): RelayConfig[] {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_RELAY_CONFIGS);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const seen = new Set<string>();
+        const result: RelayConfig[] = [];
+        for (const item of parsed) {
+          const url = normalizeRelayUrl(String(item?.url || ''));
+          if (!url || seen.has(url)) continue;
+          seen.add(url);
+          result.push({
+            url,
+            read: item?.read !== false,
+            write: item?.write !== false,
+          });
+        }
+        if (result.length > 0) return result;
+      }
+    }
+  } catch {}
+
+  try {
+    const legacy = localStorage.getItem(STORAGE_KEY_RELAYS);
+    if (legacy) {
+      const parsed = JSON.parse(legacy);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const seen = new Set<string>();
+        const result: RelayConfig[] = [];
+        for (const rawUrl of parsed) {
+          const url = normalizeRelayUrl(String(rawUrl || ''));
+          if (!url || seen.has(url)) continue;
+          seen.add(url);
+          result.push({ url, read: true, write: true });
+        }
+        if (result.length > 0) return result;
+      }
+    }
+  } catch {}
+
+  return getDefaultRelayConfigs();
+}
+
+export function saveStoredRelayConfigs(configs: RelayConfig[]): RelayConfig[] {
+  const seen = new Set<string>();
+  const normalized: RelayConfig[] = [];
+
+  for (const item of configs) {
+    const url = normalizeRelayUrl(item.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    normalized.push({
+      url,
+      read: Boolean(item.read),
+      write: Boolean(item.write),
+    });
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEY_RELAY_CONFIGS, JSON.stringify(normalized));
+    const readUrls = normalized.filter((r) => r.read).map((r) => r.url);
+    localStorage.setItem(
+      STORAGE_KEY_RELAYS,
+      JSON.stringify(readUrls.length > 0 ? readUrls : DEFAULT_RELAYS)
+    );
+    window.dispatchEvent(new CustomEvent('hinotr:relays-updated', { detail: normalized }));
+  } catch {}
+
+  return normalized;
+}
+
+export function getReadRelays(): string[] {
+  const configs = loadStoredRelayConfigs();
+  const reads = configs.filter((r) => r.read).map((r) => r.url);
+  return reads.length > 0 ? reads : DEFAULT_RELAYS;
+}
+
+export function getWriteRelays(): string[] {
+  const configs = loadStoredRelayConfigs();
+  const writes = configs.filter((r) => r.write).map((r) => r.url);
+  return writes.length > 0 ? writes : DEFAULT_RELAYS;
+}
+
 export const pool = new SimplePool();
 
 // NIP-89 (kind: 31990) クライアント識別子設定
@@ -122,17 +227,76 @@ export async function signNostrEvent(
 
 // Kind 10002 から Read リレーを抽出
 export function parseNip65Relays(event: NostrEvent): string[] {
-  const readRelays: string[] = [];
+  return parseNip65RelayConfigs(event)
+    .filter((r) => r.read)
+    .map((r) => r.url);
+}
+
+// Kind 10002 から Read / Write 設定付きで抽出
+export function parseNip65RelayConfigs(event: NostrEvent): RelayConfig[] {
+  const map = new Map<string, RelayConfig>();
+
   for (const tag of event.tags) {
     if (tag[0] === 'r' && tag[1]) {
-      const url = tag[1];
-      const marker = tag[2]; // 'read', 'write', または未指定
-      if (!marker || marker === 'read') {
-        readRelays.push(url);
+      const url = normalizeRelayUrl(tag[1]);
+      if (!url) continue;
+      const marker = tag[2]?.toLowerCase(); // 'read' | 'write' | undefined
+
+      const current = map.get(url) ?? { url, read: false, write: false };
+      if (!marker) {
+        current.read = true;
+        current.write = true;
+      } else if (marker === 'read') {
+        current.read = true;
+      } else if (marker === 'write') {
+        current.write = true;
       }
+      map.set(url, current);
     }
   }
-  return readRelays;
+
+  return Array.from(map.values());
+}
+
+// 設定されたリレーリストを NIP-65 (kind: 10002) としてリレーに保存・発行する
+export async function publishNip65Relays(
+  configs: RelayConfig[],
+  auth?: StoredAuth | null
+): Promise<NostrEvent> {
+  const normalized = saveStoredRelayConfigs(configs);
+  const validRelays = normalized.filter((r) => r.read || r.write);
+
+  if (validRelays.length === 0) {
+    throw new Error('少なくとも1つのリレーで Read または Write を有効にしてください。');
+  }
+
+  const tags: string[][] = validRelays.map((r) => {
+    if (r.read && r.write) {
+      return ['r', r.url];
+    }
+    if (r.read) {
+      return ['r', r.url, 'read'];
+    }
+    return ['r', r.url, 'write'];
+  });
+
+  const template: EventTemplate = {
+    kind: 10002,
+    created_at: Math.floor(Date.now() / 1000),
+    tags,
+    content: '',
+  };
+
+  const signed = await signNostrEvent(template, auth);
+  if (!signed) {
+    throw new Error('リレーリスト（kind: 10002）の署名に失敗しました。');
+  }
+
+  const publishTargets = Array.from(
+    new Set([...validRelays.map((r) => r.url), ...DEFAULT_RELAYS])
+  );
+  await Promise.allSettled(pool.publish(publishTargets, signed as any));
+  return signed;
 }
 
 // NIP-89 (kind: 31990) Handler Information イベントを発行・更新する
@@ -153,7 +317,7 @@ export async function publishHinotrHandlerEvent(
   const appName = (params.name || HINOTR_CLIENT_NAME).trim();
   const baseUrl = (params.appUrl || window.location.origin).replace(/\/+$/, '');
   const relaysToPublish = Array.from(
-    new Set([...(params.targetRelays || []), ...DEFAULT_RELAYS])
+    new Set([...(params.targetRelays || []), ...DEFAULT_RELAYS].map(normalizeRelayUrl))
   );
 
   const tags: string[][] = [
