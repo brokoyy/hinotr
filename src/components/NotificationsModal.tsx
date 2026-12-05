@@ -58,6 +58,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             <span>🔥</span> 通知
           </h2>
           <button
+            type="button"
             onClick={onClose}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
               isDark
@@ -69,7 +70,6 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           </button>
         </div>
 
-        {/* 通知一覧エリア */}
         <div className="space-y-3 overflow-y-auto flex-1 pr-1 min-w-0">
           {loading && notifications.length === 0 && (
             <div className="py-8 text-center text-xs opacity-60">
@@ -103,14 +103,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                     : 'bg-gray-50 border-gray-200 hover:bg-gray-100/80'
                 }`}
               >
-                {/* ヘッダー情報（バッジ ＆ 送信者アイコン・名前） */}
                 <div className="flex items-center justify-between gap-2 text-xs min-w-0">
                   <span className={`px-2.5 py-1 rounded-full font-bold flex items-center gap-1.5 flex-shrink-0 ${badge.color}`}>
                     <span className="text-sm">{badge.icon}</span>
                     <span className="font-mono">{badge.label}</span>
                   </span>
 
-                  {/* 送信者アイコン ＆ 名前 */}
                   <div className="flex items-center gap-1.5 min-w-0">
                     {profile?.picture ? (
                       <img
@@ -127,12 +125,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   </div>
                 </div>
 
-                {/* リプライやリアクションの内容表示（ParsedContentを使用） */}
                 {isReply && item.content && (
                   <div className="text-sm whitespace-pre-wrap break-words opacity-90 font-medium min-w-0">
                     <ParsedContent content={item.content} tags={item.tags} />
                   </div>
                 )}
+
                 {item.kind === 7 && item.content && (
                   <p className="text-xs opacity-80 break-words">
                     リアクション:{' '}
@@ -142,7 +140,6 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   </p>
                 )}
 
-                {/* 対象となった元の自分の投稿（引用風カード） */}
                 {item.targetEvent && (
                   <div
                     className={`mt-1 p-2.5 rounded-lg border text-xs space-y-1 min-w-0 ${
