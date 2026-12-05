@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { Event as NostrEvent, Filter } from 'nostr-tools';
 import { SimplePool } from 'nostr-tools';
-import { DEFAULT_RELAYS, getReadRelays } from '../lib/nostr';
+import { DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl } from '../lib/nostr';
 
 export interface UserProfileMeta {
   name?: string;
@@ -14,7 +14,8 @@ export interface NotificationItem extends NostrEvent {
   userProfile?: UserProfileMeta;
 }
 
-// 確実に対象の投稿ID（eタグ / NIP-22のEタグ）を抽出するヘルパー関数
+const STORAGE_KEY_NOTIFICATIONS = 'hinotr_notifications_cache';
+
 function getTargetEventId(event: NostrEvent): string | undefined {
   const eTags = event.tags.filter((tag) => tag[0] === 'e' && tag[1]);
   if (eTags.length > 0) {
@@ -24,7 +25,6 @@ function getTargetEventId(event: NostrEvent): string | undefined {
     return targetTag ? targetTag[1] : undefined;
   }
 
-  // NIP-22 (kind: 1111) でルート投稿のみ指している場合の大文字 E タグ
   const upperETags = event.tags.filter((tag) => tag[0] === 'E' && tag[1]);
   if (upperETags.length > 0) {
     const targetTag = upperETags[upperETags.length - 1];
@@ -35,10 +35,25 @@ function getTargetEventId(event: NostrEvent): string | undefined {
 }
 
 export function useNostrNotifications(pubkey: string | null) {
-  const [rawEvents, setRawEvents] = useState<NostrEvent[]>([]);
+  const [rawEvents, setRawEvents] = useState<NostrEvent[]>(() => {
+    if (!pubkey) return [];
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`);
+      return saved ? (JSON.parse(saved) as NostrEvent[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [targetEvents, setTargetEvents] = useState<Record<string, NostrEvent>>({});
   const [profiles, setProfiles] = useState<Record<string, UserProfileMeta>>({});
   const [loading, setLoading] = useState<boolean>(false);
+  const [relayVersion, setRelayVersion] = useState(0);
+
+  useEffect(() => {
+    const onRelaysUpdated = () => setRelayVersion((v) => v + 1);
+    window.addEventListener('hinotr:relays-updated', onRelaysUpdated);
+    return () => window.removeEventListener('hinotr:relays-updated', onRelaysUpdated);
+  }, []);
 
   useEffect(() => {
     if (!pubkey) {
@@ -46,81 +61,136 @@ export function useNostrNotifications(pubkey: string | null) {
       return;
     }
 
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`);
+      if (saved) {
+        setRawEvents(JSON.parse(saved) as NostrEvent[]);
+      }
+    } catch {}
+
     const activeRelays = getReadRelays();
-    const relayTargets = activeRelays.length > 0 ? activeRelays : DEFAULT_RELAYS;
+    const relayTargets = Array.from(
+      new Set([...activeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+    );
     const pool = new SimplePool();
     setLoading(true);
 
     const fetchedTargetIds = new Set<string>();
     const fetchedProfilePubkeys = new Set<string>();
 
-    const filters: Filter[] = [
-      {
-        '#p': [pubkey],
-        kinds: [1, 6, 7, 1111],
-        limit: 50,
+    const handleIncomingEvent = (event: NostrEvent) => {
+      if (event.pubkey === pubkey) return;
+
+      setRawEvents((prev) => {
+        if (prev.some((n) => n.id === event.id)) return prev;
+        const next = [event, ...prev]
+          .sort((a, b) => b.created_at - a.created_at)
+          .slice(0, 80);
+        try {
+          localStorage.setItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+
+      const targetEventId = getTargetEventId(event);
+      if (targetEventId && !fetchedTargetIds.has(targetEventId)) {
+        fetchedTargetIds.add(targetEventId);
+        pool
+          .get(relayTargets, { ids: [targetEventId] })
+          .then((target) => {
+            if (target) {
+              setTargetEvents((prev) => ({ ...prev, [targetEventId]: target }));
+            }
+          })
+          .catch(() => {});
+      }
+
+      if (!fetchedProfilePubkeys.has(event.pubkey)) {
+        fetchedProfilePubkeys.add(event.pubkey);
+        pool
+          .get(relayTargets, { kinds: [0], authors: [event.pubkey] })
+          .then((profileEvent) => {
+            if (profileEvent) {
+              try {
+                const profile: UserProfileMeta = JSON.parse(profileEvent.content);
+                setProfiles((prev) => ({ ...prev, [event.pubkey]: profile }));
+              } catch {}
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    const primaryFilter: Filter = {
+      '#p': [pubkey],
+      kinds: [1, 6, 7, 1111],
+      limit: 50,
+    };
+
+    const nip22RootFilter: Filter = {
+      '#P': [pubkey],
+      kinds: [1111],
+      limit: 30,
+    };
+
+    const sub1 = pool.subscribeMany(relayTargets, [primaryFilter] as any, {
+      onevent: handleIncomingEvent,
+      oneose() {
+        setLoading(false);
       },
-      {
-        '#P': [pubkey],
-        kinds: [1111],
-        limit: 30,
-      },
-    ];
+    });
 
-    const sub = pool.subscribeMany(
-      relayTargets,
-      filters as any,
-      {
-        onevent(event: NostrEvent) {
-          if (event.pubkey === pubkey) return;
+    const sub2 = pool.subscribeMany(relayTargets, [nip22RootFilter] as any, {
+      onevent: handleIncomingEvent,
+    });
 
-          setRawEvents((prev) => {
-            if (prev.some((n) => n.id === event.id)) return prev;
-            return [event, ...prev];
-          });
-
-          // ターゲット投稿の取得
-          const targetEventId = getTargetEventId(event);
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY_NOTIFICATIONS}_${pubkey}`);
+      if (saved) {
+        const cachedList = JSON.parse(saved) as NostrEvent[];
+        for (const ev of cachedList.slice(0, 30)) {
+          const targetEventId = getTargetEventId(ev);
           if (targetEventId && !fetchedTargetIds.has(targetEventId)) {
             fetchedTargetIds.add(targetEventId);
-            pool.get(relayTargets, { ids: [targetEventId] }).then((target) => {
-              if (target) {
-                setTargetEvents((prev) => ({ ...prev, [targetEventId]: target }));
-              }
-            }).catch(() => {});
+            pool
+              .get(relayTargets, { ids: [targetEventId] })
+              .then((target) => {
+                if (target) {
+                  setTargetEvents((prev) => ({ ...prev, [targetEventId]: target }));
+                }
+              })
+              .catch(() => {});
           }
-
-          // 送信者プロフィールの取得
-          if (!fetchedProfilePubkeys.has(event.pubkey)) {
-            fetchedProfilePubkeys.add(event.pubkey);
-            pool.get(relayTargets, { kinds: [0], authors: [event.pubkey] }).then((profileEvent) => {
-              if (profileEvent) {
-                try {
-                  const profile: UserProfileMeta = JSON.parse(profileEvent.content);
-                  setProfiles((prev) => ({ ...prev, [event.pubkey]: profile }));
-                } catch {}
-              }
-            }).catch(() => {});
+          if (!fetchedProfilePubkeys.has(ev.pubkey)) {
+            fetchedProfilePubkeys.add(ev.pubkey);
+            pool
+              .get(relayTargets, { kinds: [0], authors: [ev.pubkey] })
+              .then((profileEvent) => {
+                if (profileEvent) {
+                  try {
+                    const profile: UserProfileMeta = JSON.parse(profileEvent.content);
+                    setProfiles((prev) => ({ ...prev, [ev.pubkey]: profile }));
+                  } catch {}
+                }
+              })
+              .catch(() => {});
           }
-        },
-        oneose() {
-          setLoading(false);
-        },
+        }
       }
-    );
+    } catch {}
 
     const fallbackTimer = setTimeout(() => {
       setLoading(false);
-    }, 3000);
+    }, 5000);
 
     return () => {
       clearTimeout(fallbackTimer);
-      sub.close();
+      sub1.close();
+      sub2.close();
       pool.close(relayTargets);
     };
-  }, [pubkey]);
+  }, [pubkey, relayVersion]);
 
-  // グループ化を行わず、受信した通知イベントを個別にリスト化して新しい順にソートする
   const notifications: NotificationItem[] = useMemo(() => {
     return rawEvents
       .map((event) => {
