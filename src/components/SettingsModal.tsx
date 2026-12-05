@@ -5,6 +5,12 @@ import {
   HINOTR_CLIENT_NAME,
   HINOTR_CREATOR_PUBKEY_HEX,
   publishHinotrHandlerEvent,
+  loadStoredRelayConfigs,
+  saveStoredRelayConfigs,
+  publishNip65Relays,
+  getDefaultRelayConfigs,
+  normalizeRelayUrl,
+  type RelayConfig,
   type StoredAuth,
 } from '../lib/nostr';
 import {
@@ -29,7 +35,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
   onLogout,
-  relays,
   theme,
   setTheme,
   auth,
@@ -42,6 +47,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmNsecLogout, setConfirmNsecLogout] = useState(false);
   const [showNsecValue, setShowNsecValue] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // リレー設定用ステート
+  const [relayConfigs, setRelayConfigs] = useState<RelayConfig[]>(() =>
+    loadStoredRelayConfigs()
+  );
+  const [newRelayUrl, setNewRelayUrl] = useState('');
+  const [relayError, setRelayError] = useState<string | null>(null);
+  const [relayStatusMessage, setRelayStatusMessage] = useState<string | null>(null);
+  const [isPublishingRelays, setIsPublishingRelays] = useState(false);
 
   // NIP-89 (kind: 31990) 発行フォーム用ステート
   const [handlerName, setHandlerName] = useState(HINOTR_CLIENT_NAME);
@@ -62,11 +76,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [compressionSettings, isOpen]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) {
+      setRelayConfigs(loadStoredRelayConfigs());
+      setRelayError(null);
+      setRelayStatusMessage(null);
+    } else {
       setConfirmNsecLogout(false);
       setShowNsecValue(false);
       setCopied(false);
       setHandlerResultMessage(null);
+      setNewRelayUrl('');
+      setRelayError(null);
+      setRelayStatusMessage(null);
     }
   }, [isOpen]);
 
@@ -94,6 +115,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setLocalCompression(next);
     saveMediaCompressionSettings(next);
     onChangeCompressionSettings?.(next);
+  };
+
+  // リレー追加
+  const handleAddRelay = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setRelayError(null);
+    setRelayStatusMessage(null);
+
+    let formatted = normalizeRelayUrl(newRelayUrl);
+    if (!formatted) return;
+
+    if (!formatted.startsWith('wss://') && !formatted.startsWith('ws://')) {
+      formatted = `wss://${formatted}`;
+    }
+
+    try {
+      const parsed = new URL(formatted);
+      if (parsed.protocol !== 'wss:' && parsed.protocol !== 'ws:') {
+        setRelayError('wss:// または ws:// で始まるURLを入力してください。');
+        return;
+      }
+    } catch {
+      setRelayError('有効なリレーURLを入力してください（例: wss://relay.damus.io）。');
+      return;
+    }
+
+    if (relayConfigs.some((r) => normalizeRelayUrl(r.url) === formatted)) {
+      setRelayError('このリレーはすでに登録されています。');
+      return;
+    }
+
+    const updated = saveStoredRelayConfigs([
+      ...relayConfigs,
+      { url: formatted, read: true, write: true },
+    ]);
+    setRelayConfigs(updated);
+    setNewRelayUrl('');
+    setRelayStatusMessage('リレーを追加しました（ローカル反映済み）');
+  };
+
+  // Read / Write 切り替え
+  const handleToggleRelayFlag = (targetUrl: string, key: 'read' | 'write') => {
+    setRelayError(null);
+    setRelayStatusMessage(null);
+
+    const next = relayConfigs.map((r) =>
+      r.url === targetUrl ? { ...r, [key]: !r[key] } : r
+    );
+    const updated = saveStoredRelayConfigs(next);
+    setRelayConfigs(updated);
+  };
+
+  // リレー削除
+  const handleRemoveRelay = (targetUrl: string) => {
+    setRelayError(null);
+    setRelayStatusMessage(null);
+
+    if (relayConfigs.length <= 1) {
+      setRelayError('最低1つのリレーを残してください。');
+      return;
+    }
+    const next = relayConfigs.filter((r) => r.url !== targetUrl);
+    const updated = saveStoredRelayConfigs(next);
+    setRelayConfigs(updated);
+    setRelayStatusMessage('リレーを削除しました');
+  };
+
+  // デフォルトリレーに戻す
+  const handleResetRelays = () => {
+    setRelayError(null);
+    const defaults = saveStoredRelayConfigs(getDefaultRelayConfigs());
+    setRelayConfigs(defaults);
+    setRelayStatusMessage('初期リレー設定に戻しました');
+  };
+
+  // NIP-65 (kind: 10002) としてリレーに保存発行
+  const handlePublishRelays = async () => {
+    if (isPublishingRelays) return;
+    setRelayError(null);
+    setRelayStatusMessage(null);
+    setIsPublishingRelays(true);
+
+    try {
+      const signed = await publishNip65Relays(relayConfigs, auth);
+      setRelayStatusMessage(`✅ Nostr（kind: 10002）に保存しました (${signed.id.slice(0, 10)}...)`);
+    } catch (e: any) {
+      setRelayError(e?.message || 'リレー設定の保存に失敗しました。');
+    } finally {
+      setIsPublishingRelays(false);
+    }
   };
 
   const executeLogout = () => {
@@ -135,7 +246,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         about: handlerAbout,
         appUrl: handlerAppUrl,
         picture: handlerPicture,
-        targetRelays: relays,
+        targetRelays: relayConfigs.filter((r) => r.write).map((r) => r.url),
       });
       setHandlerResultMessage(`✅ 発行完了 (event id: ${signed.id.slice(0, 12)}...)`);
     } catch (e: any) {
@@ -148,7 +259,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 max-w-md w-full shadow-xl text-gray-900 dark:text-gray-100 space-y-6 my-auto">
+      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 max-w-md w-full shadow-xl text-gray-900 dark:text-gray-100 space-y-6 my-auto max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center border-b border-gray-200 dark:border-gray-700 pb-3">
           <h2 className="text-xl font-bold">⚙️ 設定</h2>
           <button
@@ -225,6 +336,118 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
+        {/* リレー設定（Read / Write / 追加 / 削除） */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">
+              リレー設定（Read / Write）
+            </h3>
+            <button
+              type="button"
+              onClick={handleResetRelays}
+              className="text-[11px] text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 underline"
+            >
+              初期値に戻す
+            </button>
+          </div>
+
+          {/* リレー追加フォーム */}
+          <form onSubmit={handleAddRelay} className="flex gap-2">
+            <input
+              type="text"
+              value={newRelayUrl}
+              onChange={(e) => setNewRelayUrl(e.target.value)}
+              placeholder="wss://relay.example.com"
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono"
+            />
+            <button
+              type="submit"
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex-shrink-0 transition"
+            >
+              追加
+            </button>
+          </form>
+
+          {/* 登録済みリレー一覧 */}
+          <div className="bg-gray-100 dark:bg-gray-700/50 p-2.5 rounded-xl space-y-2 max-h-60 overflow-y-auto">
+            {relayConfigs.map((relay) => (
+              <div
+                key={relay.url}
+                className="flex items-center justify-between gap-2 bg-white dark:bg-gray-800/90 px-2.5 py-2 rounded-lg border border-gray-200/80 dark:border-gray-700 min-w-0"
+              >
+                <span
+                  className="text-xs font-mono text-gray-800 dark:text-gray-200 truncate flex-1 min-w-0"
+                  title={relay.url}
+                >
+                  {relay.url}
+                </span>
+
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRelayFlag(relay.url, 'read')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
+                      relay.read
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                    }`}
+                    title="タイムライン取得（Read）"
+                  >
+                    R
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRelayFlag(relay.url, 'write')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
+                      relay.write
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                    }`}
+                    title="投稿送信（Write）"
+                  >
+                    W
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveRelay(relay.url)}
+                    className="ml-1 px-1.5 py-0.5 rounded text-[11px] text-red-500 hover:bg-red-500/10 font-bold transition"
+                    title="削除"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400 px-1">
+            <span>R = Read（受信） / W = Write（送信）</span>
+            <span>{relayConfigs.length} 件</span>
+          </div>
+
+          {auth && (
+            <button
+              type="button"
+              onClick={handlePublishRelays}
+              disabled={isPublishingRelays}
+              className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 dark:bg-slate-600 dark:hover:bg-slate-500 disabled:opacity-50 text-white text-xs font-bold transition"
+            >
+              {isPublishingRelays
+                ? 'Nostr に送信中...'
+                : 'リレー設定を Nostr（kind: 10002）に保存'}
+            </button>
+          )}
+
+          {relayError && (
+            <p className="text-[11px] text-red-500 font-medium break-words">{relayError}</p>
+          )}
+          {relayStatusMessage && (
+            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono break-all">
+              {relayStatusMessage}
+            </p>
+          )}
+        </div>
+
         {/* 作成者アカウントでログイン中のみ表示される NIP-89 (kind: 31990) 発行セクション */}
         {isCreator && (
           <div className="space-y-3 rounded-xl border border-blue-400/40 bg-blue-50/60 dark:bg-blue-950/30 p-3.5">
@@ -284,20 +507,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
         )}
-
-        <div className="space-y-3">
-          <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">接続中リレー</h3>
-          <div className="bg-gray-100 dark:bg-gray-700/50 p-3 rounded-xl space-y-2">
-            {relays.map((relay) => (
-              <div
-                key={relay}
-                className="text-xs font-mono text-gray-700 dark:text-gray-300 truncate"
-              >
-                - {relay}
-              </div>
-            ))}
-          </div>
-        </div>
 
         <div className="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-3">
           {!confirmNsecLogout ? (
