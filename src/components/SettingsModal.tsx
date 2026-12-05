@@ -4,6 +4,7 @@ import type { Theme } from '../types/nostr';
 import {
   HINOTR_CLIENT_NAME,
   HINOTR_CREATOR_PUBKEY_HEX,
+  DEFAULT_HINOTR_PICTURE_URL,
   publishHinotrHandlerEvent,
   loadStoredRelayConfigs,
   saveStoredRelayConfigs,
@@ -59,11 +60,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // NIP-89 (kind: 31990) 発行フォーム用ステート
   const [handlerName, setHandlerName] = useState(HINOTR_CLIENT_NAME);
-  const [handlerAbout, setHandlerAbout] = useState('PHANTOM & HINOTORI timeline Nostr web client');
+  const [handlerAbout, setHandlerAbout] = useState('リアクションは🎸と🎤');
   const [handlerAppUrl, setHandlerAppUrl] = useState(() =>
     typeof window !== 'undefined' ? window.location.origin : ''
   );
-  const [handlerPicture, setHandlerPicture] = useState('');
+  const [handlerPicture, setHandlerPicture] = useState(DEFAULT_HINOTR_PICTURE_URL);
   const [isPublishingHandler, setIsPublishingHandler] = useState(false);
   const [handlerResultMessage, setHandlerResultMessage] = useState<string | null>(null);
 
@@ -489,7 +490,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="text"
                   value={handlerPicture}
                   onChange={(e) => setHandlerPicture(e.target.value)}
-                  placeholder="https://.../icon.png"
+                  placeholder={DEFAULT_HINOTR_PICTURE_URL}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs"
                 />
               </div>
