@@ -1765,6 +1765,3 @@ export function ThreadModal({
     </div>
   );
 }
-```[cite: 7]
-
-ビルドして、リポストがあるスレッドでアイコンが並ぶか確認してみてください！
