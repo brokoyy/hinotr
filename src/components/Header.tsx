@@ -41,8 +41,8 @@ export const Header: React.FC<HeaderProps> = ({
     <header
       className={`sticky top-0 z-30 backdrop-blur-md transition-colors duration-300 border-b px-4 py-3 flex items-center justify-between ${
         isDark
-          ? 'bg-black/40 border-white/10 text-white'
-          : 'bg-white/80 border-gray-200 text-gray-900 shadow-sm'
+          ? 'bg-slate-950/90 border-white/10 text-white'
+          : 'bg-white/90 border-gray-200 text-gray-900 shadow-sm'
       }`}
     >
       <div className="flex items-center gap-3">
