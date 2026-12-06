@@ -10,6 +10,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { PrivateKeyLoginModal } from './components/PrivateKeyLoginModal';
 import { ThreadModal } from './components/ThreadModal';
+import { HashtagModal } from './components/HashtagModal';
 import type { PostCardPost } from './components/PostCard';
 
 const STORAGE_KEY_PUBKEY = 'hinotr_pubkey';
@@ -57,6 +58,7 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedThreadPost, setSelectedThreadPost] = useState<PostCardPost | null>(null);
+  const [selectedHashtag, setSelectedHashtag] = useState<string | null>(null);
   const [isAtTop, setIsAtTop] = useState(true);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -206,6 +208,7 @@ export default function App() {
               onLoadNew={loadNewPosts}
               onAtTopChange={setIsAtTop}
               onOpenThread={(targetPost) => setSelectedThreadPost(targetPost)}
+              onSelectHashtag={(tag) => setSelectedHashtag(tag)}
               mode={mode}
               auth={auth}
             />
@@ -229,6 +232,20 @@ export default function App() {
         <ThreadModal
           post={selectedThreadPost}
           onClose={() => setSelectedThreadPost(null)}
+          onSelectHashtag={(tag) => setSelectedHashtag(tag)}
+          mode={mode}
+          theme={theme}
+          auth={auth}
+        />
+
+        <HashtagModal
+          hashtag={selectedHashtag}
+          onClose={() => setSelectedHashtag(null)}
+          onSelectHashtag={(tag) => setSelectedHashtag(tag)}
+          onOpenThread={(targetPost) => {
+            setSelectedHashtag(null);
+            setSelectedThreadPost(targetPost as PostCardPost);
+          }}
           mode={mode}
           theme={theme}
           auth={auth}
