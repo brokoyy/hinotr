@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
+import { MessageCircle, Repeat2, Star } from 'lucide-react';
 import type { AppMode, TimelinePost, Theme } from '../types/nostr';
 import {
   pool,
@@ -87,7 +88,7 @@ function getClientName(tags: string[][] | undefined): string | null {
 
 function normalizeReactionContent(rawContent: string): string {
   const trimmed = (rawContent || '').trim();
-  if (!trimmed || trimmed === '+') return '♡';
+  if (!trimmed || trimmed === '+') return '🎸🎤';
   return trimmed;
 }
 
@@ -1282,7 +1283,6 @@ export function ThreadModal({
     const myReaction = myReactionsMap[ev.id];
     const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
     const reactionCount = myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
-    const displayEmoji = myReaction || '♡';
     const hasReposted = Boolean(repostedMap[ev.id]);
 
     return (
@@ -1357,7 +1357,8 @@ export function ThreadModal({
                     onClick={() => openComposer('reply', ev)}
                     className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
                   >
-                    <span>💬</span> <span>返信</span>
+                    <MessageCircle size={14} strokeWidth={1.8} />
+                    <span>返信</span>
                   </button>
 
                   <button
@@ -1370,7 +1371,8 @@ export function ThreadModal({
                         : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
                     }`}
                   >
-                    <span>🔁</span> <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
+                    <Repeat2 size={14} strokeWidth={1.8} />
+                    <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
                   </button>
 
                   <button
@@ -1380,10 +1382,14 @@ export function ThreadModal({
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
                       myReaction
                         ? 'border-red-500 text-red-500 bg-red-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-red-500'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
                     }`}
                   >
-                    <span>{displayEmoji}</span>
+                    {myReaction ? (
+                      <span>{myReaction}</span>
+                    ) : (
+                      <Star size={14} strokeWidth={1.8} />
+                    )}
                     <span className="text-xs font-bold">{reactionCount}</span>
                   </button>
                 </div>
@@ -1465,7 +1471,7 @@ export function ThreadModal({
                 isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
               }`}
             >
-              <span className="text-green-500 font-bold">🔁</span>
+              <Repeat2 size={14} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
               <span className="font-semibold">{reposts.length}</span>
             </div>
 
@@ -1475,7 +1481,7 @@ export function ThreadModal({
                   isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
                 }`}
               >
-                <span>♡</span>
+                <Star size={14} strokeWidth={1.8} />
                 <span className="font-semibold">0</span>
               </div>
             ) : (
@@ -1547,9 +1553,10 @@ export function ThreadModal({
                   setRepostTargetEvent(null);
                   await executeDirectRepost(target);
                 }}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition"
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition flex items-center justify-center gap-1.5"
               >
-                🔁 リポスト
+                <Repeat2 size={14} strokeWidth={1.8} />
+                <span>リポスト</span>
               </button>
 
               <button
