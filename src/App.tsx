@@ -9,6 +9,8 @@ import { PostForm } from './components/PostForm';
 import { SettingsModal } from './components/SettingsModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { PrivateKeyLoginModal } from './components/PrivateKeyLoginModal';
+import { ThreadModal } from './components/ThreadModal';
+import type { PostCardPost } from './components/PostCard';
 
 const STORAGE_KEY_PUBKEY = 'hinotr_pubkey';
 const STORAGE_KEY_AUTH = 'hinotr_auth';
@@ -54,6 +56,7 @@ export default function App() {
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [selectedThreadPost, setSelectedThreadPost] = useState<PostCardPost | null>(null);
   const [isAtTop, setIsAtTop] = useState(true);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -93,7 +96,6 @@ export default function App() {
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
-  // 一番上に戻ったとき、保留されていた新着投稿を自動的にタイムラインへ反映する
   useEffect(() => {
     if (isAtTop && pendingPosts.length > 0) {
       loadNewPosts();
@@ -138,7 +140,6 @@ export default function App() {
     setAuth(null);
   };
 
-  // タイムラインの長さに応じて伸びるグラデーション定義
   const themeClasses = {
     PHANTOM: {
       light: 'bg-gradient-to-b from-white via-white/90 to-blue-400 text-slate-900',
@@ -204,13 +205,13 @@ export default function App() {
               pendingPosts={pendingPosts}
               onLoadNew={loadNewPosts}
               onAtTopChange={setIsAtTop}
+              onOpenThread={(targetPost) => setSelectedThreadPost(targetPost)}
               mode={mode}
               auth={auth}
             />
           )}
         </main>
 
-        {/* 投稿ボタン：羽ペンアイコン */}
         {mode === 'PHANTOM' && pubkey && (
           <button
             type="button"
@@ -224,6 +225,14 @@ export default function App() {
             </svg>
           </button>
         )}
+
+        <ThreadModal
+          post={selectedThreadPost}
+          onClose={() => setSelectedThreadPost(null)}
+          mode={mode}
+          theme={theme}
+          auth={auth}
+        />
 
         <PrivateKeyLoginModal
           isOpen={isPrivateKeyModalOpen}
