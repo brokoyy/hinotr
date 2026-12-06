@@ -1300,50 +1300,52 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
               onClick={(e) => e.stopPropagation()}
               className="flex items-center justify-between gap-2 mt-3 text-xs opacity-70 min-w-0"
             >
-              <div className="flex items-center gap-4 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => openComposer('reply')}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
-                >
-                  <MessageCircle size={14} strokeWidth={1.8} />
-                  <span>返信</span>
-                </button>
+              <div className="flex items-center gap-3 flex-wrap">
+  <button
+    type="button"
+    onClick={() => openComposer('reply')}
+    aria-label="返信"
+    title="返信"
+    className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+  >
+    <MessageCircle size={14} strokeWidth={1.8} />
+  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsRepostChoiceOpen(true)}
-                  disabled={isReposting}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-                    hasReposted
-                      ? 'border-green-500 text-green-500 bg-green-500/10'
-                      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
-                  }`}
-                >
-                  <Repeat2 size={14} strokeWidth={1.8} />
-                  <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
-                </button>
+  <button
+    type="button"
+    onClick={() => setIsRepostChoiceOpen(true)}
+    disabled={isReposting}
+    aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+    title={hasReposted ? 'リポスト済' : 'リポスト'}
+    className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
+      hasReposted
+        ? 'border-green-500 text-green-500 bg-green-500/10'
+        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+    }`}
+  >
+    <Repeat2 size={14} strokeWidth={1.8} />
+  </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleReactionClick}
-                    disabled={isReacting}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-                      myReaction
-                        ? 'border-red-500 text-red-500 bg-red-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-                    }`}
-                  >
-                    {myReaction ? (
-                      <span>{myReaction}</span>
-                    ) : (
-                      <Star size={14} strokeWidth={1.8} />
-                    )}
-                    <span className="text-xs font-bold">{finalDisplayCount}</span>
-                  </button>
-                </div>
-              </div>
+  <div className="flex items-center gap-2">
+    <button
+      type="button"
+      onClick={handleReactionClick}
+      disabled={isReacting}
+      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+        myReaction
+          ? 'border-red-500 text-red-500 bg-red-500/10'
+          : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+      }`}
+    >
+      {myReaction ? (
+        <span>{myReaction}</span>
+      ) : (
+        <Star size={14} strokeWidth={1.8} />
+      )}
+      <span className="text-xs font-bold">{finalDisplayCount}</span>
+    </button>
+  </div>
+</div>
 
               {getClientName(post.tags) && (
                 <span className="opacity-60 text-[11px] truncate max-w-[120px]">
