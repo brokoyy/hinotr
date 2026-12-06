@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { MessageCircle, Repeat2, Star } from 'lucide-react';
+import { MessageCircle, Repeat2, Star, Heart } from 'lucide-react';
 import type { AppMode, TimelinePost, Theme } from '../types/nostr';
 import {
   pool,
@@ -88,7 +88,7 @@ function getClientName(tags: string[][] | undefined): string | null {
 
 function normalizeReactionContent(rawContent: string): string {
   const trimmed = (rawContent || '').trim();
-  if (!trimmed || trimmed === '+') return '🎸🎤';
+  if (!trimmed || trimmed === '+') return '__HEART__';
   return trimmed;
 }
 
@@ -664,7 +664,7 @@ export function ThreadModal({
           if (auth?.pubkey) {
             const mine = (reactionsByTarget[evId] || []).find((r) => r.pubkey === auth.pubkey);
             if (mine) {
-              const emoji = normalizeReactionContent(mine.content);
+              const emoji = '🎸🎤';
               initialMyReactions[evId] = emoji;
               try {
                 localStorage.setItem(`hinotr_reaction_${evId}`, emoji);
@@ -1353,29 +1353,29 @@ export function ThreadModal({
               >
                 <div className="flex items-center gap-3 flex-wrap">
                   <button
-  type="button"
-  onClick={() => openComposer('reply', ev)}
-  aria-label="返信"
-  title="返信"
-  className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
->
-  <MessageCircle size={14} strokeWidth={1.8} />
-</button>
+                    type="button"
+                    onClick={() => openComposer('reply', ev)}
+                    aria-label="返信"
+                    title="返信"
+                    className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                  >
+                    <MessageCircle size={14} strokeWidth={1.8} />
+                  </button>
 
-<button
-  type="button"
-  onClick={() => setRepostTargetEvent(ev)}
-  disabled={repostingId === ev.id}
-  aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
-  title={hasReposted ? 'リポスト済' : 'リポスト'}
-  className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
-    hasReposted
-      ? 'border-green-500 text-green-500 bg-green-500/10'
-      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
-  }`}
->
-  <Repeat2 size={14} strokeWidth={1.8} />
-</button>
+                  <button
+                    type="button"
+                    onClick={() => setRepostTargetEvent(ev)}
+                    disabled={repostingId === ev.id}
+                    aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+                    title={hasReposted ? 'リポスト済' : 'リポスト'}
+                    className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
+                      hasReposted
+                        ? 'border-green-500 text-green-500 bg-green-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                    }`}
+                  >
+                    <Repeat2 size={14} strokeWidth={1.8} />
+                  </button>
 
                   <button
                     type="button"
@@ -1392,7 +1392,9 @@ export function ThreadModal({
                     ) : (
                       <Star size={14} strokeWidth={1.8} />
                     )}
-                    <span className="text-xs font-bold">{reactionCount}</span>
+                    {reactionCount > 0 && (
+                      <span className="text-xs font-bold">{reactionCount}</span>
+                    )}
                   </button>
                 </div>
 
@@ -1494,7 +1496,13 @@ export function ThreadModal({
                     isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
                   }`}
                 >
-                  <span className="font-bold flex-shrink-0">{group.label}</span>
+                  <span className="font-bold flex-shrink-0 flex items-center text-pink-500">
+                    {group.label === '__HEART__' ? (
+                      <Heart size={14} strokeWidth={1.8} className="fill-current" />
+                    ) : (
+                      group.label
+                    )}
+                  </span>
                   <span className="font-semibold flex-shrink-0">{group.events.length}</span>
                   <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
                     {group.events.map((r) => {
