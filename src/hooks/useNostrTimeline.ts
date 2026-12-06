@@ -25,6 +25,7 @@ export interface RepostInfo {
 }
 
 export type ExtendedTimelinePost = TimelinePost & {
+  reactions?: NostrEvent[];
   repostedBy?: RepostInfo;
   timelineKey?: string;
   sortTimestamp?: number;
@@ -117,7 +118,6 @@ function getPostUniqueKey(post: ExtendedTimelinePost): string {
   return `note:${post.id}`;
 }
 
-// kind: 1 と kind: 6（リポスト）をまとめてタイムライン用投稿に変換する
 async function resolveTimelineEvents(
   relayList: string[],
   rawEvents: NostrEvent[],
@@ -208,7 +208,6 @@ async function resolveTimelineEvents(
     }
   }
 
-  // 重複排除して新しい順（リポスト時刻優先）に並べる
   const uniqueMap = new Map<string, ExtendedTimelinePost>();
   for (const item of resolved) {
     const key = getPostUniqueKey(item);
