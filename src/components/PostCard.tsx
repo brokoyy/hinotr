@@ -14,6 +14,7 @@ import {
 import type { Event as NostrEvent } from 'nostr-tools';
 import { ParsedContent } from './EmojiParser';
 import { EmojiPicker } from './EmojiPicker';
+import { HashtagClickableText } from './HashtagModal';
 import {
   loadMediaCompressionSettings,
   compressImageFile,
@@ -35,6 +36,7 @@ interface PostCardProps {
   mode: AppMode;
   auth?: StoredAuth | null;
   onOpenThread?: (post: PostCardPost) => void;
+  onSelectHashtag?: (tag: string) => void;
 }
 
 interface Profile {
@@ -222,7 +224,7 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
       try {
         let eventId = '';
         const cleanBeacon = beacon.replace(/^nostr:/, '');
-        
+
         if (cleanBeacon.startsWith('note1') || cleanBeacon.startsWith('nevent1')) {
           const decoded = nip19.decode(cleanBeacon);
           if (decoded.type === 'note') {
@@ -273,7 +275,7 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
 
   if (loading) {
     return (
-      <div 
+      <div
         className="my-2 p-3 rounded-xl text-xs animate-pulse truncate min-w-0"
         style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
       >
@@ -284,7 +286,7 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
 
   if (!targetEvent) {
     return (
-      <div 
+      <div
         className="my-2 p-3 rounded-xl text-xs font-mono truncate min-w-0"
         style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
       >
@@ -296,7 +298,7 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
   const displayName = profile?.display_name || profile?.name || targetEvent.pubkey.slice(0, 8);
 
   return (
-    <div 
+    <div
       className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden"
       style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#f8fafc', borderWidth: '1px' }}
     >
@@ -318,7 +320,15 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
   );
 }
 
-function MentionTextRenderer({ text, tags }: { text: string; tags: string[][] }) {
+function MentionTextRenderer({
+  text,
+  tags,
+  onSelectHashtag,
+}: {
+  text: string;
+  tags: string[][];
+  onSelectHashtag?: (tag: string) => void;
+}) {
   const [resolvedNames, setResolvedNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -395,10 +405,11 @@ function MentionTextRenderer({ text, tags }: { text: string; tags: string[][] })
 
     if (startIndex > lastIndex) {
       parts.push(
-        <ParsedContent 
-          key={`text-${lastIndex}`} 
-          content={text.slice(lastIndex, startIndex)} 
-          tags={tags} 
+        <HashtagClickableText
+          key={`text-${lastIndex}`}
+          text={text.slice(lastIndex, startIndex)}
+          tags={tags}
+          onSelectHashtag={onSelectHashtag}
         />
       );
     }
@@ -415,18 +426,27 @@ function MentionTextRenderer({ text, tags }: { text: string; tags: string[][] })
 
   if (lastIndex < text.length) {
     parts.push(
-      <ParsedContent 
-        key={`text-${lastIndex}`} 
-        content={text.slice(lastIndex)} 
-        tags={tags} 
+      <HashtagClickableText
+        key={`text-${lastIndex}`}
+        text={text.slice(lastIndex)}
+        tags={tags}
+        onSelectHashtag={onSelectHashtag}
       />
     );
   }
 
-  return <>{parts.length > 0 ? parts : <ParsedContent content={text} tags={tags} />}</>;
+  return (
+    <>
+      {parts.length > 0 ? (
+        parts
+      ) : (
+        <HashtagClickableText text={text} tags={tags} onSelectHashtag={onSelectHashtag} />
+      )}
+    </>
+  );
 }
 
-export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
+export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(
     profileCache[post.pubkey] || null
   );
@@ -434,7 +454,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
     post.repostedBy ? profileCache[post.repostedBy.pubkey] || null : null
   );
 
-  // 返信元のイベント・プロフィール（会話文脈表示用）[cite: 2]
   const replyTargetId = getReplyTargetEventId(post.tags);
   const [replyParentEvent, setReplyParentEvent] = useState<NostrEvent | null>(
     replyTargetId ? eventCache[replyTargetId] || null : null
@@ -443,7 +462,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
     replyParentEvent ? profileCache[replyParentEvent.pubkey] || null : null
   );
 
-  // 返信・引用ウィンドウ用ステート
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
   const [composerContent, setComposerContent] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -452,19 +470,16 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // メンション補完用ステート
   const [follows, setFollows] = useState<MentionUser[]>([]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStartIndex, setMentionStartIndex] = useState<number>(-1);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
 
-  // リポスト3択モーダル用ステート
   const [isRepostChoiceOpen, setIsRepostChoiceOpen] = useState(false);
   const [isReacting, setIsReacting] = useState(false);
   const [isReposting, setIsReposting] = useState(false);
   const [hasReposted, setHasReposted] = useState(false);
 
-  // NIP-36 Content Warning の判定
   const contentWarningTag = post.tags?.find((tag) => tag[0] === 'content-warning');
   const hasContentWarning = !!contentWarningTag;
   const warningReason = contentWarningTag?.[1] || '閲覧注意 (NSFW)';
@@ -519,7 +534,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
   const finalDisplayCount = isLocalStorageActive ? totalFetchedCount + 1 : totalFetchedCount;
   const displayEmoji = myReaction ? myReaction : '♡';
 
-  // 投稿者プロフィール取得
   useEffect(() => {
     eventCache[post.id] = post;
     if (profileCache[post.pubkey]) {
@@ -556,7 +570,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
     };
   }, [post]);
 
-  // 返信元イベント＆返信元プロフィール取得（会話文脈表示用）[cite: 2]
   useEffect(() => {
     if (!replyTargetId) {
       setReplyParentEvent(null);
@@ -608,7 +621,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
     };
   }, [replyTargetId]);
 
-  // リポスト実行者のプロフィール取得
   useEffect(() => {
     const reposterPubkey = post.repostedBy?.pubkey;
     if (!reposterPubkey) {
@@ -650,7 +662,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
     };
   }, [post.repostedBy?.pubkey]);
 
-  // 返信・引用ウィンドウが開いたときの初期化＆フォロー情報取得
   useEffect(() => {
     if (!composerMode) {
       setShowEmojiPicker(false);
@@ -1109,8 +1120,8 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
     const beacons: string[] = (content.match(NOSTR_BEACON_REGEX) || []) as string[];
     const images: string[] = (content.match(IMAGE_REGEX) || []) as string[];
     const videos: string[] = (content.match(VIDEO_REGEX) || []) as string[];
-    
-    let textOnly = content
+
+    const textOnly = content
       .replace(NOSTR_BEACON_REGEX, '')
       .replace(IMAGE_REGEX, '')
       .replace(VIDEO_REGEX, '')
@@ -1124,9 +1135,13 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
     return (
       <div className="min-w-0 max-w-full overflow-hidden">
         <p className="whitespace-pre-wrap break-words min-w-0">
-          <MentionTextRenderer text={textOnly} tags={tags} />
+          <MentionTextRenderer
+            text={textOnly}
+            tags={tags}
+            onSelectHashtag={onSelectHashtag}
+          />
         </p>
-        
+
         {beacons.map((beacon, i) => (
           <EmbeddedNoteCard key={i} beacon={beacon} />
         ))}
@@ -1187,7 +1202,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
       } ${onOpenThread ? 'cursor-pointer hover:bg-white/[0.03]' : ''}`}
       style={{ borderBottom: '1px solid #1e293b' }}
     >
-      {/* リポストヘッダー（投稿文と同じ文字サイズ） */}
       {post.repostedBy && (
         <div className="flex items-center gap-2 mb-2.5 opacity-80 min-w-0">
           <span className="text-green-500 font-bold flex-shrink-0">🔁</span>
@@ -1211,7 +1225,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
         </div>
       )}
 
-      {/* 返信元の会話文脈行（誰の何に対する返信かを表示）[cite: 2] */}
       {replyTargetId && (
         <div className="flex items-center gap-2 mb-2 text-sm opacity-75 min-w-0">
           <span className="text-slate-400 flex-shrink-0">💬</span>
@@ -1260,14 +1273,12 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
             </span>
           </div>
 
-          {/* 返信先表示（To @相手）[cite: 2] */}
           {replyTargetId && replyParentName && (
             <div className="text-xs opacity-60 mb-1 truncate">
               To @{replyParentName}
             </div>
           )}
 
-          {/* NSFW / Content Warning の目隠し処理 */}
           {hasContentWarning && !isRevealed ? (
             <div
               onClick={(e) => {
@@ -1299,7 +1310,7 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
                 >
                   <span>💬</span> <span>返信</span>
                 </button>
-                
+
                 <button
                   type="button"
                   onClick={() => setIsRepostChoiceOpen(true)}
@@ -1312,15 +1323,15 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
                 >
                   <span>🔁</span> <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
                 </button>
-                
+
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleReactionClick}
                     disabled={isReacting}
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-                      myReaction 
-                        ? 'border-red-500 text-red-500 bg-red-500/10' 
+                      myReaction
+                        ? 'border-red-500 text-red-500 bg-red-500/10'
                         : 'border-slate-700 hover:border-slate-500 hover:text-red-500'
                     }`}
                   >
@@ -1340,7 +1351,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
         </div>
       </div>
 
-      {/* リポスト3択モーダル（リポスト / 引用 / キャンセル） */}
       {isRepostChoiceOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -1384,7 +1394,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
         </div>
       )}
 
-      {/* 返信・引用投稿ウィンドウ */}
       {composerMode && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -1395,7 +1404,6 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
               {composerMode === 'reply' ? '返信' : '引用リポスト'}
             </h2>
 
-            {/* 返信元 / 引用元の投稿プレビュー */}
             <div className="p-3 rounded-xl bg-slate-800/80 border border-white/10 text-xs space-y-1.5 max-h-36 overflow-y-auto">
               <div className="flex items-center justify-between gap-2 text-slate-300">
                 <span className="font-bold truncate">{displayName}</span>
