@@ -13,6 +13,7 @@ import {
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
+import { useBackButton } from '../hooks/useBackButton';
 import { EmojiPicker } from './EmojiPicker';
 import { HashtagClickableText } from './HashtagModal';
 import {
@@ -518,6 +519,8 @@ export function ThreadModal({
   theme,
   auth,
 }: ThreadModalProps) {
+  const { closeFromUi } = useBackButton(Boolean(post), onClose);
+
   const [focusedPost, setFocusedPost] = useState<NostrEvent | null>(post);
   const [parentEvents, setParentEvents] = useState<NostrEvent[]>([]);
   const [childReplies, setChildReplies] = useState<NostrEvent[]>([]);
@@ -1442,7 +1445,7 @@ export function ThreadModal({
         >
           <button
             type="button"
-            onClick={onClose}
+            onClick={closeFromUi}
             className="p-1.5 rounded-full hover:bg-slate-800/40 transition flex items-center justify-center"
             title="タイムラインに戻る"
             aria-label="戻る"
