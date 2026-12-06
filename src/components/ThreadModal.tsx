@@ -1353,27 +1353,29 @@ export function ThreadModal({
               >
                 <div className="flex items-center gap-3 flex-wrap">
                   <button
-                    type="button"
-                    onClick={() => openComposer('reply', ev)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
-                  >
-                    <MessageCircle size={14} strokeWidth={1.8} />
-                    <span>返信</span>
-                  </button>
+  type="button"
+  onClick={() => openComposer('reply', ev)}
+  aria-label="返信"
+  title="返信"
+  className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+>
+  <MessageCircle size={14} strokeWidth={1.8} />
+</button>
 
-                  <button
-                    type="button"
-                    onClick={() => setRepostTargetEvent(ev)}
-                    disabled={repostingId === ev.id}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-                      hasReposted
-                        ? 'border-green-500 text-green-500 bg-green-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
-                    }`}
-                  >
-                    <Repeat2 size={14} strokeWidth={1.8} />
-                    <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
-                  </button>
+<button
+  type="button"
+  onClick={() => setRepostTargetEvent(ev)}
+  disabled={repostingId === ev.id}
+  aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+  title={hasReposted ? 'リポスト済' : 'リポスト'}
+  className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
+    hasReposted
+      ? 'border-green-500 text-green-500 bg-green-500/10'
+      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+  }`}
+>
+  <Repeat2 size={14} strokeWidth={1.8} />
+</button>
 
                   <button
                     type="button"
