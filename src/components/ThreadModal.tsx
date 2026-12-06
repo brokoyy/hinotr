@@ -1378,26 +1378,26 @@ export function ThreadModal({
                   </button>
 
                   <button
-  type="button"
-  onClick={() => handleReactionClick(ev)}
-  disabled={reactingId === ev.id}
-  aria-label="リアクション"
-  title="リアクション"
-  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-    myReaction
-      ? 'border-red-500 text-red-500 bg-red-500/10'
-      : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-  }`}
->
-  {myReaction ? (
-    <span>{myReaction}</span>
-  ) : (
-    <Star size={14} strokeWidth={1.8} />
-  )}
-  {reactionCount > 0 && (
-    <span className="text-xs font-bold">{reactionCount}</span>
-  )}
-</button>
+                    type="button"
+                    onClick={() => handleReactionClick(ev)}
+                    disabled={reactingId === ev.id}
+                    aria-label="リアクション"
+                    title="リアクション"
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                      myReaction
+                        ? 'border-red-500 text-red-500 bg-red-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                    }`}
+                  >
+                    {myReaction ? (
+                      <span>{myReaction}</span>
+                    ) : (
+                      <Star size={14} strokeWidth={1.8} />
+                    )}
+                    {reactionCount > 0 && (
+                      <span className="text-xs font-bold">{reactionCount}</span>
+                    )}
+                  </button>
                 </div>
 
                 {!isMain && clientName && (
@@ -1473,12 +1473,34 @@ export function ThreadModal({
 
           <div className="p-3 space-y-2">
             <div
-              className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-2 ${
+              className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-3 min-w-0 ${
                 isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
               }`}
             >
               <Repeat2 size={14} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
-              <span className="font-semibold">{reposts.length}</span>
+              <span className="font-semibold flex-shrink-0">{reposts.length}</span>
+              <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
+                {reposts.map((repostEv) => {
+                  const rp = profiles[repostEv.pubkey];
+                  const rName = getDisplayName(repostEv.pubkey);
+                  return rp?.picture ? (
+                    <img
+                      key={repostEv.id}
+                      src={rp.picture}
+                      alt={rName}
+                      title={rName}
+                      className="w-6 h-6 rounded-full object-cover flex-shrink-0"
+                    />
+                  ) : (
+                    <span
+                      key={repostEv.id}
+                      className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 flex-shrink-0"
+                    >
+                      {rName}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
 
             {groupedReactions.length === 0 ? (
@@ -1743,3 +1765,6 @@ export function ThreadModal({
     </div>
   );
 }
+```[cite: 7]
+
+ビルドして、リポストがあるスレッドでアイコンが並ぶか確認してみてください！
