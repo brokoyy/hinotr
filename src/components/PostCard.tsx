@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, MessageCircle, Repeat2, Star } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
   pool,
@@ -515,7 +515,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
       const myExistingReactionEvent = fetchedReactions.find((r) => r.pubkey === activePubkey);
       if (myExistingReactionEvent) {
         setHasMyReactionOnRelay(true);
-        const emoji = myExistingReactionEvent.content.trim() === '' ? '♡' : myExistingReactionEvent.content;
+        const emoji = myExistingReactionEvent.content.trim() === '' ? '🎸🎤' : myExistingReactionEvent.content;
         setMyReaction(emoji);
         try {
           localStorage.setItem(`hinotr_reaction_${post.id}`, emoji);
@@ -531,7 +531,6 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
   const totalFetchedCount = fetchedReactions.length;
   const isLocalStorageActive = !!myReaction && !hasMyReactionOnRelay;
   const finalDisplayCount = isLocalStorageActive ? totalFetchedCount + 1 : totalFetchedCount;
-  const displayEmoji = myReaction ? myReaction : '♡';
 
   useEffect(() => {
     eventCache[post.id] = post;
@@ -1203,7 +1202,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
     >
       {post.repostedBy && (
         <div className="flex items-center gap-2 mb-2.5 opacity-80 min-w-0">
-          <span className="text-green-500 font-bold flex-shrink-0">🔁</span>
+          <Repeat2 size={14} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
           <span className="flex-shrink-0">by</span>
           {reposterProfile?.picture ? (
             <img
@@ -1226,7 +1225,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
 
       {replyTargetId && (
         <div className="flex items-center gap-2 mb-2 text-sm opacity-75 min-w-0">
-          <span className="text-slate-400 flex-shrink-0">💬</span>
+          <MessageCircle size={14} strokeWidth={1.8} className="text-slate-400 flex-shrink-0" />
           {replyParentProfile?.picture ? (
             <img
               src={replyParentProfile.picture}
@@ -1307,7 +1306,8 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
                   onClick={() => openComposer('reply')}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
                 >
-                  <span>💬</span> <span>返信</span>
+                  <MessageCircle size={14} strokeWidth={1.8} />
+                  <span>返信</span>
                 </button>
 
                 <button
@@ -1320,7 +1320,8 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
                       : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
                   }`}
                 >
-                  <span>🔁</span> <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
+                  <Repeat2 size={14} strokeWidth={1.8} />
+                  <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
                 </button>
 
                 <div className="flex items-center gap-2">
@@ -1331,10 +1332,14 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
                       myReaction
                         ? 'border-red-500 text-red-500 bg-red-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-red-500'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
                     }`}
                   >
-                    <span>{displayEmoji}</span>
+                    {myReaction ? (
+                      <span>{myReaction}</span>
+                    ) : (
+                      <Star size={14} strokeWidth={1.8} />
+                    )}
                     <span className="text-xs font-bold">{finalDisplayCount}</span>
                   </button>
                 </div>
@@ -1365,9 +1370,10 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
                   setIsRepostChoiceOpen(false);
                   await executeDirectRepost();
                 }}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition"
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition flex items-center justify-center gap-1.5"
               >
-                🔁 リポスト
+                <Repeat2 size={14} strokeWidth={1.8} />
+                <span>リポスト</span>
               </button>
 
               <button
