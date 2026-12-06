@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { PostCard } from './PostCard';
+import { PostCard, type PostCardPost } from './PostCard';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
 
@@ -8,6 +8,7 @@ interface TimelineProps {
   pendingPosts: TimelinePost[];
   onLoadNew: () => void;
   onAtTopChange?: (isAtTop: boolean) => void;
+  onOpenThread?: (post: PostCardPost) => void;
   mode: AppMode;
   auth?: StoredAuth | null;
 }
@@ -27,6 +28,7 @@ export function Timeline({
   pendingPosts,
   onLoadNew,
   onAtTopChange,
+  onOpenThread,
   mode,
   auth,
 }: TimelineProps) {
@@ -80,9 +82,10 @@ export function Timeline({
         {posts.map((post) => (
           <PostCard
             key={(post as any).timelineKey || post.id}
-            post={post}
+            post={post as PostCardPost}
             mode={mode}
             auth={auth}
+            onOpenThread={onOpenThread}
           />
         ))}
       </div>
