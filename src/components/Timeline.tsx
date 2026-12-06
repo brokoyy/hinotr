@@ -9,6 +9,7 @@ interface TimelineProps {
   onLoadNew: () => void;
   onAtTopChange?: (isAtTop: boolean) => void;
   onOpenThread?: (post: PostCardPost) => void;
+  onSelectHashtag?: (tag: string) => void;
   mode: AppMode;
   auth?: StoredAuth | null;
 }
@@ -29,6 +30,7 @@ export function Timeline({
   onLoadNew,
   onAtTopChange,
   onOpenThread,
+  onSelectHashtag,
   mode,
   auth,
 }: TimelineProps) {
@@ -86,6 +88,7 @@ export function Timeline({
             mode={mode}
             auth={auth}
             onOpenThread={onOpenThread}
+            onSelectHashtag={onSelectHashtag}
           />
         ))}
       </div>
