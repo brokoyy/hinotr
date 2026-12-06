@@ -1,4 +1,5 @@
 import React from 'react';
+import { MessageCircle, Repeat2, Star } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import type { NotificationItem } from '../hooks/useNostrNotifications';
 import { nip19 } from 'nostr-tools';
@@ -36,11 +37,23 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     switch (kind) {
       case 1:
       case 1111:
-        return { icon: '💬', label: 'リプライ', color: 'text-blue-500 bg-blue-500/10' };
+        return {
+          icon: <MessageCircle size={14} strokeWidth={1.8} />,
+          label: 'リプライ',
+          color: 'text-blue-500 bg-blue-500/10',
+        };
       case 6:
-        return { icon: '🔁', label: 'リポスト', color: 'text-green-500 bg-green-500/10' };
+        return {
+          icon: <Repeat2 size={14} strokeWidth={1.8} />,
+          label: 'リポスト',
+          color: 'text-green-500 bg-green-500/10',
+        };
       case 7:
-        return { icon: '♡', label: 'リアクション', color: 'text-pink-500 bg-pink-500/10' };
+        return {
+          icon: <Star size={14} strokeWidth={1.8} />,
+          label: 'リアクション',
+          color: 'text-amber-400 bg-amber-400/10',
+        };
       default:
         return { icon: '✨', label: '通知', color: 'text-orange-500 bg-orange-500/10' };
     }
@@ -105,7 +118,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               >
                 <div className="flex items-center justify-between gap-2 text-xs min-w-0">
                   <span className={`px-2.5 py-1 rounded-full font-bold flex items-center gap-1.5 flex-shrink-0 ${badge.color}`}>
-                    <span className="text-sm">{badge.icon}</span>
+                    <span className="flex items-center">{badge.icon}</span>
                     <span className="font-mono">{badge.label}</span>
                   </span>
 
