@@ -1,9 +1,24 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
 import type { AppMode, TimelinePost, Theme } from '../types/nostr';
-import { pool, DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl, type StoredAuth } from '../lib/nostr';
+import {
+  pool,
+  DEFAULT_RELAYS,
+  getReadRelays,
+  getWriteRelays,
+  normalizeRelayUrl,
+  signNostrEvent,
+  buildClientTag,
+  type StoredAuth,
+} from '../lib/nostr';
 import { ParsedContent } from './EmojiParser';
+import { EmojiPicker } from './EmojiPicker';
+import {
+  loadMediaCompressionSettings,
+  compressImageFile,
+  compressVideoFile,
+} from '../lib/mediaCompression';
 
 interface ThreadModalProps {
   post: (TimelinePost & { repostedBy?: { repostEventId: string; pubkey: string; created_at: number } }) | null;
@@ -18,6 +33,28 @@ interface Profile {
   display_name?: string;
   picture?: string;
 }
+
+interface OgpData {
+  title?: string;
+  description?: string;
+  image?: { url: string };
+  url?: string;
+}
+
+interface MentionUser {
+  pubkey: string;
+  npub: string;
+  name: string;
+  picture?: string;
+}
+
+type ComposerMode = 'reply' | 'quote' | null;
+
+const IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
+const VIDEO_REGEX = /(https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?)/gi;
+const GENERAL_URL_REGEX = /(https?:\/\/[^\s]+)/gi;
+const NOSTR_BEACON_REGEX = /(nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
 function getReplyTargetId(ev: NostrEvent): string | undefined {
   const eTags = ev.tags.filter((t) => t[0] === 'e' && t[1]);
@@ -53,15 +90,430 @@ function normalizeReactionContent(rawContent: string): string {
   return trimmed;
 }
 
+function getPublishTargetRelays(): string[] {
+  const writeRelays = getWriteRelays();
+  return Array.from(
+    new Set([...writeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
+
+function ThreadLinkCard({ url }: { url: string }) {
+  const [ogp, setOgp] = useState<OgpData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const getYouTubeInfo = (targetUrl: string) => {
+    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
+    const match = targetUrl.match(regExp);
+    return match && match[2].length === 11 ? match[2] : null;
+  };
+
+  const youtubeId = getYouTubeInfo(url);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (youtubeId) {
+      setLoading(false);
+      return;
+    }
+
+    fetch(`https://api.microlink.io?url=${encodeURIComponent(url)}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (isMounted && data.status === 'success') {
+          setOgp(data.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isMounted) setLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [url, youtubeId]);
+
+  if (youtubeId) {
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="block min-w-0 max-w-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
+      >
+        <div className="flex flex-col sm:flex-row min-w-0">
+          <img
+            src={`https://img.youtube.com/vi/${youtubeId}/hqdefault.jpg`}
+            alt="YouTube thumbnail"
+            className="w-full sm:w-48 h-32 object-cover flex-shrink-0"
+          />
+          <div className="p-3 flex flex-col justify-center min-w-0 flex-1">
+            <span className="inline-block px-1.5 py-0.5 bg-red-500/10 text-red-500 text-[10px] font-bold rounded w-max mb-1">
+              YouTube
+            </span>
+            <h4 className="font-bold text-xs truncate group-hover:text-blue-500 dark:group-hover:text-blue-400">
+              YouTube Video
+            </h4>
+            <span className="text-[10px] opacity-40 truncate mt-1">{url}</span>
+          </div>
+        </div>
+      </a>
+    );
+  }
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      className="block min-w-0 max-w-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
+    >
+      {loading ? (
+        <div className="p-3 text-xs opacity-50 truncate">プレビューを読み込み中... ({url})</div>
+      ) : ogp && (ogp.title || ogp.image) ? (
+        <div className="flex flex-col sm:flex-row min-w-0">
+          {ogp.image?.url && (
+            <img
+              src={ogp.image.url}
+              alt="OGP preview"
+              className="w-full sm:w-48 h-32 object-cover flex-shrink-0"
+              onError={(e) => (e.currentTarget.style.display = 'none')}
+            />
+          )}
+          <div className="p-3 flex flex-col justify-center min-w-0 flex-1">
+            {ogp.title && (
+              <h4 className="font-bold text-xs truncate group-hover:text-blue-500 dark:group-hover:text-blue-400">
+                {ogp.title}
+              </h4>
+            )}
+            {ogp.description && (
+              <p className="text-xs opacity-60 line-clamp-2 my-1">
+                {ogp.description}
+              </p>
+            )}
+            <span className="text-[10px] opacity-40 truncate">{url}</span>
+          </div>
+        </div>
+      ) : (
+        <div className="p-3 text-xs text-blue-500 dark:text-blue-400 underline truncate">{url}</div>
+      )}
+    </a>
+  );
+}
+
+function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
+  const [targetEvent, setTargetEvent] = useState<NostrEvent | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const formatPubkey = (hex: string) => {
+    try {
+      const npub = nip19.npubEncode(hex);
+      return `@${npub.slice(0, 8)}...${npub.slice(-4)}`;
+    } catch {
+      return `@${hex.slice(0, 6)}...`;
+    }
+  };
+
+  useEffect(() => {
+    let isMounted = true;
+    const fetchTarget = async () => {
+      try {
+        let eventId = '';
+        const cleanBeacon = beacon.replace(/^nostr:/, '');
+
+        if (cleanBeacon.startsWith('note1') || cleanBeacon.startsWith('nevent1')) {
+          const decoded = nip19.decode(cleanBeacon);
+          if (decoded.type === 'note') {
+            eventId = decoded.data;
+          } else if (decoded.type === 'nevent') {
+            eventId = decoded.data.id;
+          }
+        }
+
+        if (!eventId) {
+          if (isMounted) setLoading(false);
+          return;
+        }
+
+        const event = await pool.get(DEFAULT_RELAYS, { ids: [eventId] });
+        if (event && isMounted) {
+          setTargetEvent(event);
+          const profileEvent = await pool.get(DEFAULT_RELAYS, {
+            kinds: [0],
+            authors: [event.pubkey],
+          });
+          if (profileEvent && isMounted) {
+            const data = JSON.parse(profileEvent.content);
+            setProfile({
+              name: data.name,
+              display_name: data.display_name,
+              picture: data.picture,
+            });
+          }
+        }
+      } catch (e) {
+        console.error('引用投稿の取得失敗:', e);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+
+    fetchTarget();
+    return () => {
+      isMounted = false;
+    };
+  }, [beacon]);
+
+  if (loading) {
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="my-2 p-3 rounded-xl text-xs animate-pulse truncate min-w-0"
+        style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
+      >
+        引用投稿を読み込み中... ({beacon})
+      </div>
+    );
+  }
+
+  if (!targetEvent) {
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="my-2 p-3 rounded-xl text-xs font-mono truncate min-w-0"
+        style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
+      >
+        引用投稿が見つかりませんでした ({beacon})
+      </div>
+    );
+  }
+
+  const displayName = profile?.display_name || profile?.name || targetEvent.pubkey.slice(0, 8);
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden"
+      style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#f8fafc', borderWidth: '1px' }}
+    >
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          {profile?.picture ? (
+            <img src={profile.picture} alt="" className="w-5 h-5 rounded-full object-cover flex-shrink-0" />
+          ) : (
+            <div className="w-5 h-5 rounded-full bg-slate-700 flex-shrink-0" />
+          )}
+          <span className="font-bold truncate max-w-[120px]">{displayName}</span>
+          <span className="truncate" style={{ color: '#94a3b8' }}>
+            {formatPubkey(targetEvent.pubkey)}
+          </span>
+        </div>
+      </div>
+      <p className="line-clamp-3 whitespace-pre-wrap break-words min-w-0" style={{ color: '#e2e8f0' }}>
+        {targetEvent.content}
+      </p>
+    </div>
+  );
+}
+
+function ThreadMentionText({ text, tags }: { text: string; tags: string[][] }) {
+  const [resolvedNames, setResolvedNames] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let isMounted = true;
+    const matches = Array.from(text.matchAll(NPUB_REGEX));
+    if (matches.length === 0) return;
+
+    const npubList = Array.from(new Set(matches.map((m) => m[2])));
+
+    const fetchNames = async () => {
+      const pubkeysToFetch: string[] = [];
+      npubList.forEach((npub) => {
+        try {
+          const decoded = nip19.decode(npub);
+          if (decoded.type === 'npub') {
+            pubkeysToFetch.push(decoded.data);
+          }
+        } catch {}
+      });
+
+      if (pubkeysToFetch.length > 0) {
+        try {
+          const events = await pool.querySync(DEFAULT_RELAYS, {
+            kinds: [0],
+            authors: pubkeysToFetch,
+          } as any);
+
+          const fetchedMap: Record<string, string> = {};
+          events.forEach((ev) => {
+            try {
+              const data = JSON.parse(ev.content);
+              const name = data.display_name || data.name;
+              const npub = nip19.npubEncode(ev.pubkey);
+              if (name) fetchedMap[npub] = name;
+            } catch {}
+          });
+
+          if (isMounted) {
+            setResolvedNames((prev) => ({ ...prev, ...fetchedMap }));
+          }
+        } catch {}
+      }
+    };
+
+    fetchNames();
+    return () => {
+      isMounted = false;
+    };
+  }, [text]);
+
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  const regex = new RegExp(NPUB_REGEX);
+  let match;
+
+  while ((match = regex.exec(text)) !== null) {
+    const fullMatch = match[0];
+    const npub = match[2];
+    const startIndex = match.index;
+
+    if (startIndex > lastIndex) {
+      parts.push(
+        <ParsedContent
+          key={`text-${lastIndex}`}
+          content={text.slice(lastIndex, startIndex)}
+          tags={tags}
+        />
+      );
+    }
+
+    const displayName = resolvedNames[npub] || `@${npub.slice(0, 8)}...`;
+    parts.push(
+      <span
+        key={`npub-${startIndex}`}
+        className="text-blue-400 font-semibold bg-blue-500/10 px-1 rounded inline-block max-w-full truncate align-bottom"
+      >
+        @{displayName}
+      </span>
+    );
+
+    lastIndex = startIndex + fullMatch.length;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(
+      <ParsedContent
+        key={`text-${lastIndex}`}
+        content={text.slice(lastIndex)}
+        tags={tags}
+      />
+    );
+  }
+
+  return <>{parts.length > 0 ? parts : <ParsedContent content={text} tags={tags} />}</>;
+}
+
+function ThreadRichContent({
+  content,
+  tags,
+  isMain,
+}: {
+  content: string;
+  tags: string[][];
+  isMain: boolean;
+}) {
+  const beacons: string[] = (content.match(NOSTR_BEACON_REGEX) || []) as string[];
+  const images: string[] = (content.match(IMAGE_REGEX) || []) as string[];
+  const videos: string[] = (content.match(VIDEO_REGEX) || []) as string[];
+
+  const textOnly = content
+    .replace(NOSTR_BEACON_REGEX, '')
+    .replace(IMAGE_REGEX, '')
+    .replace(VIDEO_REGEX, '')
+    .trim();
+
+  const matchedUrls: string[] = (textOnly.match(GENERAL_URL_REGEX) || []) as string[];
+  const otherUrls = matchedUrls.filter(
+    (url: string) => !images.includes(url) && !videos.includes(url)
+  );
+
+  return (
+    <div className="min-w-0 max-w-full overflow-hidden">
+      {textOnly && (
+        <p
+          className={`whitespace-pre-wrap break-words min-w-0 ${
+            isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+          }`}
+        >
+          <ThreadMentionText text={textOnly} tags={tags} />
+        </p>
+      )}
+
+      {beacons.map((beacon, i) => (
+        <ThreadEmbeddedNoteCard key={i} beacon={beacon} />
+      ))}
+
+      {images.map((img, i) => (
+        <img
+          key={i}
+          src={img}
+          alt="media"
+          onClick={(e) => e.stopPropagation()}
+          className="mt-2 rounded-lg max-h-96 max-w-full object-cover"
+          onError={(e) => (e.currentTarget.style.display = 'none')}
+        />
+      ))}
+
+      {videos.map((vid, i) => (
+        <video
+          key={i}
+          src={vid}
+          controls
+          onClick={(e) => e.stopPropagation()}
+          className="mt-2 rounded-lg max-h-96 max-w-full w-full"
+        />
+      ))}
+
+      {otherUrls.map((url, i) => (
+        <ThreadLinkCard key={i} url={url} />
+      ))}
+    </div>
+  );
+}
+
 export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalProps) {
-  // スレッド内でタップされた投稿にフォーカスを切り替えられるようにする
   const [focusedPost, setFocusedPost] = useState<NostrEvent | null>(post);
   const [parentEvents, setParentEvents] = useState<NostrEvent[]>([]);
   const [childReplies, setChildReplies] = useState<NostrEvent[]>([]);
   const [reactions, setReactions] = useState<NostrEvent[]>([]);
   const [reposts, setReposts] = useState<NostrEvent[]>([]);
+  const [allThreadReactions, setAllThreadReactions] = useState<Record<string, NostrEvent[]>>({});
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
   const [loading, setLoading] = useState(false);
+
+  const [myReactionsMap, setMyReactionsMap] = useState<Record<string, string>>({});
+  const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
+  const [reactingId, setReactingId] = useState<string | null>(null);
+  const [repostingId, setRepostingId] = useState<string | null>(null);
+
+  const [repostTargetEvent, setRepostTargetEvent] = useState<NostrEvent | null>(null);
+
+  const [composerMode, setComposerMode] = useState<ComposerMode>(null);
+  const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
+  const [composerContent, setComposerContent] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [follows, setFollows] = useState<MentionUser[]>([]);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionStartIndex, setMentionStartIndex] = useState<number>(-1);
+  const [selectedIndex, setSelectedIndex] = useState<number>(0);
 
   useEffect(() => {
     setFocusedPost(post);
@@ -76,6 +528,7 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     setChildReplies([]);
     setReactions([]);
     setReposts([]);
+    setAllThreadReactions({});
 
     const relays = Array.from(
       new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
@@ -100,20 +553,17 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
           limit: 50,
         } as any);
 
-        const reactionsPromise = pool.querySync(relays, {
-          '#e': [focusedPost.id],
-          kinds: [7],
-          limit: 100,
-        } as any);
-
         const repostsPromise = pool.querySync(relays, {
           '#e': [focusedPost.id],
           kinds: [6],
           limit: 50,
         } as any);
 
-        const [fetchedParents, fetchedReplies, fetchedReactions, fetchedReposts] =
-          await Promise.all([parentPromise, repliesPromise, reactionsPromise, repostsPromise]);
+        const [fetchedParents, fetchedReplies, fetchedReposts] = await Promise.all([
+          parentPromise,
+          repliesPromise,
+          repostsPromise,
+        ]);
 
         if (!isMounted) return;
 
@@ -137,16 +587,71 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
           (a, b) => a.created_at - b.created_at
         );
 
+        const allEventIds = Array.from(
+          new Set([
+            focusedPost.id,
+            ...sortedParents.map((e) => e.id),
+            ...sortedReplies.map((e) => e.id),
+          ])
+        );
+
+        const fetchedAllReactions =
+          allEventIds.length > 0
+            ? await pool.querySync(relays, {
+                '#e': allEventIds,
+                kinds: [7],
+                limit: 200,
+              } as any)
+            : [];
+
+        if (!isMounted) return;
+
+        const reactionsByTarget: Record<string, NostrEvent[]> = {};
+        for (const evId of allEventIds) {
+          reactionsByTarget[evId] = [];
+        }
+        for (const r of fetchedAllReactions) {
+          const eTags = r.tags?.filter((t) => t[0] === 'e' && t[1]) || [];
+          const targetId = eTags.length > 0 ? eTags[eTags.length - 1][1] : undefined;
+          if (targetId && reactionsByTarget[targetId]) {
+            if (!reactionsByTarget[targetId].some((existing) => existing.id === r.id)) {
+              reactionsByTarget[targetId].push(r);
+            }
+          }
+        }
+
+        const focusedReactions = reactionsByTarget[focusedPost.id] || [];
+
+        const initialMyReactions: Record<string, string> = {};
+        for (const evId of allEventIds) {
+          try {
+            const saved = localStorage.getItem(`hinotr_reaction_${evId}`);
+            if (saved) initialMyReactions[evId] = saved;
+          } catch {}
+          if (auth?.pubkey) {
+            const mine = (reactionsByTarget[evId] || []).find((r) => r.pubkey === auth.pubkey);
+            if (mine) {
+              const emoji = normalizeReactionContent(mine.content);
+              initialMyReactions[evId] = emoji;
+              try {
+                localStorage.setItem(`hinotr_reaction_${evId}`, emoji);
+              } catch {}
+            }
+          }
+        }
+
         setParentEvents(sortedParents);
         setChildReplies(sortedReplies);
-        setReactions(fetchedReactions);
+        setReactions(focusedReactions);
+        setAllThreadReactions(reactionsByTarget);
+        setMyReactionsMap((prev) => ({ ...prev, ...initialMyReactions }));
         setReposts(fetchedReposts);
 
         const pubkeysToFetch = new Set<string>([
           focusedPost.pubkey,
           ...sortedParents.map((e) => e.pubkey),
           ...sortedReplies.map((e) => e.pubkey),
-          ...fetchedReactions.map((e) => e.pubkey),
+          ...fetchedAllReactions.map((e) => e.pubkey),
           ...fetchedReposts.map((e) => e.pubkey),
         ]);
         if (auth?.pubkey) pubkeysToFetch.add(auth.pubkey);
@@ -184,6 +689,75 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     };
   }, [focusedPost, auth?.pubkey]);
 
+  useEffect(() => {
+    if (!composerMode) {
+      setShowEmojiPicker(false);
+      setMentionQuery(null);
+      return;
+    }
+
+    let isMounted = true;
+    const activePubkey = auth?.pubkey ?? null;
+    if (!activePubkey) return;
+
+    const fetchFollowsAndProfiles = async () => {
+      try {
+        const targetRelays = Array.from(new Set([...DEFAULT_RELAYS, 'wss://purplepag.es']));
+        const events = await pool.querySync(targetRelays, {
+          kinds: [3],
+          authors: [activePubkey],
+          limit: 1,
+        } as any);
+
+        if (!isMounted || events.length === 0) return;
+
+        const followPubkeys = events[0].tags
+          .filter((t) => t[0] === 'p')
+          .map((t) => t[1]);
+
+        if (followPubkeys.length === 0) return;
+
+        const profileEvents = await pool.querySync(DEFAULT_RELAYS, {
+          kinds: [0],
+          authors: followPubkeys.slice(0, 50),
+        } as any);
+
+        const userMap = new Map<string, MentionUser>();
+
+        followPubkeys.forEach((pk) => {
+          try {
+            const np = nip19.npubEncode(pk);
+            userMap.set(pk, { pubkey: pk, npub: np, name: np.slice(0, 10) + '...' });
+          } catch {}
+        });
+
+        profileEvents.forEach((ev) => {
+          try {
+            const meta = JSON.parse(ev.content);
+            const np = nip19.npubEncode(ev.pubkey);
+            userMap.set(ev.pubkey, {
+              pubkey: ev.pubkey,
+              npub: np,
+              name: meta.display_name || meta.name || np.slice(0, 10) + '...',
+              picture: meta.picture,
+            });
+          } catch {}
+        });
+
+        if (isMounted) {
+          setFollows(Array.from(userMap.values()));
+        }
+      } catch (e) {
+        console.error('メンション用フォロー情報の取得失敗:', e);
+      }
+    };
+
+    fetchFollowsAndProfiles();
+    return () => {
+      isMounted = false;
+    };
+  }, [composerMode, auth?.pubkey]);
+
   if (!post || !focusedPost) return null;
 
   const isDark = theme === 'dark';
@@ -210,6 +784,15 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     }
   };
 
+  const formatNpub = (hexKey: string) => {
+    try {
+      const npub = nip19.npubEncode(hexKey);
+      return `@${npub.slice(0, 12)}...${npub.slice(-8)}`;
+    } catch {
+      return `@${hexKey.slice(0, 8)}...${hexKey.slice(-8)}`;
+    }
+  };
+
   const formatTime = (ts: number) => {
     const d = new Date(ts * 1000);
     return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(
@@ -224,7 +807,414 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
-  // 実際のリアクション内容ごとにグループ化
+  const handleReactionClick = async (targetEv: NostrEvent) => {
+    if (mode === 'HINOTORI' || reactingId === targetEv.id) return;
+
+    const nextEmoji = '🎸🎤';
+    const prevReaction = myReactionsMap[targetEv.id];
+
+    setReactingId(targetEv.id);
+    setMyReactionsMap((prev) => ({ ...prev, [targetEv.id]: nextEmoji }));
+    try {
+      localStorage.setItem(`hinotr_reaction_${targetEv.id}`, nextEmoji);
+    } catch {}
+
+    try {
+      const template = {
+        kind: 7,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', targetEv.id],
+          ['p', targetEv.pubkey],
+          buildClientTag(),
+        ],
+        content: nextEmoji,
+      };
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リアクションイベントの署名に失敗しました。');
+      }
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+
+      setAllThreadReactions((prev) => ({
+        ...prev,
+        [targetEv.id]: [...(prev[targetEv.id] || []), signedEvent],
+      }));
+      if (targetEv.id === focusedPost.id) {
+        setReactions((prev) => [...prev, signedEvent]);
+      }
+    } catch (e) {
+      console.error('リアクション失敗:', e);
+      setMyReactionsMap((prev) => {
+        const copy = { ...prev };
+        if (prevReaction) {
+          copy[targetEv.id] = prevReaction;
+        } else {
+          delete copy[targetEv.id];
+        }
+        return copy;
+      });
+      try {
+        if (prevReaction) {
+          localStorage.setItem(`hinotr_reaction_${targetEv.id}`, prevReaction);
+        } else {
+          localStorage.removeItem(`hinotr_reaction_${targetEv.id}`);
+        }
+      } catch {}
+      alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setReactingId(null);
+    }
+  };
+
+  const executeDirectRepost = async (targetEv: NostrEvent) => {
+    if (mode === 'HINOTORI' || repostingId === targetEv.id) return;
+
+    setRepostingId(targetEv.id);
+    try {
+      const { repostedBy: _ignored, reactions: _r, timelineKey: _tk, sortTimestamp: _st, ...cleanEvent } =
+        targetEv as any;
+      const template = {
+        kind: 6,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', targetEv.id],
+          ['p', targetEv.pubkey],
+          buildClientTag(),
+        ],
+        content: JSON.stringify(cleanEvent),
+      };
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リポストイベントの署名に失敗しました。');
+      }
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setRepostedMap((prev) => ({ ...prev, [targetEv.id]: true }));
+      if (targetEv.id === focusedPost.id) {
+        setReposts((prev) => [...prev, signedEvent]);
+      }
+    } catch (e) {
+      console.error('リポスト失敗:', e);
+      alert('リポストに失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setRepostingId(null);
+    }
+  };
+
+  const openComposer = (nextMode: Exclude<ComposerMode, null>, targetEv: NostrEvent) => {
+    setComposerMode(nextMode);
+    setComposerTargetEvent(targetEv);
+    setComposerContent('');
+    setShowEmojiPicker(false);
+    setMentionQuery(null);
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 0);
+  };
+
+  const closeComposer = () => {
+    if (isSubmitting || isUploading) return;
+    setComposerMode(null);
+    setComposerTargetEvent(null);
+    setComposerContent('');
+    setShowEmojiPicker(false);
+    setMentionQuery(null);
+  };
+
+  const handleComposerTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    const cursorPosition = e.target.selectionStart;
+    setComposerContent(val);
+
+    if (mentionQuery !== null || val.includes('@')) {
+      const textBeforeCursor = val.slice(0, cursorPosition);
+      const lastAtIndex = textBeforeCursor.lastIndexOf('@');
+
+      if (lastAtIndex !== -1) {
+        const charBeforeAt = lastAtIndex > 0 ? textBeforeCursor[lastAtIndex - 1] : ' ';
+        if (/\s/.test(charBeforeAt)) {
+          const query = textBeforeCursor.slice(lastAtIndex + 1);
+          if (!/\s/.test(query)) {
+            setMentionQuery(query);
+            setMentionStartIndex(lastAtIndex);
+            setSelectedIndex(0);
+            return;
+          }
+        }
+      }
+    }
+
+    if (mentionQuery !== null) {
+      setMentionQuery(null);
+      setMentionStartIndex(-1);
+    }
+  };
+
+  const filteredFollows =
+    mentionQuery !== null
+      ? follows
+          .filter(
+            (user) =>
+              user.name.toLowerCase().includes(mentionQuery.toLowerCase()) ||
+              user.npub.toLowerCase().includes(mentionQuery.toLowerCase())
+          )
+          .slice(0, 5)
+      : [];
+
+  const selectMention = (user: MentionUser) => {
+    if (mentionStartIndex === -1) return;
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+
+    const cursorPosition = textarea.selectionStart;
+    const before = composerContent.slice(0, mentionStartIndex);
+    const after = composerContent.slice(cursorPosition);
+
+    const mentionText = `@${user.name} `;
+    const newContent = before + mentionText + after;
+
+    setComposerContent(newContent);
+    setMentionQuery(null);
+    setMentionStartIndex(-1);
+
+    const newCursorPos = mentionStartIndex + mentionText.length;
+    setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(newCursorPos, newCursorPos);
+    }, 0);
+  };
+
+  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionQuery !== null && filteredFollows.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev + 1) % filteredFollows.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev - 1 + filteredFollows.length) % filteredFollows.length);
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        selectMention(filteredFollows[selectedIndex]);
+      } else if (e.key === 'Escape') {
+        setMentionQuery(null);
+      }
+    }
+  };
+
+  const handleSelectEmoji = (emoji: string) => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      setComposerContent((prev) => prev + emoji);
+      return;
+    }
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const newContent = composerContent.substring(0, start) + emoji + composerContent.substring(end);
+
+    setComposerContent(newContent);
+    setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start + emoji.length, start + emoji.length);
+    }, 0);
+  };
+
+  const uploadFile = async (file: File) => {
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return;
+
+    setIsUploading(true);
+
+    try {
+      const settings = loadMediaCompressionSettings();
+      const processedFile = file.type.startsWith('image/')
+        ? await compressImageFile(file, settings.compressImage)
+        : file.type.startsWith('video/')
+          ? await compressVideoFile(file, settings.compressVideo)
+          : file;
+
+      const uploadUrl = 'https://nostr.build/api/v2/nip96/upload';
+
+      const authEventTemplate = {
+        kind: 27235,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['u', uploadUrl],
+          ['method', 'POST'],
+        ],
+        content: '',
+      };
+
+      const signedAuthEvent = await signNostrEvent(authEventTemplate, auth);
+      if (!signedAuthEvent) {
+        throw new Error('認証イベントの署名に失敗しました。');
+      }
+
+      const authHeader = `Nostr ${btoa(JSON.stringify(signedAuthEvent))}`;
+
+      const formData = new FormData();
+      formData.append('file', processedFile);
+
+      const response = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+        },
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`アップロード失敗 (${response.status}): ${errText}`);
+      }
+
+      const data = await response.json();
+      const mediaUrl =
+        data.data?.[0]?.url ||
+        data.data?.url ||
+        data.url ||
+        data.file?.url ||
+        data.nip94_event?.tags?.find((t: string[]) => t[0] === 'url')?.[1];
+
+      if (mediaUrl) {
+        setComposerContent((prev) => {
+          const trimmed = prev.trim();
+          return trimmed ? `${trimmed}\n${mediaUrl}` : mediaUrl;
+        });
+      } else {
+        throw new Error('レスポンス内にメディアURLが見つかりませんでした: ' + JSON.stringify(data));
+      }
+    } catch (error) {
+      console.error('メディアアップロードエラー:', error);
+      alert('ファイルのアップロードに失敗しました。');
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await uploadFile(files[0]);
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isUploading) return;
+
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          const ext = file.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+          const namedFile = file.name
+            ? file
+            : new File([file], `clipboard.${ext}`, { type: file.type });
+
+          e.preventDefault();
+          await uploadFile(namedFile);
+          break;
+        }
+      }
+    }
+  };
+
+  const handleComposerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      mode === 'HINOTORI' ||
+      !composerMode ||
+      !composerTargetEvent ||
+      isSubmitting ||
+      !composerContent.trim()
+    ) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const tags: string[][] = [buildClientTag()];
+
+      if (composerMode === 'reply') {
+        const rootId = getRootEventId(composerTargetEvent) || composerTargetEvent.id;
+        if (rootId !== composerTargetEvent.id) {
+          tags.push(['e', rootId, '', 'root']);
+        }
+        tags.push(['e', composerTargetEvent.id, '', 'reply']);
+        tags.push(['p', composerTargetEvent.pubkey]);
+      } else if (composerMode === 'quote') {
+        tags.push(['q', composerTargetEvent.id]);
+        tags.push(['p', composerTargetEvent.pubkey]);
+      }
+
+      follows.forEach((user) => {
+        if (composerContent.includes(`@${user.name}`) && user.pubkey !== composerTargetEvent.pubkey) {
+          tags.push(['p', user.pubkey]);
+        }
+      });
+
+      const hashtagRegex = /(?:^|[\s\u3000])#([^\s\u3000#.,!?;:'"()[\]{}<>]+)/g;
+      const addedHashtags = new Set<string>();
+      let match: RegExpExecArray | null;
+
+      while ((match = hashtagRegex.exec(composerContent)) !== null) {
+        const normalizedTag = match[1].toLowerCase();
+        if (normalizedTag && !addedHashtags.has(normalizedTag)) {
+          addedHashtags.add(normalizedTag);
+          tags.push(['t', normalizedTag]);
+        }
+      }
+
+      let finalContent = composerContent;
+      if (composerMode === 'quote') {
+        const noteId = nip19.noteEncode(composerTargetEvent.id);
+        const beacon = `nostr:${noteId}`;
+        if (!finalContent.includes(noteId)) {
+          finalContent = `${finalContent.trim()}\n${beacon}`;
+        }
+      }
+
+      const template = {
+        kind: 1,
+        created_at: Math.floor(Date.now() / 1000),
+        tags,
+        content: finalContent,
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('投稿イベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+
+      if (composerMode === 'quote') {
+        setRepostedMap((prev) => ({ ...prev, [composerTargetEvent.id]: true }));
+        if (composerTargetEvent.id === focusedPost.id) {
+          setReposts((prev) => [...prev, signedEvent]);
+        }
+      } else if (composerMode === 'reply' && composerTargetEvent.id === focusedPost.id) {
+        setChildReplies((prev) => [...prev, signedEvent]);
+      }
+
+      setComposerContent('');
+      setShowEmojiPicker(false);
+      setMentionQuery(null);
+      setComposerMode(null);
+      setComposerTargetEvent(null);
+    } catch (error) {
+      console.error('送信失敗:', error);
+      alert('送信に失敗しました。ログイン状態や拡張機能を確認してください。');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const groupedReactions = (() => {
     const map = new Map<string, { label: string; events: NostrEvent[] }>();
     for (const r of reactions) {
@@ -241,6 +1231,8 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
 
   const handleSelectPost = (ev: NostrEvent) => {
     if (ev.id === focusedPost.id) return;
+    const selection = window.getSelection?.();
+    if (selection && selection.toString().trim().length > 0) return;
     setFocusedPost(ev);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -253,6 +1245,13 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     const parentEv = parentEvents.find((pe) => pe.id === targetId);
     const replyToName = parentEv ? getDisplayName(parentEv.pubkey) : null;
     const clientName = getClientName(ev.tags);
+
+    const evReactions = allThreadReactions[ev.id] || [];
+    const myReaction = myReactionsMap[ev.id];
+    const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
+    const reactionCount = myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
+    const displayEmoji = myReaction || '♡';
+    const hasReposted = Boolean(repostedMap[ev.id]);
 
     return (
       <div
@@ -290,7 +1289,7 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
                 {!isMain && <span className="text-xs opacity-60 truncate">{handle}</span>}
               </div>
               <span className="text-xs opacity-50 flex-shrink-0">
-                {isMain ? formatShortTime(ev.created_at) : formatShortTime(ev.created_at)}
+                {formatShortTime(ev.created_at)}
               </span>
             </div>
 
@@ -306,13 +1305,61 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
               </div>
             )}
 
-            <div
-              className={`mt-1.5 whitespace-pre-wrap break-words ${
-                isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
-              }`}
-            >
-              <ParsedContent content={ev.content} tags={ev.tags} />
+            {/* 画像・動画・リンクカード・引用・メンションを展開して描画 */}
+            <div className="mt-1.5">
+              <ThreadRichContent content={ev.content} tags={ev.tags} isMain={isMain} />
             </div>
+
+            {/* アクションバー（返信 / リポスト・引用 / リアクション） */}
+            {mode === 'PHANTOM' && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex items-center justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
+              >
+                <div className="flex items-center gap-3 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => openComposer('reply', ev)}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                  >
+                    <span>💬</span> <span>返信</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setRepostTargetEvent(ev)}
+                    disabled={repostingId === ev.id}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                      hasReposted
+                        ? 'border-green-500 text-green-500 bg-green-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                    }`}
+                  >
+                    <span>🔁</span> <span>{hasReposted ? 'リポスト済' : 'リポスト'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleReactionClick(ev)}
+                    disabled={reactingId === ev.id}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                      myReaction
+                        ? 'border-red-500 text-red-500 bg-red-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-red-500'
+                    }`}
+                  >
+                    <span>{displayEmoji}</span>
+                    <span className="text-xs font-bold">{reactionCount}</span>
+                  </button>
+                </div>
+
+                {!isMain && clientName && (
+                  <span className="opacity-60 text-[11px] truncate max-w-[120px]">
+                    via <span className="font-semibold">{clientName}</span>
+                  </span>
+                )}
+              </div>
+            )}
 
             {isMain && (
               <div className="flex items-center justify-between gap-2 mt-3 text-xs opacity-60">
@@ -326,6 +1373,8 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     );
   };
 
+  const activePubkey = auth?.pubkey ?? null;
+
   return (
     <div
       className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
@@ -337,7 +1386,7 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
           isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
         }`}
       >
-        {/* 上部ヘッダー（「← スレッド」でタイムラインへ戻る）[cite: 5, 6, 7] */}
+        {/* 上部ヘッダー（「← スレッド」でタイムラインへ戻る） */}
         <div
           className={`sticky top-0 z-20 flex items-center gap-3 px-4 py-3 border-b backdrop-blur-md ${
             isDark
@@ -373,13 +1422,11 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
 
         {/* スレッド本文 */}
         <div className="flex-1">
-          {/* 親投稿（タップするとその投稿の詳細に切り替わる）[cite: 5, 6, 7] */}
           {parentEvents.map((pe) => renderPostItem(pe, false))}
 
-          {/* 現在選択中の投稿（詳細表示）[cite: 6, 7] */}
           {renderPostItem(focusedPost, true)}
 
-          {/* リポスト数・実際のリアクション一覧[cite: 5, 6, 7] */}
+          {/* リポスト数・実際のリアクション一覧 */}
           <div className="p-3 space-y-2">
             <div
               className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-2 ${
@@ -436,7 +1483,7 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
             )}
           </div>
 
-          {/* ぶら下がる返信一覧（タップするとその返信を主役にして詳細が見られる）[cite: 5, 6] */}
+          {/* ぶら下がる返信一覧 */}
           <div className="mt-1">
             {loading && childReplies.length === 0 ? (
               <div className="p-6 text-center text-xs opacity-60">
@@ -452,6 +1499,200 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
           </div>
         </div>
       </div>
+
+      {/* リポスト3択モーダル（リポスト / 引用 / キャンセル） */}
+      {repostTargetEvent && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+        >
+          <div className="bg-slate-900 border border-white/10 p-5 rounded-2xl w-full max-w-xs shadow-2xl text-white space-y-4">
+            <h3 className="text-base font-bold text-center">リポストしますか？</h3>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = repostTargetEvent;
+                  setRepostTargetEvent(null);
+                  await executeDirectRepost(target);
+                }}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition"
+              >
+                🔁 リポスト
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = repostTargetEvent;
+                  setRepostTargetEvent(null);
+                  openComposer('quote', target);
+                }}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition"
+              >
+                ✍️ 引用
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRepostTargetEvent(null)}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-gray-300 transition"
+              >
+                キャンセル
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 返信・引用投稿ウィンドウ */}
+      {composerMode && composerTargetEvent && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+        >
+          <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative space-y-3">
+            <h2 className="text-lg font-bold">
+              {composerMode === 'reply' ? '返信' : '引用リポスト'}
+            </h2>
+
+            {/* 返信元 / 引用元の投稿プレビュー */}
+            <div className="p-3 rounded-xl bg-slate-800/80 border border-white/10 text-xs space-y-1.5 max-h-36 overflow-y-auto">
+              <div className="flex items-center justify-between gap-2 text-slate-300">
+                <span className="font-bold truncate">
+                  {getDisplayName(composerTargetEvent.pubkey)}
+                </span>
+                <span className="text-[11px] opacity-60 truncate">
+                  {formatNpub(composerTargetEvent.pubkey)}
+                </span>
+              </div>
+              <p className="whitespace-pre-wrap break-words text-slate-200 line-clamp-4">
+                {composerTargetEvent.content}
+              </p>
+            </div>
+
+            <form onSubmit={handleComposerSubmit}>
+              <div className="relative">
+                <textarea
+                  ref={textareaRef}
+                  value={composerContent}
+                  onChange={handleComposerTextChange}
+                  onKeyDown={handleComposerKeyDown}
+                  onPaste={handlePaste}
+                  placeholder={
+                    isUploading
+                      ? 'アップロード中...'
+                      : composerMode === 'reply'
+                        ? '返信を入力... (@でメンション)'
+                        : '引用コメントを入力... (@でメンション)'
+                  }
+                  disabled={isUploading}
+                  className="w-full h-28 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
+                />
+
+                {mentionQuery !== null && filteredFollows.length > 0 && (
+                  <div className="absolute left-0 bottom-full mb-2 w-full bg-slate-800 border border-white/15 rounded-xl shadow-xl overflow-hidden z-20">
+                    <div className="p-1 text-xs text-gray-400 border-b border-white/10 px-3">
+                      メンバーを選択 (@{mentionQuery})
+                    </div>
+                    {filteredFollows.map((user, idx) => (
+                      <div
+                        key={user.pubkey}
+                        onClick={() => selectMention(user)}
+                        className={`flex items-center gap-2 px-3 py-2 cursor-pointer transition ${
+                          idx === selectedIndex
+                            ? 'bg-blue-600/40 text-white'
+                            : 'hover:bg-slate-700 text-gray-200'
+                        }`}
+                      >
+                        {user.picture ? (
+                          <img
+                            src={user.picture}
+                            alt=""
+                            className="w-6 h-6 rounded-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-xs">
+                            ?
+                          </div>
+                        )}
+                        <div className="truncate text-xs">
+                          <span className="font-bold">{user.name}</span>
+                          <span className="text-gray-400 ml-2 text-[10px]">{user.npub}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between mt-3">
+                <div className="flex items-center gap-1 relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker((prev) => !prev)}
+                    className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition"
+                    title="絵文字を挿入"
+                  >
+                    🙂
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isUploading}
+                    className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition disabled:opacity-50"
+                    title="画像・動画を添付"
+                  >
+                    {isUploading ? '⏳' : '🖼️'}
+                  </button>
+
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleImageUpload}
+                    accept="image/*,video/*"
+                    className="hidden"
+                  />
+
+                  {showEmojiPicker && (
+                    <EmojiPicker
+                      theme="dark"
+                      pubkey={activePubkey}
+                      onSelect={handleSelectEmoji}
+                      onClose={() => setShowEmojiPicker(false)}
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeComposer}
+                    className="px-4 py-2 text-xs font-bold text-gray-400 hover:text-white"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || isUploading || !composerContent.trim()}
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition"
+                  >
+                    {isSubmitting
+                      ? '送信中...'
+                      : isUploading
+                        ? 'アップロード中...'
+                        : composerMode === 'reply'
+                          ? '返信する'
+                          : '引用投稿する'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
