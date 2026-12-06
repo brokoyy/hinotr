@@ -1378,24 +1378,26 @@ export function ThreadModal({
                   </button>
 
                   <button
-                    type="button"
-                    onClick={() => handleReactionClick(ev)}
-                    disabled={reactingId === ev.id}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-                      myReaction
-                        ? 'border-red-500 text-red-500 bg-red-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-                    }`}
-                  >
-                    {myReaction ? (
-                      <span>{myReaction}</span>
-                    ) : (
-                      <Star size={14} strokeWidth={1.8} />
-                    )}
-                    {reactionCount > 0 && (
-                      <span className="text-xs font-bold">{reactionCount}</span>
-                    )}
-                  </button>
+  type="button"
+  onClick={() => handleReactionClick(ev)}
+  disabled={reactingId === ev.id}
+  aria-label="リアクション"
+  title="リアクション"
+  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+    myReaction
+      ? 'border-red-500 text-red-500 bg-red-500/10'
+      : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+  }`}
+>
+  {myReaction ? (
+    <span>{myReaction}</span>
+  ) : (
+    <Star size={14} strokeWidth={1.8} />
+  )}
+  {reactionCount > 0 && (
+    <span className="text-xs font-bold">{reactionCount}</span>
+  )}
+</button>
                 </div>
 
                 {!isMain && clientName && (
