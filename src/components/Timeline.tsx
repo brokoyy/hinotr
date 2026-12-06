@@ -78,7 +78,12 @@ export function Timeline({
 
       <div>
         {posts.map((post) => (
-          <PostCard key={post.id} post={post} mode={mode} auth={auth} />
+          <PostCard
+            key={(post as any).timelineKey || post.id}
+            post={post}
+            mode={mode}
+            auth={auth}
+          />
         ))}
       </div>
     </div>
