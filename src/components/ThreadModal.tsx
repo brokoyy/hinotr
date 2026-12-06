@@ -41,7 +41,21 @@ function getRootEventId(ev: NostrEvent): string | undefined {
   return undefined;
 }
 
+function getClientName(tags: string[][] | undefined): string | null {
+  if (!Array.isArray(tags)) return null;
+  const clientTag = tags.find((tag) => tag[0] === 'client');
+  return clientTag?.[1] || null;
+}
+
+function normalizeReactionContent(rawContent: string): string {
+  const trimmed = (rawContent || '').trim();
+  if (!trimmed || trimmed === '+') return '♡';
+  return trimmed;
+}
+
 export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalProps) {
+  // スレッド内でタップされた投稿にフォーカスを切り替えられるようにする
+  const [focusedPost, setFocusedPost] = useState<NostrEvent | null>(post);
   const [parentEvents, setParentEvents] = useState<NostrEvent[]>([]);
   const [childReplies, setChildReplies] = useState<NostrEvent[]>([]);
   const [reactions, setReactions] = useState<NostrEvent[]>([]);
@@ -50,7 +64,11 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!post) return;
+    setFocusedPost(post);
+  }, [post]);
+
+  useEffect(() => {
+    if (!focusedPost) return;
 
     let isMounted = true;
     setLoading(true);
@@ -65,10 +83,10 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
 
     const loadThread = async () => {
       try {
-        const directParentId = getReplyTargetId(post);
-        const rootId = getRootEventId(post);
+        const directParentId = getReplyTargetId(focusedPost);
+        const rootId = getRootEventId(focusedPost);
         const parentIds = Array.from(
-          new Set([directParentId, rootId].filter((id): id is string => Boolean(id) && id !== post.id))
+          new Set([directParentId, rootId].filter((id): id is string => Boolean(id) && id !== focusedPost.id))
         );
 
         const parentPromise =
@@ -77,19 +95,19 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
             : Promise.resolve([] as NostrEvent[]);
 
         const repliesPromise = pool.querySync(relays, {
-          '#e': [post.id],
+          '#e': [focusedPost.id],
           kinds: [1, 1111],
           limit: 50,
         } as any);
 
         const reactionsPromise = pool.querySync(relays, {
-          '#e': [post.id],
+          '#e': [focusedPost.id],
           kinds: [7],
           limit: 100,
         } as any);
 
         const repostsPromise = pool.querySync(relays, {
-          '#e': [post.id],
+          '#e': [focusedPost.id],
           kinds: [6],
           limit: 50,
         } as any);
@@ -99,10 +117,19 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
 
         if (!isMounted) return;
 
-        const sortedParents = [...fetchedParents].sort((a, b) => a.created_at - b.created_at);
+        const uniqueParentsMap = new Map<string, NostrEvent>();
+        for (const pe of fetchedParents) {
+          if (pe?.id && pe.id !== focusedPost.id && !uniqueParentsMap.has(pe.id)) {
+            uniqueParentsMap.set(pe.id, pe);
+          }
+        }
+        const sortedParents = Array.from(uniqueParentsMap.values()).sort(
+          (a, b) => a.created_at - b.created_at
+        );
+
         const uniqueRepliesMap = new Map<string, NostrEvent>();
         for (const r of fetchedReplies) {
-          if (r?.id && r.id !== post.id && !uniqueRepliesMap.has(r.id)) {
+          if (r?.id && r.id !== focusedPost.id && !uniqueRepliesMap.has(r.id)) {
             uniqueRepliesMap.set(r.id, r);
           }
         }
@@ -116,7 +143,7 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
         setReposts(fetchedReposts);
 
         const pubkeysToFetch = new Set<string>([
-          post.pubkey,
+          focusedPost.pubkey,
           ...sortedParents.map((e) => e.pubkey),
           ...sortedReplies.map((e) => e.pubkey),
           ...fetchedReactions.map((e) => e.pubkey),
@@ -155,9 +182,9 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     return () => {
       isMounted = false;
     };
-  }, [post, auth?.pubkey]);
+  }, [focusedPost, auth?.pubkey]);
 
-  if (!post) return null;
+  if (!post || !focusedPost) return null;
 
   const isDark = theme === 'dark';
 
@@ -197,18 +224,43 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
-  const renderCompactRow = (ev: NostrEvent, isMain = false) => {
+  // 実際のリアクション内容ごとにグループ化
+  const groupedReactions = (() => {
+    const map = new Map<string, { label: string; events: NostrEvent[] }>();
+    for (const r of reactions) {
+      const label = normalizeReactionContent(r.content);
+      const current = map.get(label);
+      if (current) {
+        current.events.push(r);
+      } else {
+        map.set(label, { label, events: [r] });
+      }
+    }
+    return Array.from(map.values());
+  })();
+
+  const handleSelectPost = (ev: NostrEvent) => {
+    if (ev.id === focusedPost.id) return;
+    setFocusedPost(ev);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const renderPostItem = (ev: NostrEvent, isMain = false) => {
     const p = profiles[ev.pubkey];
     const name = getDisplayName(ev.pubkey);
     const handle = getHandle(ev.pubkey);
     const targetId = getReplyTargetId(ev);
     const parentEv = parentEvents.find((pe) => pe.id === targetId);
     const replyToName = parentEv ? getDisplayName(parentEv.pubkey) : null;
+    const clientName = getClientName(ev.tags);
 
     return (
       <div
         key={ev.id}
-        className={`p-4 border-b ${
+        onClick={() => handleSelectPost(ev)}
+        className={`p-4 border-b transition ${
+          !isMain ? 'cursor-pointer hover:bg-white/[0.03]' : ''
+        } ${
           isMain
             ? isDark
               ? 'bg-slate-900/70 border-slate-800'
@@ -235,12 +287,18 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0 truncate">
                 <span className="font-bold text-sm truncate">{name}</span>
-                <span className="text-xs opacity-60 truncate">{handle}</span>
+                {!isMain && <span className="text-xs opacity-60 truncate">{handle}</span>}
               </div>
               <span className="text-xs opacity-50 flex-shrink-0">
-                {isMain ? formatTime(ev.created_at) : formatShortTime(ev.created_at)}
+                {isMain ? formatShortTime(ev.created_at) : formatShortTime(ev.created_at)}
               </span>
             </div>
+
+            {isMain && (
+              <div className="text-xs opacity-60 mt-0.5 truncate">
+                {handle}
+              </div>
+            )}
 
             {replyToName && (
               <div className="text-xs opacity-60 mt-0.5 truncate">
@@ -255,6 +313,13 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
             >
               <ParsedContent content={ev.content} tags={ev.tags} />
             </div>
+
+            {isMain && (
+              <div className="flex items-center justify-between gap-2 mt-3 text-xs opacity-60">
+                <span>{formatTime(ev.created_at)}</span>
+                {clientName && <span>via {clientName}</span>}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -272,7 +337,7 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
           isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
         }`}
       >
-        {/* 上部ヘッダー（「← スレッド」でタイムラインへ戻る） */}
+        {/* 上部ヘッダー（「← スレッド」でタイムラインへ戻る）[cite: 5, 6, 7] */}
         <div
           className={`sticky top-0 z-20 flex items-center gap-3 px-4 py-3 border-b backdrop-blur-md ${
             isDark
@@ -290,7 +355,16 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
             <span className="text-lg font-bold leading-none">←</span>
           </button>
           <h2 className="text-base font-bold tracking-wide">スレッド</h2>
-          {mode === 'HINOTORI' && (
+          {focusedPost.id !== post.id && (
+            <button
+              type="button"
+              onClick={() => handleSelectPost(post)}
+              className="ml-auto text-xs px-2.5 py-1 rounded-full border border-slate-700 hover:border-slate-500 opacity-80"
+            >
+              元の投稿へ
+            </button>
+          )}
+          {focusedPost.id === post.id && mode === 'HINOTORI' && (
             <span className="ml-auto text-xs px-2 py-0.5 rounded bg-orange-500/15 text-orange-400">
               1年前アーカイブ
             </span>
@@ -299,11 +373,13 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
 
         {/* スレッド本文 */}
         <div className="flex-1">
-          {parentEvents.map((pe) => renderCompactRow(pe, false))}
+          {/* 親投稿（タップするとその投稿の詳細に切り替わる）[cite: 5, 6, 7] */}
+          {parentEvents.map((pe) => renderPostItem(pe, false))}
 
-          {renderCompactRow(post, true)}
+          {/* 現在選択中の投稿（詳細表示）[cite: 6, 7] */}
+          {renderPostItem(focusedPost, true)}
 
-          {/* リアクション・リポスト集計カード（3枚目のようなサマリー表示）[cite: 4] */}
+          {/* リポスト数・実際のリアクション一覧[cite: 5, 6, 7] */}
           <div className="p-3 space-y-2">
             <div
               className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-2 ${
@@ -314,39 +390,53 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
               <span className="font-semibold">{reposts.length}</span>
             </div>
 
-            <div
-              className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-3 min-w-0 ${
-                isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
-              }`}
-            >
-              <span className="text-pink-400 font-bold flex-shrink-0">♡</span>
-              <span className="font-semibold flex-shrink-0">{reactions.length}</span>
-              <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
-                {reactions.slice(0, 12).map((r) => {
-                  const rp = profiles[r.pubkey];
-                  const rName = getDisplayName(r.pubkey);
-                  return rp?.picture ? (
-                    <img
-                      key={r.id}
-                      src={rp.picture}
-                      alt={rName}
-                      title={`${rName}: ${r.content || '♡'}`}
-                      className="w-6 h-6 rounded-full object-cover flex-shrink-0"
-                    />
-                  ) : (
-                    <span
-                      key={r.id}
-                      className="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 flex-shrink-0"
-                    >
-                      {r.content || '♡'}
-                    </span>
-                  );
-                })}
+            {groupedReactions.length === 0 ? (
+              <div
+                className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-2 opacity-60 ${
+                  isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                <span>♡</span>
+                <span className="font-semibold">0</span>
               </div>
-            </div>
+            ) : (
+              groupedReactions.map((group) => (
+                <div
+                  key={group.label}
+                  className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-3 min-w-0 ${
+                    isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
+                  }`}
+                >
+                  <span className="font-bold flex-shrink-0">{group.label}</span>
+                  <span className="font-semibold flex-shrink-0">{group.events.length}</span>
+                  <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
+                    {group.events.map((r) => {
+                      const rp = profiles[r.pubkey];
+                      const rName = getDisplayName(r.pubkey);
+                      return rp?.picture ? (
+                        <img
+                          key={r.id}
+                          src={rp.picture}
+                          alt={rName}
+                          title={rName}
+                          className="w-6 h-6 rounded-full object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <span
+                          key={r.id}
+                          className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 flex-shrink-0"
+                        >
+                          {rName}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
 
-          {/* ぶら下がる返信一覧[cite: 3] */}
+          {/* ぶら下がる返信一覧（タップするとその返信を主役にして詳細が見られる）[cite: 5, 6] */}
           <div className="mt-1">
             {loading && childReplies.length === 0 ? (
               <div className="p-6 text-center text-xs opacity-60">
@@ -357,7 +447,7 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
                 まだ返信はありません
               </div>
             ) : (
-              childReplies.map((reply) => renderCompactRow(reply, false))
+              childReplies.map((reply) => renderPostItem(reply, false))
             )}
           </div>
         </div>
