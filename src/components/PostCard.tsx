@@ -26,7 +26,7 @@ interface RepostInfo {
   created_at: number;
 }
 
-type PostCardPost = TimelinePost & {
+export type PostCardPost = TimelinePost & {
   repostedBy?: RepostInfo;
 };
 
@@ -34,6 +34,7 @@ interface PostCardProps {
   post: PostCardPost;
   mode: AppMode;
   auth?: StoredAuth | null;
+  onOpenThread?: (post: PostCardPost) => void;
 }
 
 interface Profile {
@@ -59,6 +60,7 @@ interface MentionUser {
 type ComposerMode = 'reply' | 'quote' | null;
 
 const profileCache: Record<string, Profile> = {};
+const eventCache: Record<string, NostrEvent> = {};
 
 const IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_REGEX = /(https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?)/gi;
@@ -71,6 +73,21 @@ const getClientName = (tags: string[][]) => {
   const clientTag = tags?.find((tag) => tag[0] === 'client');
   return clientTag ? clientTag[1] : null;
 };
+
+function getReplyTargetEventId(tags: string[][] | undefined): string | undefined {
+  if (!Array.isArray(tags)) return undefined;
+  const eTags = tags.filter((tag) => tag[0] === 'e' && tag[1]);
+  if (eTags.length > 0) {
+    const replyTag = eTags.find((tag) => tag[3] === 'reply');
+    if (replyTag) return replyTag[1];
+    return eTags[eTags.length - 1][1];
+  }
+  const upperETags = tags.filter((tag) => tag[0] === 'E' && tag[1]);
+  if (upperETags.length > 0) {
+    return upperETags[upperETags.length - 1][1];
+  }
+  return undefined;
+}
 
 function getPublishTargetRelays(): string[] {
   const writeRelays = getWriteRelays();
@@ -121,6 +138,7 @@ function LinkCard({ url }: { url: string }) {
         href={url}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
         className="block min-w-0 max-w-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
       >
         <div className="flex flex-col sm:flex-row min-w-0">
@@ -148,6 +166,7 @@ function LinkCard({ url }: { url: string }) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
       className="block min-w-0 max-w-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-xl overflow-hidden transition-all duration-200 group my-2 text-slate-900 dark:text-slate-100"
     >
       {loading ? (
@@ -220,6 +239,7 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
 
         const event = await pool.get(DEFAULT_RELAYS, { ids: [eventId] });
         if (event && isMounted) {
+          eventCache[event.id] = event;
           setTargetEvent(event);
 
           if (profileCache[event.pubkey]) {
@@ -406,12 +426,21 @@ function MentionTextRenderer({ text, tags }: { text: string; tags: string[][] })
   return <>{parts.length > 0 ? parts : <ParsedContent content={text} tags={tags} />}</>;
 }
 
-export function PostCard({ post, mode, auth }: PostCardProps) {
+export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(
     profileCache[post.pubkey] || null
   );
   const [reposterProfile, setReposterProfile] = useState<Profile | null>(
     post.repostedBy ? profileCache[post.repostedBy.pubkey] || null : null
+  );
+
+  // 返信元のイベント・プロフィール（会話文脈表示用）[cite: 2]
+  const replyTargetId = getReplyTargetEventId(post.tags);
+  const [replyParentEvent, setReplyParentEvent] = useState<NostrEvent | null>(
+    replyTargetId ? eventCache[replyTargetId] || null : null
+  );
+  const [replyParentProfile, setReplyParentProfile] = useState<Profile | null>(
+    replyParentEvent ? profileCache[replyParentEvent.pubkey] || null : null
   );
 
   // 返信・引用ウィンドウ用ステート
@@ -492,6 +521,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
 
   // 投稿者プロフィール取得
   useEffect(() => {
+    eventCache[post.id] = post;
     if (profileCache[post.pubkey]) {
       setProfile(profileCache[post.pubkey]);
       return;
@@ -524,7 +554,58 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
     return () => {
       isMounted = false;
     };
-  }, [post.pubkey]);
+  }, [post]);
+
+  // 返信元イベント＆返信元プロフィール取得（会話文脈表示用）[cite: 2]
+  useEffect(() => {
+    if (!replyTargetId) {
+      setReplyParentEvent(null);
+      setReplyParentProfile(null);
+      return;
+    }
+
+    let isMounted = true;
+
+    const loadParent = async () => {
+      try {
+        let parentEv = eventCache[replyTargetId] || null;
+        if (!parentEv) {
+          parentEv = await pool.get(DEFAULT_RELAYS, { ids: [replyTargetId] });
+          if (parentEv) {
+            eventCache[replyTargetId] = parentEv;
+          }
+        }
+        if (!isMounted || !parentEv) return;
+        setReplyParentEvent(parentEv);
+
+        if (profileCache[parentEv.pubkey]) {
+          setReplyParentProfile(profileCache[parentEv.pubkey]);
+        } else {
+          const pEvent = await pool.get(DEFAULT_RELAYS, {
+            kinds: [0],
+            authors: [parentEv.pubkey],
+          });
+          if (isMounted && pEvent) {
+            const parsed = JSON.parse(pEvent.content);
+            const userProf: Profile = {
+              name: parsed.name,
+              display_name: parsed.display_name,
+              picture: parsed.picture,
+            };
+            profileCache[parentEv.pubkey] = userProf;
+            setReplyParentProfile(userProf);
+          }
+        }
+      } catch (e) {
+        console.error('返信元イベントの取得失敗:', e);
+      }
+    };
+
+    loadParent();
+    return () => {
+      isMounted = false;
+    };
+  }, [replyTargetId]);
 
   // リポスト実行者のプロフィール取得
   useEffect(() => {
@@ -903,7 +984,6 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
     }
   };
 
-  // 通常リポスト（kind: 6）即時実行
   const executeDirectRepost = async () => {
     if (mode === 'HINOTORI' || isReposting) return;
 
@@ -934,7 +1014,6 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
     }
   };
 
-  // 返信 または 引用リポスト の送信
   const handleComposerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === 'HINOTORI' || !composerMode || isSubmitting || !composerContent.trim()) return;
@@ -1056,6 +1135,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
             key={i}
             src={img}
             alt="media"
+            onClick={(e) => e.stopPropagation()}
             className="mt-2 rounded-lg max-h-96 max-w-full object-cover"
             onError={(e) => (e.currentTarget.style.display = 'none')}
           />
@@ -1066,6 +1146,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
             key={i}
             src={vid}
             controls
+            onClick={(e) => e.stopPropagation()}
             className="mt-2 rounded-lg max-h-96 max-w-full w-full"
           />
         ))}
@@ -1083,13 +1164,26 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
       reposterProfile?.name ||
       formatNpub(post.repostedBy.pubkey)
     : null;
+  const replyParentName = replyParentEvent
+    ? replyParentProfile?.display_name ||
+      replyParentProfile?.name ||
+      replyParentEvent.pubkey.slice(0, 8)
+    : null;
   const activePubkey = auth?.pubkey ?? null;
+
+  const handleCardClick = () => {
+    if (!onOpenThread) return;
+    const selection = window.getSelection?.();
+    if (selection && selection.toString().trim().length > 0) return;
+    onOpenThread(post);
+  };
 
   return (
     <div
+      onClick={handleCardClick}
       className={`p-4 transition-opacity duration-1000 overflow-hidden ${
         post.isFading ? 'opacity-20' : 'opacity-100'
-      }`}
+      } ${onOpenThread ? 'cursor-pointer hover:bg-white/[0.03]' : ''}`}
       style={{ borderBottom: '1px solid #1e293b' }}
     >
       {/* リポストヘッダー（投稿文と同じ文字サイズ） */}
@@ -1116,6 +1210,28 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
         </div>
       )}
 
+      {/* 返信元の会話文脈行（誰の何に対する返信かを表示）[cite: 2] */}
+      {replyTargetId && (
+        <div className="flex items-center gap-2 mb-2 text-sm opacity-75 min-w-0">
+          <span className="text-slate-400 flex-shrink-0">💬</span>
+          {replyParentProfile?.picture ? (
+            <img
+              src={replyParentProfile.picture}
+              alt={replyParentName || ''}
+              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
+              onError={(e) => (e.currentTarget.style.display = 'none')}
+            />
+          ) : (
+            <div className="w-5 h-5 rounded-full bg-slate-700 flex-shrink-0" />
+          )}
+          <span className="truncate">
+            {replyParentEvent
+              ? replyParentEvent.content.replace(/\s+/g, ' ').trim() || '(メディア・引用投稿)'
+              : '返信元の投稿を表示'}
+          </span>
+        </div>
+      )}
+
       <div className="flex items-start gap-3 min-w-0">
         {profile?.picture ? (
           <img
@@ -1131,7 +1247,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
         )}
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-0.5 min-w-0">
             <div className="flex items-center gap-2 truncate min-w-0">
               <span className="font-bold truncate">{displayName}</span>
               <span className="text-xs opacity-50 truncate">
@@ -1143,10 +1259,20 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
             </span>
           </div>
 
+          {/* 返信先表示（To @相手）[cite: 2] */}
+          {replyTargetId && replyParentName && (
+            <div className="text-xs opacity-60 mb-1 truncate">
+              To @{replyParentName}
+            </div>
+          )}
+
           {/* NSFW / Content Warning の目隠し処理 */}
           {hasContentWarning && !isRevealed ? (
             <div
-              onClick={() => setIsRevealed(true)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsRevealed(true);
+              }}
               className="cursor-pointer my-2 p-6 rounded-2xl flex flex-col items-center justify-center gap-2 bg-white text-slate-900 border border-slate-200 dark:bg-black dark:text-slate-100 dark:border-slate-800 shadow-md transition hover:opacity-90"
             >
               <AlertTriangle className="w-10 h-10 text-amber-500" />
@@ -1160,7 +1286,10 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
           )}
 
           {mode === 'PHANTOM' && (
-            <div className="flex items-center justify-between gap-2 mt-3 text-xs opacity-70 min-w-0">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between gap-2 mt-3 text-xs opacity-70 min-w-0"
+            >
               <div className="flex items-center gap-4 flex-wrap">
                 <button
                   type="button"
@@ -1212,7 +1341,10 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
 
       {/* リポスト3択モーダル（リポスト / 引用 / キャンセル） */}
       {isRepostChoiceOpen && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+        >
           <div className="bg-slate-900 border border-white/10 p-5 rounded-2xl w-full max-w-xs shadow-2xl text-white space-y-4">
             <h3 className="text-base font-bold text-center">リポストしますか？</h3>
 
@@ -1253,7 +1385,10 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
 
       {/* 返信・引用投稿ウィンドウ */}
       {composerMode && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+        >
           <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative space-y-3">
             <h2 className="text-lg font-bold">
               {composerMode === 'reply' ? '返信' : '引用リポスト'}
