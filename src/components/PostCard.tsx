@@ -570,8 +570,9 @@ export function PostCard({ post, mode, auth, onOpenThread }: PostCardProps) {
       try {
         let parentEv = eventCache[replyTargetId] || null;
         if (!parentEv) {
-          parentEv = await pool.get(DEFAULT_RELAYS, { ids: [replyTargetId] });
-          if (parentEv) {
+          const fetched = await pool.get(DEFAULT_RELAYS, { ids: [replyTargetId] });
+          if (fetched) {
+            parentEv = fetched as unknown as NostrEvent;
             eventCache[replyTargetId] = parentEv;
           }
         }
