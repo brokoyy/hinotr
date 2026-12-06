@@ -219,9 +219,8 @@ export function HashtagModal({
                   onClick={() => {
                     if (onOpenThread) {
                       onOpenThread({
-                        ...(ev as TimelinePost),
-                        reactions: [],
-                      });
+                      ...(ev as TimelinePost), 
+                    });
                     }
                   }}
                   className={`p-4 border-b transition ${
