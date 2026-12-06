@@ -12,8 +12,8 @@ import {
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
-import { ParsedContent } from './EmojiParser';
 import { EmojiPicker } from './EmojiPicker';
+import { HashtagClickableText } from './HashtagModal';
 import {
   loadMediaCompressionSettings,
   compressImageFile,
@@ -23,6 +23,7 @@ import {
 interface ThreadModalProps {
   post: (TimelinePost & { repostedBy?: { repostEventId: string; pubkey: string; created_at: number } }) | null;
   onClose: () => void;
+  onSelectHashtag?: (tag: string) => void;
   mode: AppMode;
   theme: Theme;
   auth?: StoredAuth | null;
@@ -319,7 +320,15 @@ function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
   );
 }
 
-function ThreadMentionText({ text, tags }: { text: string; tags: string[][] }) {
+function ThreadMentionText({
+  text,
+  tags,
+  onSelectHashtag,
+}: {
+  text: string;
+  tags: string[][];
+  onSelectHashtag?: (tag: string) => void;
+}) {
   const [resolvedNames, setResolvedNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -382,10 +391,11 @@ function ThreadMentionText({ text, tags }: { text: string; tags: string[][] }) {
 
     if (startIndex > lastIndex) {
       parts.push(
-        <ParsedContent
+        <HashtagClickableText
           key={`text-${lastIndex}`}
-          content={text.slice(lastIndex, startIndex)}
+          text={text.slice(lastIndex, startIndex)}
           tags={tags}
+          onSelectHashtag={onSelectHashtag}
         />
       );
     }
@@ -405,25 +415,36 @@ function ThreadMentionText({ text, tags }: { text: string; tags: string[][] }) {
 
   if (lastIndex < text.length) {
     parts.push(
-      <ParsedContent
+      <HashtagClickableText
         key={`text-${lastIndex}`}
-        content={text.slice(lastIndex)}
+        text={text.slice(lastIndex)}
         tags={tags}
+        onSelectHashtag={onSelectHashtag}
       />
     );
   }
 
-  return <>{parts.length > 0 ? parts : <ParsedContent content={text} tags={tags} />}</>;
+  return (
+    <>
+      {parts.length > 0 ? (
+        parts
+      ) : (
+        <HashtagClickableText text={text} tags={tags} onSelectHashtag={onSelectHashtag} />
+      )}
+    </>
+  );
 }
 
 function ThreadRichContent({
   content,
   tags,
   isMain,
+  onSelectHashtag,
 }: {
   content: string;
   tags: string[][];
   isMain: boolean;
+  onSelectHashtag?: (tag: string) => void;
 }) {
   const beacons: string[] = (content.match(NOSTR_BEACON_REGEX) || []) as string[];
   const images: string[] = (content.match(IMAGE_REGEX) || []) as string[];
@@ -448,7 +469,11 @@ function ThreadRichContent({
             isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
           }`}
         >
-          <ThreadMentionText text={textOnly} tags={tags} />
+          <ThreadMentionText
+            text={textOnly}
+            tags={tags}
+            onSelectHashtag={onSelectHashtag}
+          />
         </p>
       )}
 
@@ -484,7 +509,14 @@ function ThreadRichContent({
   );
 }
 
-export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalProps) {
+export function ThreadModal({
+  post,
+  onClose,
+  onSelectHashtag,
+  mode,
+  theme,
+  auth,
+}: ThreadModalProps) {
   const [focusedPost, setFocusedPost] = useState<NostrEvent | null>(post);
   const [parentEvents, setParentEvents] = useState<NostrEvent[]>([]);
   const [childReplies, setChildReplies] = useState<NostrEvent[]>([]);
@@ -1305,12 +1337,15 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
               </div>
             )}
 
-            {/* 画像・動画・リンクカード・引用・メンションを展開して描画 */}
             <div className="mt-1.5">
-              <ThreadRichContent content={ev.content} tags={ev.tags} isMain={isMain} />
+              <ThreadRichContent
+                content={ev.content}
+                tags={ev.tags}
+                isMain={isMain}
+                onSelectHashtag={onSelectHashtag}
+              />
             </div>
 
-            {/* アクションバー（返信 / リポスト・引用 / リアクション） */}
             {mode === 'PHANTOM' && (
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -1386,7 +1421,6 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
           isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
         }`}
       >
-        {/* 上部ヘッダー（「← スレッド」でタイムラインへ戻る） */}
         <div
           className={`sticky top-0 z-20 flex items-center gap-3 px-4 py-3 border-b backdrop-blur-md ${
             isDark
@@ -1420,13 +1454,11 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
           )}
         </div>
 
-        {/* スレッド本文 */}
         <div className="flex-1">
           {parentEvents.map((pe) => renderPostItem(pe, false))}
 
           {renderPostItem(focusedPost, true)}
 
-          {/* リポスト数・実際のリアクション一覧 */}
           <div className="p-3 space-y-2">
             <div
               className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-2 ${
@@ -1483,7 +1515,6 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
             )}
           </div>
 
-          {/* ぶら下がる返信一覧 */}
           <div className="mt-1">
             {loading && childReplies.length === 0 ? (
               <div className="p-6 text-center text-xs opacity-60">
@@ -1500,7 +1531,6 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
         </div>
       </div>
 
-      {/* リポスト3択モーダル（リポスト / 引用 / キャンセル） */}
       {repostTargetEvent && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -1546,7 +1576,6 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
         </div>
       )}
 
-      {/* 返信・引用投稿ウィンドウ */}
       {composerMode && composerTargetEvent && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -1557,7 +1586,6 @@ export function ThreadModal({ post, onClose, mode, theme, auth }: ThreadModalPro
               {composerMode === 'reply' ? '返信' : '引用リポスト'}
             </h2>
 
-            {/* 返信元 / 引用元の投稿プレビュー */}
             <div className="p-3 rounded-xl bg-slate-800/80 border border-white/10 text-xs space-y-1.5 max-h-36 overflow-y-auto">
               <div className="flex items-center justify-between gap-2 text-slate-300">
                 <span className="font-bold truncate">
