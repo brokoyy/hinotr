@@ -485,16 +485,9 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
   const [isRevealed, setIsRevealed] = useState(false);
 
   const fetchedReactions: NostrEvent[] = (post as any).reactions || [];
-
-  const [myReaction, setMyReaction] = useState<string | null>(() => {
-    try {
-      const localSaved = localStorage.getItem(`hinotr_reaction_${post.id}`);
-      if (localSaved) return localSaved;
-    } catch {}
-    return null;
-  });
-
-  const [hasMyReactionOnRelay, setHasMyReactionOnRelay] = useState(false);
+  const [fetchedExtraReactions, setFetchedExtraReactions] = useState<NostrEvent[]>([]);
+  const [myReaction, setMyReaction] = useState<string | null>(null);
+  const [resolvedPubkey, setResolvedPubkey] = useState<string | null>(auth?.pubkey ?? null);
 
   useEffect(() => {
     const resolveActivePubkey = async (): Promise<string | null> => {
@@ -511,26 +504,36 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
 
     let isMounted = true;
     resolveActivePubkey().then((activePubkey) => {
-      if (!isMounted || !activePubkey) return;
-      const myExistingReactionEvent = fetchedReactions.find((r) => r.pubkey === activePubkey);
-      if (myExistingReactionEvent) {
-        setHasMyReactionOnRelay(true);
-        const emoji = myExistingReactionEvent.content.trim() === '' ? '🎸🎤' : myExistingReactionEvent.content;
-        setMyReaction(emoji);
-        try {
-          localStorage.setItem(`hinotr_reaction_${post.id}`, emoji);
-        } catch {}
+      if (isMounted) {
+        setResolvedPubkey(activePubkey);
       }
     });
 
     return () => {
       isMounted = false;
     };
-  }, [fetchedReactions, post.id, auth]);
+  }, [auth]);
 
-  const totalFetchedCount = fetchedReactions.length;
-  const isLocalStorageActive = !!myReaction && !hasMyReactionOnRelay;
-  const finalDisplayCount = isLocalStorageActive ? totalFetchedCount + 1 : totalFetchedCount;
+  const activePubkey = auth?.pubkey ?? resolvedPubkey;
+
+  const mergedReactionsMap = new Map<string, NostrEvent>();
+  for (const r of fetchedReactions) {
+    if (r?.id) mergedReactionsMap.set(r.id, r);
+  }
+  for (const r of fetchedExtraReactions) {
+    if (r?.id) mergedReactionsMap.set(r.id, r);
+  }
+  const mergedReactions = Array.from(mergedReactionsMap.values());
+
+  const hasMyReactionInMerged = activePubkey
+    ? mergedReactions.some((r) => r.pubkey === activePubkey)
+    : false;
+
+  const baseCountAfterClick = hasMyReactionInMerged
+    ? mergedReactions.length
+    : mergedReactions.length + 1;
+
+  const finalDisplayCount = myReaction ? baseCountAfterClick : 0;
 
   useEffect(() => {
     eventCache[post.id] = post;
@@ -668,7 +671,6 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
     }
 
     let isMounted = true;
-    const activePubkey = auth?.pubkey ?? null;
     if (!activePubkey) return;
 
     const fetchFollowsAndProfiles = async () => {
@@ -727,7 +729,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
     return () => {
       isMounted = false;
     };
-  }, [composerMode, auth?.pubkey]);
+  }, [composerMode, activePubkey]);
 
   const openComposer = (nextMode: Exclude<ComposerMode, null>) => {
     setComposerMode(nextMode);
@@ -958,11 +960,12 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
 
     setIsReacting(true);
     setMyReaction(nextEmoji);
-    try {
-      localStorage.setItem(`hinotr_reaction_${post.id}`, nextEmoji);
-    } catch {}
 
     try {
+      const relays = Array.from(
+        new Set([...getPublishTargetRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+      );
+
       const template = {
         kind: 7,
         created_at: Math.floor(Date.now() / 1000),
@@ -977,17 +980,20 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
       if (!signedEvent) {
         throw new Error('リアクションイベントの署名に失敗しました。');
       }
-      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+
+      const [, existingReactions] = await Promise.all([
+        Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any)),
+        pool.querySync(relays, {
+          '#e': [post.id],
+          kinds: [7],
+          limit: 200,
+        } as any).catch(() => [] as NostrEvent[]),
+      ]);
+
+      setFetchedExtraReactions([...existingReactions, signedEvent as unknown as NostrEvent]);
     } catch (e) {
       console.error('リアクション失敗:', e);
       setMyReaction(prevReaction);
-      try {
-        if (prevReaction) {
-          localStorage.setItem(`hinotr_reaction_${post.id}`, prevReaction);
-        } else {
-          localStorage.removeItem(`hinotr_reaction_${post.id}`);
-        }
-      } catch {}
       alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
     } finally {
       setIsReacting(false);
@@ -1183,7 +1189,6 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
       replyParentProfile?.name ||
       replyParentEvent.pubkey.slice(0, 8)
     : null;
-  const activePubkey = auth?.pubkey ?? null;
 
   const handleCardClick = () => {
     if (!onOpenThread) return;
@@ -1301,53 +1306,53 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
               className="flex items-center justify-between gap-2 mt-3 text-xs opacity-70 min-w-0"
             >
               <div className="flex items-center gap-3 flex-wrap">
-  <button
-    type="button"
-    onClick={() => openComposer('reply')}
-    aria-label="返信"
-    title="返信"
-    className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
-  >
-    <MessageCircle size={14} strokeWidth={1.8} />
-  </button>
+                <button
+                  type="button"
+                  onClick={() => openComposer('reply')}
+                  aria-label="返信"
+                  title="返信"
+                  className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                >
+                  <MessageCircle size={14} strokeWidth={1.8} />
+                </button>
 
-  <button
-    type="button"
-    onClick={() => setIsRepostChoiceOpen(true)}
-    disabled={isReposting}
-    aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
-    title={hasReposted ? 'リポスト済' : 'リポスト'}
-    className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
-      hasReposted
-        ? 'border-green-500 text-green-500 bg-green-500/10'
-        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
-    }`}
-  >
-    <Repeat2 size={14} strokeWidth={1.8} />
-  </button>
+                <button
+                  type="button"
+                  onClick={() => setIsRepostChoiceOpen(true)}
+                  disabled={isReposting}
+                  aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+                  title={hasReposted ? 'リポスト済' : 'リポスト'}
+                  className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
+                    hasReposted
+                      ? 'border-green-500 text-green-500 bg-green-500/10'
+                      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                  }`}
+                >
+                  <Repeat2 size={14} strokeWidth={1.8} />
+                </button>
 
-  <div className="flex items-center gap-2">
-  <button
-    type="button"
-    onClick={handleReactionClick}
-    disabled={isReacting}
-    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-      myReaction
-        ? 'border-red-500 text-red-500 bg-red-500/10'
-        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-    }`}
-  >
-    {myReaction ? (
-      <span>{myReaction}</span>
-    ) : (
-      <Star size={14} strokeWidth={1.8} />
-    )}
-    {finalDisplayCount > 0 && (
-      <span className="text-xs font-bold">{finalDisplayCount}</span>
-    )}
-  </button>
-</div>
-</div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleReactionClick}
+                    disabled={isReacting}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                      myReaction
+                        ? 'border-red-500 text-red-500 bg-red-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                    }`}
+                  >
+                    {myReaction ? (
+                      <span>{myReaction}</span>
+                    ) : (
+                      <Star size={14} strokeWidth={1.8} />
+                    )}
+                    {finalDisplayCount > 0 && (
+                      <span className="text-xs font-bold">{finalDisplayCount}</span>
+                    )}
+                  </button>
+                </div>
+              </div>
 
               {getClientName(post.tags) && (
                 <span className="opacity-60 text-[11px] truncate max-w-[120px]">
