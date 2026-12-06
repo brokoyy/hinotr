@@ -154,10 +154,10 @@ export default function App() {
   }[mode][theme];
 
   return (
-    <div className={`min-h-screen overflow-x-hidden transition-colors duration-500 ${themeClasses}`}>
+    <div className={`min-h-screen overflow-x-clip transition-colors duration-500 ${themeClasses}`}>
       <div
         ref={scrollContainerRef}
-        className="max-w-xl mx-auto min-h-screen border-x border-white/10 flex flex-col relative overflow-x-hidden"
+        className="max-w-xl mx-auto min-h-screen border-x border-white/10 flex flex-col relative overflow-x-clip"
       >
         <Header
           mode={mode}
