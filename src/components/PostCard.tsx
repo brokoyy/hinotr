@@ -20,8 +20,18 @@ import {
   compressVideoFile,
 } from '../lib/mediaCompression';
 
+interface RepostInfo {
+  repostEventId: string;
+  pubkey: string;
+  created_at: number;
+}
+
+type PostCardPost = TimelinePost & {
+  repostedBy?: RepostInfo;
+};
+
 interface PostCardProps {
-  post: TimelinePost;
+  post: PostCardPost;
   mode: AppMode;
   auth?: StoredAuth | null;
 }
@@ -400,6 +410,9 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(
     profileCache[post.pubkey] || null
   );
+  const [reposterProfile, setReposterProfile] = useState<Profile | null>(
+    post.repostedBy ? profileCache[post.repostedBy.pubkey] || null : null
+  );
 
   // 返信・引用ウィンドウ用ステート
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
@@ -477,6 +490,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
   const finalDisplayCount = isLocalStorageActive ? totalFetchedCount + 1 : totalFetchedCount;
   const displayEmoji = myReaction ? myReaction : '♡';
 
+  // 投稿者プロフィール取得
   useEffect(() => {
     if (profileCache[post.pubkey]) {
       setProfile(profileCache[post.pubkey]);
@@ -511,6 +525,48 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
       isMounted = false;
     };
   }, [post.pubkey]);
+
+  // リポスト実行者のプロフィール取得
+  useEffect(() => {
+    const reposterPubkey = post.repostedBy?.pubkey;
+    if (!reposterPubkey) {
+      setReposterProfile(null);
+      return;
+    }
+
+    if (profileCache[reposterPubkey]) {
+      setReposterProfile(profileCache[reposterPubkey]);
+      return;
+    }
+
+    let isMounted = true;
+    const fetchReposterProfile = async () => {
+      try {
+        const event = await pool.get(DEFAULT_RELAYS, {
+          kinds: [0],
+          authors: [reposterPubkey],
+        });
+
+        if (event && isMounted) {
+          const data = JSON.parse(event.content);
+          const userProfile: Profile = {
+            name: data.name,
+            display_name: data.display_name,
+            picture: data.picture,
+          };
+          profileCache[reposterPubkey] = userProfile;
+          setReposterProfile(userProfile);
+        }
+      } catch (e) {
+        console.error('リポスト者プロフィール取得失敗:', e);
+      }
+    };
+
+    fetchReposterProfile();
+    return () => {
+      isMounted = false;
+    };
+  }, [post.repostedBy?.pubkey]);
 
   // 返信・引用ウィンドウが開いたときの初期化＆フォロー情報取得
   useEffect(() => {
@@ -853,6 +909,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
 
     setIsReposting(true);
     try {
+      const { repostedBy: _ignored, ...cleanPost } = post as any;
       const template = {
         kind: 6,
         created_at: Math.floor(Date.now() / 1000),
@@ -861,7 +918,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
           ['p', post.pubkey],
           buildClientTag(),
         ],
-        content: JSON.stringify(post),
+        content: JSON.stringify(cleanPost),
       };
       const signedEvent = await signNostrEvent(template, auth);
       if (!signedEvent) {
@@ -1021,6 +1078,11 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
   };
 
   const displayName = profile?.display_name || profile?.name || post.pubkey.slice(0, 8);
+  const reposterDisplayName = post.repostedBy
+    ? reposterProfile?.display_name ||
+      reposterProfile?.name ||
+      formatNpub(post.repostedBy.pubkey)
+    : null;
   const activePubkey = auth?.pubkey ?? null;
 
   return (
@@ -1030,6 +1092,30 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
       }`}
       style={{ borderBottom: '1px solid #1e293b' }}
     >
+      {/* リポストヘッダー（投稿文と同じ文字サイズ） */}
+      {post.repostedBy && (
+        <div className="flex items-center gap-2 mb-2.5 opacity-80 min-w-0">
+          <span className="text-green-500 font-bold flex-shrink-0">🔁</span>
+          <span className="flex-shrink-0">by</span>
+          {reposterProfile?.picture ? (
+            <img
+              src={reposterProfile.picture}
+              alt={reposterDisplayName || ''}
+              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
+              onError={(e) => (e.currentTarget.style.display = 'none')}
+            />
+          ) : (
+            <div className="w-5 h-5 rounded-full bg-slate-300 dark:bg-slate-700 flex items-center justify-center text-[10px] font-bold flex-shrink-0">
+              {(reposterDisplayName || '??').slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          <span className="font-semibold truncate">{reposterDisplayName}</span>
+          {reposterProfile?.name && (
+            <span className="opacity-60 truncate">@{reposterProfile.name}</span>
+          )}
+        </div>
+      )}
+
       <div className="flex items-start gap-3 min-w-0">
         {profile?.picture ? (
           <img
@@ -1165,7 +1251,7 @@ export function PostCard({ post, mode, auth }: PostCardProps) {
         </div>
       )}
 
-      {/* 返信・引用投稿ウィンドウ（PostForm同様の顔文字・画像/動画添付対応） */}
+      {/* 返信・引用投稿ウィンドウ */}
       {composerMode && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative space-y-3">
