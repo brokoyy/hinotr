@@ -12,7 +12,6 @@ import {
   type StoredAuth,
 } from '../lib/nostr';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { ParsedContent } from './EmojiParser';
 import { EmojiPicker } from './EmojiPicker';
 import { HashtagClickableText } from './HashtagModal';
 import {
