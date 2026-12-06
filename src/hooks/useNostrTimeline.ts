@@ -18,6 +18,18 @@ export interface UserProfile {
   nip05?: string;
 }
 
+export interface RepostInfo {
+  repostEventId: string;
+  pubkey: string;
+  created_at: number;
+}
+
+export type ExtendedTimelinePost = TimelinePost & {
+  repostedBy?: RepostInfo;
+  timelineKey?: string;
+  sortTimestamp?: number;
+};
+
 const STORAGE_KEY_POSTS_PHANTOM = 'hinotr_posts_phantom';
 const STORAGE_KEY_POSTS_HINOTORI = 'hinotr_posts_hinotori';
 const STORAGE_KEY_PROFILE = 'hinotr_user_profile';
@@ -95,24 +107,139 @@ async function queryPostsByAuthorsChunked(
   return Array.from(map.values());
 }
 
+function getPostSortTime(post: ExtendedTimelinePost): number {
+  return post.repostedBy?.created_at ?? post.sortTimestamp ?? post.created_at;
+}
+
+function getPostUniqueKey(post: ExtendedTimelinePost): string {
+  if (post.timelineKey) return post.timelineKey;
+  if (post.repostedBy) return `repost:${post.repostedBy.repostEventId}`;
+  return `note:${post.id}`;
+}
+
+// kind: 1 と kind: 6（リポスト）をまとめてタイムライン用投稿に変換する
+async function resolveTimelineEvents(
+  relayList: string[],
+  rawEvents: NostrEvent[],
+  allowedAuthors: Set<string>,
+  timeCheck?: (eventTimestamp: number) => boolean
+): Promise<ExtendedTimelinePost[]> {
+  const validSourceEvents = rawEvents.filter(
+    (ev) =>
+      ev &&
+      ev.id &&
+      allowedAuthors.has(ev.pubkey) &&
+      (!timeCheck || timeCheck(ev.created_at))
+  );
+
+  const resolved: ExtendedTimelinePost[] = [];
+  const missingTargetIds = new Set<string>();
+  const pendingReposts: Array<{
+    repostEvent: NostrEvent;
+    targetId: string;
+  }> = [];
+
+  for (const ev of validSourceEvents) {
+    if (ev.kind === 1) {
+      resolved.push({
+        ...ev,
+        reactions: [],
+        timelineKey: `note:${ev.id}`,
+        sortTimestamp: ev.created_at,
+      });
+    } else if (ev.kind === 6) {
+      let embeddedNote: NostrEvent | null = null;
+      if (ev.content && ev.content.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(ev.content);
+          if (parsed && parsed.id && parsed.pubkey && typeof parsed.content === 'string') {
+            embeddedNote = parsed as NostrEvent;
+          }
+        } catch {}
+      }
+
+      if (embeddedNote) {
+        resolved.push({
+          ...embeddedNote,
+          reactions: [],
+          repostedBy: {
+            repostEventId: ev.id,
+            pubkey: ev.pubkey,
+            created_at: ev.created_at,
+          },
+          timelineKey: `repost:${ev.id}`,
+          sortTimestamp: ev.created_at,
+        });
+      } else {
+        const eTag = ev.tags?.find((t) => t[0] === 'e' && t[1]);
+        if (eTag?.[1]) {
+          missingTargetIds.add(eTag[1]);
+          pendingReposts.push({ repostEvent: ev, targetId: eTag[1] });
+        }
+      }
+    }
+  }
+
+  if (missingTargetIds.size > 0) {
+    const fetchedTargets = await queryWithTimeout<NostrEvent>(relayList, {
+      ids: Array.from(missingTargetIds),
+      kinds: [1],
+    });
+    const targetMap = new Map<string, NostrEvent>();
+    for (const t of fetchedTargets) {
+      if (t?.id) targetMap.set(t.id, t);
+    }
+
+    for (const item of pendingReposts) {
+      const targetNote = targetMap.get(item.targetId);
+      if (targetNote) {
+        resolved.push({
+          ...targetNote,
+          reactions: [],
+          repostedBy: {
+            repostEventId: item.repostEvent.id,
+            pubkey: item.repostEvent.pubkey,
+            created_at: item.repostEvent.created_at,
+          },
+          timelineKey: `repost:${item.repostEvent.id}`,
+          sortTimestamp: item.repostEvent.created_at,
+        });
+      }
+    }
+  }
+
+  // 重複排除して新しい順（リポスト時刻優先）に並べる
+  const uniqueMap = new Map<string, ExtendedTimelinePost>();
+  for (const item of resolved) {
+    const key = getPostUniqueKey(item);
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, item);
+    }
+  }
+
+  return Array.from(uniqueMap.values()).sort(
+    (a, b) => getPostSortTime(b) - getPostSortTime(a)
+  );
+}
+
 export function useNostrTimeline(
   pubkey: string | null,
   mode: AppMode,
   isAtTop: boolean = true
 ) {
-  const [phantomPosts, setPhantomPosts] = useState<TimelinePost[]>(() => {
+  const [phantomPosts, setPhantomPosts] = useState<ExtendedTimelinePost[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_POSTS_PHANTOM);
       if (!saved) return [];
-      const parsed = JSON.parse(saved) as TimelinePost[];
+      const parsed = JSON.parse(saved) as ExtendedTimelinePost[];
       const now = Math.floor(Date.now() / 1000);
-      return parsed.filter((p) => now - p.created_at < 600);
+      return parsed.filter((p) => now - getPostSortTime(p) < 600);
     } catch {
       return [];
     }
   });
 
-  const [hinotoriPosts, setHinotoriPosts] = useState<TimelinePost[]>(() => {
+  const [hinotoriPosts, setHinotoriPosts] = useState<ExtendedTimelinePost[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_POSTS_HINOTORI);
       return saved ? JSON.parse(saved) : [];
@@ -121,7 +248,7 @@ export function useNostrTimeline(
     }
   });
 
-  const [pendingPosts, setPendingPosts] = useState<TimelinePost[]>([]);
+  const [pendingPosts, setPendingPosts] = useState<ExtendedTimelinePost[]>([]);
   const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
 
   const [relays, setRelays] = useState<string[]>(() => getReadRelays());
@@ -135,10 +262,10 @@ export function useNostrTimeline(
     }
   });
 
-  const phantomPostsRef = useRef<TimelinePost[]>(phantomPosts);
+  const phantomPostsRef = useRef<ExtendedTimelinePost[]>(phantomPosts);
   phantomPostsRef.current = phantomPosts;
 
-  const pendingPostsRef = useRef<TimelinePost[]>(pendingPosts);
+  const pendingPostsRef = useRef<ExtendedTimelinePost[]>(pendingPosts);
   pendingPostsRef.current = pendingPosts;
 
   const isAtTopRef = useRef<boolean>(isAtTop);
@@ -152,11 +279,13 @@ export function useNostrTimeline(
     if (currentPending.length === 0) return;
 
     setPhantomPosts((prev) => {
-      const prevIds = new Set(prev.map((p) => p.id));
-      const uniquePending = currentPending.filter((p) => !prevIds.has(p.id));
+      const prevKeys = new Set(prev.map(getPostUniqueKey));
+      const uniquePending = currentPending.filter(
+        (p) => !prevKeys.has(getPostUniqueKey(p))
+      );
       const updated = [...uniquePending, ...prev].sort(
-        (a, b) => b.created_at - a.created_at
-      ) as TimelinePost[];
+        (a, b) => getPostSortTime(b) - getPostSortTime(a)
+      );
       try {
         localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
       } catch {}
@@ -279,37 +408,41 @@ export function useNostrTimeline(
         const now = Math.floor(Date.now() / 1000);
 
         if (mode === 'PHANTOM') {
-          const rawPosts = await queryPostsByAuthorsChunked(
+          const rawEvents = await queryPostsByAuthorsChunked(
             userRelays,
             targetAuthors,
             {
-              kinds: [1],
+              kinds: [1, 6],
               since: now - 600,
-              limit: 50,
+              limit: 60,
             }
           );
 
           if (!isMounted) return;
 
-          const validPosts = rawPosts
-            .filter(
-              (p) =>
-                now - p.created_at < 600 &&
-                allowedAuthorsRef.current.has(p.pubkey)
-            )
-            .map((p) => ({ ...p, reactions: [] }))
-            .sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
+          const validPosts = await resolveTimelineEvents(
+            userRelays,
+            rawEvents,
+            allowedAuthorsRef.current,
+            (ts) => now - ts < 600
+          );
+
+          if (!isMounted) return;
 
           setPhantomPosts((prev) => {
-            const existingIds = new Set(prev.map((p) => p.id));
-            const newItems = validPosts.filter((p) => !existingIds.has(p.id));
+            const existingKeys = new Set(prev.map(getPostUniqueKey));
+            const newItems = validPosts.filter(
+              (p) => !existingKeys.has(getPostUniqueKey(p))
+            );
             const merged = [...newItems, ...prev]
-              .filter(
-                (p) =>
-                  now - p.created_at < 600 &&
-                  allowedAuthorsRef.current.has(p.pubkey)
-              )
-              .sort((a, b) => b.created_at - a.created_at);
+              .filter((p) => {
+                const actorPubkey = p.repostedBy?.pubkey ?? p.pubkey;
+                return (
+                  now - getPostSortTime(p) < 600 &&
+                  allowedAuthorsRef.current.has(actorPubkey)
+                );
+              })
+              .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
             try {
               localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(merged));
             } catch {}
@@ -321,11 +454,11 @@ export function useNostrTimeline(
           const sinceTime = oneYearAgo - sixHoursSeconds;
           const untilTime = oneYearAgo;
 
-          const rawPosts = await queryPostsByAuthorsChunked(
+          const rawEvents = await queryPostsByAuthorsChunked(
             userRelays,
             targetAuthors,
             {
-              kinds: [1],
+              kinds: [1, 6],
               since: sinceTime,
               until: untilTime,
               limit: 100,
@@ -334,15 +467,14 @@ export function useNostrTimeline(
 
           if (!isMounted) return;
 
-          const formatted = rawPosts
-            .filter(
-              (p) =>
-                p.created_at >= sinceTime &&
-                p.created_at <= untilTime &&
-                allowedAuthorsRef.current.has(p.pubkey)
-            )
-            .map((p) => ({ ...p, reactions: [] }))
-            .sort((a, b) => b.created_at - a.created_at) as TimelinePost[];
+          const formatted = await resolveTimelineEvents(
+            userRelays,
+            rawEvents,
+            allowedAuthorsRef.current,
+            (ts) => ts >= sinceTime && ts <= untilTime
+          );
+
+          if (!isMounted) return;
 
           setHinotoriPosts(formatted);
           try {
@@ -386,45 +518,51 @@ export function useNostrTimeline(
           if (targetAuthors.length === 0) return;
 
           const latestQueryTime = Math.floor(Date.now() / 1000) - 600;
-          const newRawPosts = await queryPostsByAuthorsChunked(
+          const newRawEvents = await queryPostsByAuthorsChunked(
             activeRelays,
             targetAuthors,
             {
-              kinds: [1],
+              kinds: [1, 6],
               since: latestQueryTime,
-              limit: 30,
+              limit: 40,
             }
           );
 
-          if (!isMounted || newRawPosts.length === 0) return;
-
-          const existingIds = new Set([
-            ...phantomPostsRef.current.map((p) => p.id),
-            ...pendingPostsRef.current.map((p) => p.id),
-          ]);
-
-          const brandNew = newRawPosts.filter(
-            (p) => !existingIds.has(p.id) && allowedAuthorsRef.current.has(p.pubkey)
-          );
-          if (brandNew.length === 0) return;
+          if (!isMounted || newRawEvents.length === 0) return;
 
           const currentTime = Math.floor(Date.now() / 1000);
-          const validNew = brandNew.filter((p) => currentTime - p.created_at < 600);
+          const resolvedNew = await resolveTimelineEvents(
+            activeRelays,
+            newRawEvents,
+            allowedAuthorsRef.current,
+            (ts) => currentTime - ts < 600
+          );
+
+          if (!isMounted || resolvedNew.length === 0) return;
+
+          const existingKeys = new Set([
+            ...phantomPostsRef.current.map(getPostUniqueKey),
+            ...pendingPostsRef.current.map(getPostUniqueKey),
+          ]);
+
+          const validNew = resolvedNew.filter(
+            (p) => !existingKeys.has(getPostUniqueKey(p))
+          );
 
           if (validNew.length > 0) {
-            const formatted = validNew.map((p) => ({
-              ...p,
-              reactions: [],
-            })) as TimelinePost[];
-
             if (isAtTopRef.current) {
               setPhantomPosts((prev) => {
-                const prevIds = new Set(prev.map((p) => p.id));
-                const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
+                const prevKeys = new Set(prev.map(getPostUniqueKey));
+                const uniqueNew = validNew.filter(
+                  (p) => !prevKeys.has(getPostUniqueKey(p))
+                );
                 if (uniqueNew.length === 0) return prev;
                 const updated = [...uniqueNew, ...prev]
-                  .filter((p) => allowedAuthorsRef.current.has(p.pubkey))
-                  .sort((a, b) => b.created_at - a.created_at);
+                  .filter((p) => {
+                    const actorPubkey = p.repostedBy?.pubkey ?? p.pubkey;
+                    return allowedAuthorsRef.current.has(actorPubkey);
+                  })
+                  .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
                 try {
                   localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
                 } catch {}
@@ -432,12 +570,14 @@ export function useNostrTimeline(
               });
             } else {
               setPendingPosts((prev) => {
-                const prevIds = new Set(prev.map((p) => p.id));
-                const uniqueNew = formatted.filter((p) => !prevIds.has(p.id));
+                const prevKeys = new Set(prev.map(getPostUniqueKey));
+                const uniqueNew = validNew.filter(
+                  (p) => !prevKeys.has(getPostUniqueKey(p))
+                );
                 if (uniqueNew.length === 0) return prev;
-                return [...uniqueNew, ...prev]
-                  .filter((p) => allowedAuthorsRef.current.has(p.pubkey))
-                  .sort((a, b) => b.created_at - a.created_at);
+                return [...uniqueNew, ...prev].sort(
+                  (a, b) => getPostSortTime(b) - getPostSortTime(a)
+                );
               });
             }
           }
