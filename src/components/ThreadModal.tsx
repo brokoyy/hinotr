@@ -23,7 +23,11 @@ import {
 } from '../lib/mediaCompression';
 
 interface ThreadModalProps {
-  post: (TimelinePost & { repostedBy?: { repostEventId: string; pubkey: string; created_at: number } }) | null;
+  post:
+    | (TimelinePost & {
+        repostedBy?: { repostEventId: string; pubkey: string; created_at: number };
+      })
+    | null;
   onClose: () => void;
   onSelectHashtag?: (tag: string) => void;
   mode: AppMode;
@@ -53,10 +57,12 @@ interface MentionUser {
 
 type ComposerMode = 'reply' | 'quote' | null;
 
-const IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
-const VIDEO_REGEX = /(https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?)/gi;
-const GENERAL_URL_REGEX = /(https?:\/\/[^\s]+)/gi;
-const NOSTR_BEACON_REGEX = /(nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
+const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
+const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
+const NOSTR_BEACON_REGEX =
+  /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
+const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
 function getReplyTargetId(ev: NostrEvent): string | undefined {
@@ -225,7 +231,7 @@ function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
     const fetchTarget = async () => {
       try {
         let eventId = '';
-        const cleanBeacon = beacon.replace(/^nostr:/, '');
+        const cleanBeacon = beacon.replace(/^nostr:/i, '');
 
         if (cleanBeacon.startsWith('note1') || cleanBeacon.startsWith('nevent1')) {
           const decoded = nip19.decode(cleanBeacon);
@@ -275,7 +281,12 @@ function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
       <div
         onClick={(e) => e.stopPropagation()}
         className="my-2 p-3 rounded-xl text-xs animate-pulse truncate min-w-0"
-        style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
+        style={{
+          backgroundColor: '#0f172a',
+          borderColor: '#1e293b',
+          color: '#94a3b8',
+          borderWidth: '1px',
+        }}
       >
         引用投稿を読み込み中... ({beacon})
       </div>
@@ -287,7 +298,12 @@ function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
       <div
         onClick={(e) => e.stopPropagation()}
         className="my-2 p-3 rounded-xl text-xs font-mono truncate min-w-0"
-        style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
+        style={{
+          backgroundColor: '#0f172a',
+          borderColor: '#1e293b',
+          color: '#94a3b8',
+          borderWidth: '1px',
+        }}
       >
         引用投稿が見つかりませんでした ({beacon})
       </div>
@@ -300,12 +316,21 @@ function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
     <div
       onClick={(e) => e.stopPropagation()}
       className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden"
-      style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#f8fafc', borderWidth: '1px' }}
+      style={{
+        backgroundColor: '#0f172a',
+        borderColor: '#1e293b',
+        color: '#f8fafc',
+        borderWidth: '1px',
+      }}
     >
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           {profile?.picture ? (
-            <img src={profile.picture} alt="" className="w-5 h-5 rounded-full object-cover flex-shrink-0" />
+            <img
+              src={profile.picture}
+              alt=""
+              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
+            />
           ) : (
             <div className="w-5 h-5 rounded-full bg-slate-700 flex-shrink-0" />
           )}
@@ -315,7 +340,10 @@ function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
           </span>
         </div>
       </div>
-      <p className="line-clamp-3 whitespace-pre-wrap break-words min-w-0" style={{ color: '#e2e8f0' }}>
+      <p
+        className="line-clamp-3 whitespace-pre-wrap break-words min-w-0"
+        style={{ color: '#e2e8f0' }}
+      >
         {targetEvent.content}
       </p>
     </div>
@@ -448,65 +476,85 @@ function ThreadRichContent({
   isMain: boolean;
   onSelectHashtag?: (tag: string) => void;
 }) {
-  const beacons: string[] = (content.match(NOSTR_BEACON_REGEX) || []) as string[];
-  const images: string[] = (content.match(IMAGE_REGEX) || []) as string[];
-  const videos: string[] = (content.match(VIDEO_REGEX) || []) as string[];
+  const [isExpanded, setIsExpanded] = useState(false);
 
-  const textOnly = content
-    .replace(NOSTR_BEACON_REGEX, '')
-    .replace(IMAGE_REGEX, '')
-    .replace(VIDEO_REGEX, '')
-    .trim();
+  const lines = content.split(/\r?\n/);
+  const imageCount = (content.match(ANY_IMAGE_REGEX) || []).length;
+  const isLongPost = !isMain && (content.length > 260 || lines.length > 6 || imageCount >= 2);
+  const shouldClamp = isLongPost && !isExpanded;
 
-  const matchedUrls: string[] = (textOnly.match(GENERAL_URL_REGEX) || []) as string[];
-  const otherUrls = matchedUrls.filter(
-    (url: string) => !images.includes(url) && !videos.includes(url)
-  );
+  const renderOrderedLine = (line: string, lineIndex: number) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return <div key={`br-${lineIndex}`} className="h-3" />;
+    }
+
+    if (NOSTR_BEACON_REGEX.test(trimmed)) {
+      return <ThreadEmbeddedNoteCard key={`beacon-${lineIndex}`} beacon={trimmed} />;
+    }
+
+    if (IMAGE_URL_REGEX.test(trimmed)) {
+      return (
+        <img
+          key={`img-${lineIndex}`}
+          src={trimmed}
+          alt="media"
+          onClick={(e) => e.stopPropagation()}
+          className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
+          onError={(e) => (e.currentTarget.style.display = 'none')}
+        />
+      );
+    }
+
+    if (VIDEO_URL_REGEX.test(trimmed)) {
+      return (
+        <video
+          key={`vid-${lineIndex}`}
+          src={trimmed}
+          controls
+          onClick={(e) => e.stopPropagation()}
+          className="my-2 rounded-lg max-h-96 max-w-full w-full block"
+        />
+      );
+    }
+
+    if (GENERAL_URL_REGEX.test(trimmed)) {
+      return <ThreadLinkCard key={`url-${lineIndex}`} url={trimmed} />;
+    }
+
+    return (
+      <p
+        key={`line-${lineIndex}`}
+        className={`whitespace-pre-wrap break-words min-w-0 ${
+          isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+        }`}
+      >
+        <ThreadMentionText text={line} tags={tags} onSelectHashtag={onSelectHashtag} />
+      </p>
+    );
+  };
 
   return (
     <div className="min-w-0 max-w-full overflow-hidden">
-      {textOnly && (
-        <p
-          className={`whitespace-pre-wrap break-words min-w-0 ${
-            isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
-          }`}
+      <div className={shouldClamp ? 'max-h-72 overflow-hidden relative' : ''}>
+        {lines.map((line, idx) => renderOrderedLine(line, idx))}
+        {shouldClamp && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-950/85 to-transparent" />
+        )}
+      </div>
+
+      {isLongPost && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsExpanded((prev) => !prev);
+          }}
+          className="mt-2 text-xs font-bold text-blue-500 hover:text-blue-400 transition"
         >
-          <ThreadMentionText
-            text={textOnly}
-            tags={tags}
-            onSelectHashtag={onSelectHashtag}
-          />
-        </p>
+          {isExpanded ? '折りたたむ' : '続きを読む'}
+        </button>
       )}
-
-      {beacons.map((beacon, i) => (
-        <ThreadEmbeddedNoteCard key={i} beacon={beacon} />
-      ))}
-
-      {images.map((img, i) => (
-        <img
-          key={i}
-          src={img}
-          alt="media"
-          onClick={(e) => e.stopPropagation()}
-          className="mt-2 rounded-lg max-h-96 max-w-full object-cover"
-          onError={(e) => (e.currentTarget.style.display = 'none')}
-        />
-      ))}
-
-      {videos.map((vid, i) => (
-        <video
-          key={i}
-          src={vid}
-          controls
-          onClick={(e) => e.stopPropagation()}
-          className="mt-2 rounded-lg max-h-96 max-w-full w-full"
-        />
-      ))}
-
-      {otherUrls.map((url, i) => (
-        <ThreadLinkCard key={i} url={url} />
-      ))}
     </div>
   );
 }
@@ -575,7 +623,11 @@ export function ThreadModal({
         const directParentId = getReplyTargetId(focusedPost);
         const rootId = getRootEventId(focusedPost);
         const parentIds = Array.from(
-          new Set([directParentId, rootId].filter((id): id is string => Boolean(id) && id !== focusedPost.id))
+          new Set(
+            [directParentId, rootId].filter(
+              (id): id is string => Boolean(id) && id !== focusedPost.id
+            )
+          )
         );
 
         const parentPromise =
@@ -908,8 +960,13 @@ export function ThreadModal({
 
     setRepostingId(targetEv.id);
     try {
-      const { repostedBy: _ignored, reactions: _r, timelineKey: _tk, sortTimestamp: _st, ...cleanEvent } =
-        targetEv as any;
+      const {
+        repostedBy: _ignored,
+        reactions: _r,
+        timelineKey: _tk,
+        sortTimestamp: _st,
+        ...cleanEvent
+      } = targetEv as any;
       const template = {
         kind: 6,
         created_at: Math.floor(Date.now() / 1000),
@@ -1285,7 +1342,8 @@ export function ThreadModal({
     const evReactions = allThreadReactions[ev.id] || [];
     const myReaction = myReactionsMap[ev.id];
     const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
-    const reactionCount = myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
+    const reactionCount =
+      myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
     const hasReposted = Boolean(repostedMap[ev.id]);
 
     return (
@@ -1328,16 +1386,10 @@ export function ThreadModal({
               </span>
             </div>
 
-            {isMain && (
-              <div className="text-xs opacity-60 mt-0.5 truncate">
-                {handle}
-              </div>
-            )}
+            {isMain && <div className="text-xs opacity-60 mt-0.5 truncate">{handle}</div>}
 
             {replyToName && (
-              <div className="text-xs opacity-60 mt-0.5 truncate">
-                To @{replyToName}
-              </div>
+              <div className="text-xs opacity-60 mt-0.5 truncate">To @{replyToName}</div>
             )}
 
             <div className="mt-1.5">
@@ -1386,7 +1438,9 @@ export function ThreadModal({
                     disabled={reactingId === ev.id}
                     aria-label="リアクション"
                     title="リアクション"
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                    className={`flex items-center justify-center rounded-full border transition-colors ${
+                      myReaction ? 'gap-1.5 px-2.5 py-1' : 'p-2'
+                    } ${
                       myReaction
                         ? 'border-red-500 text-red-500 bg-red-500/10'
                         : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
