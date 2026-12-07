@@ -3,6 +3,16 @@ import { PostCard, type PostCardPost } from './PostCard';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
 
+interface UserProfileSummary {
+  name?: string;
+  display_name?: string;
+  picture?: string;
+  about?: string;
+  banner?: string;
+  nip05?: string;
+  website?: string;
+}
+
 interface TimelineProps {
   posts: TimelinePost[];
   pendingPosts: TimelinePost[];
@@ -10,7 +20,7 @@ interface TimelineProps {
   onAtTopChange?: (isAtTop: boolean) => void;
   onOpenThread?: (post: PostCardPost) => void;
   onSelectHashtag?: (tag: string) => void;
-  onSelectUser?: (pubkey: string, profile?: TimelinePost['profile'] | null) => void;
+  onSelectUser?: (pubkey: string, profile?: UserProfileSummary | null) => void;
   mode: AppMode;
   auth?: StoredAuth | null;
 }
