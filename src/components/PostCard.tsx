@@ -179,7 +179,13 @@ function LinkCard({ url }: { url: string }) {
   );
 }
 
-function EmbeddedNoteCard({ beacon }: { beacon: string }) {
+function EmbeddedNoteCard({
+  beacon,
+  onOpenThread,
+}: {
+  beacon: string;
+  onOpenThread?: (post: PostCardPost) => void;
+}) {
   const [targetEvent, setTargetEvent] = useState<NostrEvent | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -281,8 +287,13 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
 
   return (
     <div
-      onClick={(e) => e.stopPropagation()}
-      className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden"
+      onClick={(e) => {
+        e.stopPropagation();
+        const selection = window.getSelection?.();
+        if (selection && selection.toString().trim().length > 0) return;
+        onOpenThread?.(targetEvent as PostCardPost);
+      }}
+      className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden cursor-pointer hover:brightness-110 transition"
       style={{
         backgroundColor: '#0f172a',
         borderColor: '#1e293b',
@@ -1039,11 +1050,16 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
     }
 
     if (NOSTR_BEACON_REGEX.test(trimmed)) {
-      return <EmbeddedNoteCard key={`beacon-${lineIndex}`} beacon={trimmed} />;
+      return (
+        <EmbeddedNoteCard
+          key={`beacon-${lineIndex}`}
+          beacon={trimmed}
+          onOpenThread={onOpenThread}
+        />
+      );
     }
 
-    const imgMatch = trimmed.match(IMAGE_URL_REGEX);
-    if (imgMatch) {
+    if (IMAGE_URL_REGEX.test(trimmed)) {
       return (
         <img
           key={`img-${lineIndex}`}
@@ -1136,7 +1152,7 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
   return (
     <article
       onClick={handleCardClick}
-      className="p-4 border-b border-slate-200 dark:border-slate-800/80 hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition-colors cursor-pointer min-w-0"
+      className="p-4 border-b border-slate-200 dark:border-slate-800/80 hover:bg-slate-50/70 dark:hover:bg-white/[0.04] transition-colors cursor-pointer min-w-0"
     >
       {reposterName && (
         <div className="flex items-center gap-1.5 text-xs opacity-60 mb-2 pl-9 truncate">
