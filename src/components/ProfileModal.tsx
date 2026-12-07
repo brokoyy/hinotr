@@ -215,7 +215,7 @@ export function ProfileModal({
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const [myPosts, setMyPosts] = useState<NostrEvent[]>([]);
+  const [userPosts, setUserPosts] = useState<NostrEvent[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
   const [myReactionsMap, setMyReactionsMap] = useState<Record<string, string>>({});
@@ -245,6 +245,8 @@ export function ProfileModal({
     website: '',
   });
 
+  const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
+
   useEffect(() => {
     if (!isOpen || !pubkey) {
       setIsEditing(false);
@@ -254,9 +256,8 @@ export function ProfileModal({
     let isMounted = true;
     setLoadingProfile(true);
     setLoadingPosts(true);
-    if (initialProfile) {
-      setMetadata(initialProfile);
-    }
+    setMetadata(initialProfile ?? null);
+    setUserPosts([]);
 
     const relays = Array.from(
       new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
@@ -307,7 +308,7 @@ export function ProfileModal({
         const sortedPosts = Array.from(uniquePostsMap.values()).sort(
           (a, b) => b.created_at - a.created_at
         );
-        setMyPosts(sortedPosts);
+        setUserPosts(sortedPosts);
         setLoadingPosts(false);
 
         const postIds = sortedPosts.map((p) => p.id);
@@ -401,6 +402,7 @@ export function ProfileModal({
   };
 
   const startEditing = () => {
+    if (!isOwnProfile) return;
     setEditForm({
       display_name: metadata?.display_name ?? '',
       name: metadata?.name ?? '',
@@ -415,7 +417,7 @@ export function ProfileModal({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSaving) return;
+    if (!isOwnProfile || isSaving) return;
 
     setIsSaving(true);
     try {
@@ -706,7 +708,7 @@ export function ProfileModal({
     }
   };
 
-  const renderMyPostItem = (ev: NostrEvent) => {
+  const renderUserPostItem = (ev: NostrEvent) => {
     const evReactions = reactionsByPost[ev.id] || [];
     const myReaction = myReactionsMap[ev.id];
     const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
@@ -833,7 +835,6 @@ export function ProfileModal({
           isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
         }`}
       >
-        {/* スレッドと同じ全面ヘッダー：左に戻る、右上に「プロフィール編集」＆「設定」 */}
         <div
           className={`sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b backdrop-blur-md ${
             isDark
@@ -857,7 +858,7 @@ export function ProfileModal({
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            {!isEditing && (
+            {isOwnProfile && !isEditing && (
               <button
                 type="button"
                 onClick={startEditing}
@@ -868,19 +869,21 @@ export function ProfileModal({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSettings();
-              }}
-              aria-label="設定"
-              title="設定"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-slate-700 hover:border-slate-500 transition"
-            >
-              <Settings size={14} strokeWidth={1.8} />
-              <span>設定</span>
-            </button>
+            {isOwnProfile && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSettings();
+                }}
+                aria-label="設定"
+                title="設定"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-slate-700 hover:border-slate-500 transition"
+              >
+                <Settings size={14} strokeWidth={1.8} />
+                <span>設定</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1008,7 +1011,6 @@ export function ProfileModal({
           </form>
         ) : (
           <div className="flex-1">
-            {/* バナー領域（ここだけに overflow-hidden を適用し、アイコンが重なっても切れないようにする） */}
             <div className="relative z-0 h-32 bg-slate-800 overflow-hidden">
               {metadata?.banner && (
                 <img
@@ -1020,7 +1022,6 @@ export function ProfileModal({
               )}
             </div>
 
-            {/* プロフィール情報（アイコンは z-10 でバナー・ヘッダーとの重なり順を明確化） */}
             <div
               className={`relative z-10 px-4 pb-4 border-b ${
                 isDark ? 'border-slate-800' : 'border-slate-200'
@@ -1092,7 +1093,6 @@ export function ProfileModal({
               )}
             </div>
 
-            {/* 自分の投稿一覧 */}
             <div>
               <div
                 className={`px-4 py-2.5 text-xs font-bold opacity-75 border-b ${
@@ -1102,12 +1102,12 @@ export function ProfileModal({
                 投稿一覧
               </div>
 
-              {loadingPosts && myPosts.length === 0 ? (
+              {loadingPosts && userPosts.length === 0 ? (
                 <div className="p-8 text-center text-xs opacity-60">投稿を読み込み中...</div>
-              ) : myPosts.length === 0 ? (
+              ) : userPosts.length === 0 ? (
                 <div className="p-8 text-center text-xs opacity-50">投稿はまだありません</div>
               ) : (
-                myPosts.map(renderMyPostItem)
+                userPosts.map(renderUserPostItem)
               )}
             </div>
           </div>
