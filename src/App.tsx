@@ -56,7 +56,18 @@ export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
   const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [profileTarget, setProfileTarget] = useState<{
+    pubkey: string;
+    initialProfile?: {
+      name?: string;
+      display_name?: string;
+      about?: string;
+      picture?: string;
+      banner?: string;
+      nip05?: string;
+      website?: string;
+    } | null;
+  } | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedThreadPost, setSelectedThreadPost] = useState<PostCardPost | null>(null);
@@ -175,7 +186,11 @@ export default function App() {
           pubkey={pubkey}
           userProfile={userProfile}
           onLogin={handleLogin}
-          onOpenSettings={() => setIsProfileOpen(true)}
+          onOpenSettings={() => {
+            if (pubkey) {
+              setProfileTarget({ pubkey, initialProfile: userProfile });
+            }
+          }}
           onOpenNotifications={handleOpenNotifications}
           hasUnread={hasUnread}
         />
@@ -217,6 +232,9 @@ export default function App() {
               onAtTopChange={setIsAtTop}
               onOpenThread={(targetPost) => setSelectedThreadPost(targetPost)}
               onSelectHashtag={(tag) => setSelectedHashtag(tag)}
+              onSelectUser={(targetPubkey, targetProfile) =>
+                setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile })
+              }
               mode={mode}
               auth={auth}
             />
@@ -274,16 +292,16 @@ export default function App() {
         />
 
         <ProfileModal
-          isOpen={isProfileOpen}
-          pubkey={pubkey}
+          isOpen={Boolean(profileTarget?.pubkey)}
+          pubkey={profileTarget?.pubkey ?? null}
           auth={auth}
           mode={mode}
-          initialProfile={userProfile}
-          onClose={() => setIsProfileOpen(false)}
+          initialProfile={profileTarget?.initialProfile}
+          onClose={() => setProfileTarget(null)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onSelectHashtag={(tag) => setSelectedHashtag(tag)}
           onOpenThread={(targetPost) => {
-            setIsProfileOpen(false);
+            setProfileTarget(null);
             setSelectedThreadPost(targetPost as PostCardPost);
           }}
           isDark={theme === 'dark'}
