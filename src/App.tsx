@@ -6,6 +6,7 @@ import { useNostrNotifications } from './hooks/useNostrNotifications';
 import { Header } from './components/Header';
 import { Timeline } from './components/Timeline';
 import { PostForm } from './components/PostForm';
+import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { PrivateKeyLoginModal } from './components/PrivateKeyLoginModal';
@@ -55,6 +56,7 @@ export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
   const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedThreadPost, setSelectedThreadPost] = useState<PostCardPost | null>(null);
@@ -173,7 +175,7 @@ export default function App() {
           pubkey={pubkey}
           userProfile={userProfile}
           onLogin={handleLogin}
-          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenSettings={() => setIsProfileOpen(true)}
           onOpenNotifications={handleOpenNotifications}
           hasUnread={hasUnread}
         />
@@ -269,6 +271,16 @@ export default function App() {
           onClose={() => setIsPostFormOpen(false)}
           pubkey={pubkey}
           auth={auth}
+        />
+
+        <ProfileModal
+          isOpen={isProfileOpen}
+          pubkey={pubkey}
+          auth={auth}
+          initialProfile={userProfile}
+          onClose={() => setIsProfileOpen(false)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          isDark={theme === 'dark'}
         />
 
         <SettingsModal
