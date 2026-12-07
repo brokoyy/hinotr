@@ -62,7 +62,7 @@ const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
 const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 const NOSTR_BEACON_REGEX =
-  /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
+  /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
@@ -203,27 +203,59 @@ function EmbeddedNoteCard({
     let isMounted = true;
     const fetchTarget = async () => {
       try {
-        let eventId = '';
         const cleanBeacon = beacon.replace(/^nostr:/i, '');
+        let event: NostrEvent | null = null;
+        let queryRelays = DEFAULT_RELAYS;
 
         if (cleanBeacon.startsWith('note1') || cleanBeacon.startsWith('nevent1')) {
           const decoded = nip19.decode(cleanBeacon);
+          let eventId = '';
           if (decoded.type === 'note') {
             eventId = decoded.data;
           } else if (decoded.type === 'nevent') {
             eventId = decoded.data.id;
+            if (decoded.data.relays?.length) {
+              queryRelays = Array.from(
+                new Set([
+                  ...decoded.data.relays.map(normalizeRelayUrl).filter(Boolean),
+                  ...DEFAULT_RELAYS,
+                ])
+              );
+            }
+          }
+
+          if (eventId) {
+            event = await pool.get(queryRelays, { ids: [eventId] });
+          }
+        } else if (cleanBeacon.startsWith('naddr1')) {
+          const decoded = nip19.decode(cleanBeacon);
+          if (decoded.type === 'naddr') {
+            const { kind, pubkey: addrPubkey, identifier, relays: addrRelays } = decoded.data;
+            if (addrRelays?.length) {
+              queryRelays = Array.from(
+                new Set([
+                  ...addrRelays.map(normalizeRelayUrl).filter(Boolean),
+                  ...DEFAULT_RELAYS,
+                ])
+              );
+            }
+
+            const matchedEvents = await pool.querySync(queryRelays, {
+              kinds: [kind],
+              authors: [addrPubkey],
+              '#d': [identifier],
+              limit: 1,
+            } as any);
+
+            if (matchedEvents.length > 0) {
+              event = matchedEvents.sort((a, b) => b.created_at - a.created_at)[0];
+            }
           }
         }
 
-        if (!eventId) {
-          if (isMounted) setLoading(false);
-          return;
-        }
-
-        const event = await pool.get(DEFAULT_RELAYS, { ids: [eventId] });
         if (event && isMounted) {
           setTargetEvent(event);
-          const profileEvent = await pool.get(DEFAULT_RELAYS, {
+          const profileEvent = await pool.get(queryRelays, {
             kinds: [0],
             authors: [event.pubkey],
           });
@@ -284,6 +316,7 @@ function EmbeddedNoteCard({
   }
 
   const displayName = profile?.display_name || profile?.name || targetEvent.pubkey.slice(0, 8);
+  const addrTitle = targetEvent.tags?.find((t) => t[0] === 'title' && t[1])?.[1] || null;
 
   return (
     <div
@@ -318,6 +351,11 @@ function EmbeddedNoteCard({
           </span>
         </div>
       </div>
+      {addrTitle && (
+        <div className="font-bold text-xs truncate" style={{ color: '#f8fafc' }}>
+          {addrTitle}
+        </div>
+      )}
       <p
         className="line-clamp-3 whitespace-pre-wrap break-words min-w-0"
         style={{ color: '#e2e8f0' }}
