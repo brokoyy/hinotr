@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { Guitar, Mic } from 'lucide-react';
 import { PostCard, type PostCardPost } from './PostCard';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
@@ -21,6 +22,7 @@ interface TimelineProps {
   onOpenThread?: (post: PostCardPost) => void;
   onSelectHashtag?: (tag: string) => void;
   onSelectUser?: (pubkey: string, profile?: UserProfileSummary | null) => void;
+  onOpenComposer?: () => void;
   mode: AppMode;
   auth?: StoredAuth | null;
 }
@@ -43,6 +45,7 @@ export function Timeline({
   onOpenThread,
   onSelectHashtag,
   onSelectUser,
+  onOpenComposer,
   mode,
   auth,
 }: TimelineProps) {
@@ -62,8 +65,10 @@ export function Timeline({
 
   useEffect(() => {
     updateScrollPosition();
+
     window.addEventListener('scroll', updateScrollPosition, { passive: true });
     document.addEventListener('scroll', updateScrollPosition, { passive: true, capture: true });
+
     return () => {
       window.removeEventListener('scroll', updateScrollPosition);
       document.removeEventListener('scroll', updateScrollPosition, { capture: true });
@@ -73,6 +78,10 @@ export function Timeline({
   const handleBannerClick = () => {
     onLoadNew();
     window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleScrollToTop = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -105,6 +114,34 @@ export function Timeline({
           />
         ))}
       </div>
+
+      {(!isAtTop || (mode === 'PHANTOM' && Boolean(auth?.pubkey) && onOpenComposer)) && (
+        <div className="fixed bottom-6 right-6 lg:right-auto lg:left-[calc(50%+20rem)] lg:bottom-6 z-40 flex flex-col items-center gap-3">
+          {!isAtTop && (
+            <button
+              type="button"
+              onClick={handleScrollToTop}
+              aria-label="一番上へ戻る"
+              title="一番上へ戻る"
+              className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105"
+            >
+              <Guitar size={22} strokeWidth={2.2} />
+            </button>
+          )}
+
+          {mode === 'PHANTOM' && Boolean(auth?.pubkey) && onOpenComposer && (
+            <button
+              type="button"
+              onClick={onOpenComposer}
+              aria-label="投稿する"
+              title="投稿する"
+              className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105"
+            >
+              <Mic size={22} strokeWidth={2.2} />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
