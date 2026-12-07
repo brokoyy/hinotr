@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { BzGuitarIcon, BzMicIcon } from './BzIcons';
 import { PostCard, type PostCardPost } from './PostCard';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
@@ -123,9 +122,13 @@ export function Timeline({
               onClick={handleScrollToTop}
               aria-label="一番上へ戻る"
               title="一番上へ戻る"
-              className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105"
+              className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl overflow-hidden flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105"
             >
-              <BzGuitarIcon size={24} />
+              <img
+                src="/tak.png"
+                alt=""
+                className="w-full h-full object-cover rounded-full pointer-events-none select-none"
+              />
             </button>
           )}
 
@@ -135,9 +138,13 @@ export function Timeline({
               onClick={onOpenComposer}
               aria-label="投稿する"
               title="投稿する"
-              className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105"
+              className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl overflow-hidden flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105"
             >
-              <BzMicIcon size={24} />
+              <img
+                src="/178.png"
+                alt=""
+                className="w-full h-full object-cover rounded-full pointer-events-none select-none"
+              />
             </button>
           )}
         </div>
