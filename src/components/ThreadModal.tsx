@@ -30,6 +30,7 @@ interface ThreadModalProps {
     | null;
   onClose: () => void;
   onSelectHashtag?: (tag: string) => void;
+  onOpenThread?: (post: TimelinePost) => void;
   mode: AppMode;
   theme: Theme;
   auth?: StoredAuth | null;
@@ -212,7 +213,13 @@ function ThreadLinkCard({ url }: { url: string }) {
   );
 }
 
-function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
+function ThreadEmbeddedNoteCard({
+  beacon,
+  onOpenThread,
+}: {
+  beacon: string;
+  onOpenThread?: (post: TimelinePost) => void;
+}) {
   const [targetEvent, setTargetEvent] = useState<NostrEvent | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -314,8 +321,13 @@ function ThreadEmbeddedNoteCard({ beacon }: { beacon: string }) {
 
   return (
     <div
-      onClick={(e) => e.stopPropagation()}
-      className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden"
+      onClick={(e) => {
+        e.stopPropagation();
+        const selection = window.getSelection?.();
+        if (selection && selection.toString().trim().length > 0) return;
+        onOpenThread?.(targetEvent as TimelinePost);
+      }}
+      className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden cursor-pointer hover:brightness-110 transition"
       style={{
         backgroundColor: '#0f172a',
         borderColor: '#1e293b',
@@ -470,11 +482,13 @@ function ThreadRichContent({
   tags,
   isMain,
   onSelectHashtag,
+  onOpenThread,
 }: {
   content: string;
   tags: string[][];
   isMain: boolean;
   onSelectHashtag?: (tag: string) => void;
+  onOpenThread?: (post: TimelinePost) => void;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -490,7 +504,13 @@ function ThreadRichContent({
     }
 
     if (NOSTR_BEACON_REGEX.test(trimmed)) {
-      return <ThreadEmbeddedNoteCard key={`beacon-${lineIndex}`} beacon={trimmed} />;
+      return (
+        <ThreadEmbeddedNoteCard
+          key={`beacon-${lineIndex}`}
+          beacon={trimmed}
+          onOpenThread={onOpenThread}
+        />
+      );
     }
 
     if (IMAGE_URL_REGEX.test(trimmed)) {
@@ -563,6 +583,7 @@ export function ThreadModal({
   post,
   onClose,
   onSelectHashtag,
+  onOpenThread,
   mode,
   theme,
   auth,
@@ -1330,6 +1351,14 @@ export function ThreadModal({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenQuotedThread = (targetEv: TimelinePost) => {
+    if (onOpenThread) {
+      onOpenThread(targetEv);
+      return;
+    }
+    handleSelectPost(targetEv);
+  };
+
   const renderPostItem = (ev: NostrEvent, isMain = false) => {
     const p = profiles[ev.pubkey];
     const name = getDisplayName(ev.pubkey);
@@ -1398,6 +1427,7 @@ export function ThreadModal({
                 tags={ev.tags}
                 isMain={isMain}
                 onSelectHashtag={onSelectHashtag}
+                onOpenThread={handleOpenQuotedThread}
               />
             </div>
 
