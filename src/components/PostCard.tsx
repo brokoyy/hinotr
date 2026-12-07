@@ -1,7 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { MessageCircle, Repeat2, Star, Smile, ImagePlus, Loader2, Quote } from 'lucide-react';
+import {
+  MessageCircle,
+  Repeat2,
+  Star,
+  Smile,
+  ImagePlus,
+  Loader2,
+  Quote,
+  CornerUpLeft,
+} from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
   pool,
@@ -71,6 +80,30 @@ function getPublishTargetRelays(): string[] {
   return Array.from(
     new Set([...writeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
   );
+}
+
+function getReplyTargetEventId(tags: string[][] | undefined): string | undefined {
+  if (!Array.isArray(tags)) return undefined;
+  const eTags = tags.filter((t) => t[0] === 'e' && t[1]);
+  if (eTags.length > 0) {
+    const replyTag = eTags.find((t) => t[3] === 'reply');
+    if (replyTag) return replyTag[1];
+    return eTags[eTags.length - 1][1];
+  }
+  const upperETags = tags.filter((t) => t[0] === 'E' && t[1]);
+  if (upperETags.length > 0) {
+    return upperETags[upperETags.length - 1][1];
+  }
+  return undefined;
+}
+
+function getReplyTargetPubkey(tags: string[][] | undefined): string | undefined {
+  if (!Array.isArray(tags)) return undefined;
+  const pTags = tags.filter((t) => t[0] === 'p' && t[1]);
+  if (pTags.length > 0) {
+    return pTags[pTags.length - 1][1];
+  }
+  return undefined;
 }
 
 function LinkCard({ url }: { url: string }) {
@@ -484,6 +517,8 @@ function MentionTextRenderer({
 export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reposterProfile, setReposterProfile] = useState<Profile | null>(null);
+  const [replyTargetProfile, setReplyTargetProfile] = useState<Profile | null>(null);
+  const [replyTargetPubkey, setReplyTargetPubkey] = useState<string | null>(null);
   const [replyCount, setReplyCount] = useState<number>(0);
   const [repostCount, setRepostCount] = useState<number>(0);
 
@@ -550,6 +585,9 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
       new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
     );
 
+    setReplyTargetProfile(null);
+    setReplyTargetPubkey(null);
+
     const fetchAuthorProfile = async () => {
       try {
         const events = await pool.querySync(relays, {
@@ -582,6 +620,43 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
           try {
             const parsed = JSON.parse(events[0].content);
             setReposterProfile({
+              name: parsed.name,
+              display_name: parsed.display_name,
+              picture: parsed.picture,
+            });
+          } catch {}
+        }
+      } catch {}
+    };
+
+    const fetchReplyInfo = async () => {
+      const targetEventId = getReplyTargetEventId(post.tags);
+      let targetPk = getReplyTargetPubkey(post.tags) || null;
+
+      try {
+        if (targetEventId) {
+          const parentEvents = await pool.querySync(relays, {
+            ids: [targetEventId],
+            limit: 1,
+          } as any);
+          if (isMounted && parentEvents.length > 0) {
+            targetPk = parentEvents[0].pubkey;
+          }
+        }
+
+        if (!isMounted || !targetPk) return;
+        setReplyTargetPubkey(targetPk);
+
+        const pEvents = await pool.querySync(relays, {
+          kinds: [0],
+          authors: [targetPk],
+          limit: 1,
+        } as any);
+
+        if (isMounted && pEvents.length > 0) {
+          try {
+            const parsed = JSON.parse(pEvents[0].content);
+            setReplyTargetProfile({
               name: parsed.name,
               display_name: parsed.display_name,
               picture: parsed.picture,
@@ -638,12 +713,13 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
 
     fetchAuthorProfile();
     fetchReposterProfile();
+    fetchReplyInfo();
     fetchCounts();
 
     return () => {
       isMounted = false;
     };
-  }, [post.id, post.pubkey, post.repostedBy?.pubkey, activePubkey]);
+  }, [post.id, post.pubkey, post.tags, post.repostedBy?.pubkey, activePubkey]);
 
   useEffect(() => {
     if (!isReplyModalOpen) {
@@ -1171,6 +1247,12 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
       reposterProfile?.name ||
       post.repostedBy.pubkey.slice(0, 8)
     : null;
+  const isReplyPost = Boolean(getReplyTargetEventId(post.tags) || replyTargetPubkey);
+  const replyToLabel = replyTargetProfile
+    ? replyTargetProfile.display_name || replyTargetProfile.name
+    : replyTargetPubkey
+      ? formatPubkey(replyTargetPubkey)
+      : null;
   const clientName = getClientName(post.tags);
 
   const hasMyOnRelay = activePubkey
@@ -1222,6 +1304,15 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
               {formatTime(post.created_at)}
             </span>
           </div>
+
+          {isReplyPost && (
+            <div className="flex items-center gap-1 text-xs text-blue-400/90 mt-0.5 truncate">
+              <CornerUpLeft size={12} strokeWidth={2} className="flex-shrink-0" />
+              <span className="truncate">
+                {replyToLabel ? `${replyToLabel} さんへの返信` : '返信'}
+              </span>
+            </div>
+          )}
 
           <div className="mt-1.5 text-sm">{renderContent(post.content, post.tags)}</div>
 
