@@ -277,9 +277,15 @@ export default function App() {
           isOpen={isProfileOpen}
           pubkey={pubkey}
           auth={auth}
+          mode={mode}
           initialProfile={userProfile}
           onClose={() => setIsProfileOpen(false)}
           onOpenSettings={() => setIsSettingsOpen(true)}
+          onSelectHashtag={(tag) => setSelectedHashtag(tag)}
+          onOpenThread={(targetPost) => {
+            setIsProfileOpen(false);
+            setSelectedThreadPost(targetPost as PostCardPost);
+          }}
           isDark={theme === 'dark'}
         />
 
