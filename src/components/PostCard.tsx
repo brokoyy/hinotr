@@ -39,18 +39,23 @@ export interface PostCardPost extends TimelinePost {
   reactions?: NostrEvent[];
 }
 
-interface PostCardProps {
-  post: PostCardPost;
-  onOpenThread?: (post: PostCardPost) => void;
-  onSelectHashtag?: (tag: string) => void;
-  mode: AppMode;
-  auth?: StoredAuth | null;
-}
-
 interface Profile {
   name?: string;
   display_name?: string;
   picture?: string;
+  about?: string;
+  banner?: string;
+  nip05?: string;
+  website?: string;
+}
+
+interface PostCardProps {
+  post: PostCardPost;
+  onOpenThread?: (post: PostCardPost) => void;
+  onSelectHashtag?: (tag: string) => void;
+  onSelectUser?: (pubkey: string, profile?: Profile | null) => void;
+  mode: AppMode;
+  auth?: StoredAuth | null;
 }
 
 interface OgpData {
@@ -313,6 +318,10 @@ function EmbeddedNoteCard({
               name: data.name,
               display_name: data.display_name,
               picture: data.picture,
+              about: data.about,
+              banner: data.banner,
+              nip05: data.nip05,
+              website: data.website,
             });
           }
         }
@@ -529,7 +538,14 @@ function MentionTextRenderer({
   );
 }
 
-export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: PostCardProps) {
+export function PostCard({
+  post,
+  onOpenThread,
+  onSelectHashtag,
+  onSelectUser,
+  mode,
+  auth,
+}: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reposterProfile, setReposterProfile] = useState<Profile | null>(null);
   const [replyTargetProfile, setReplyTargetProfile] = useState<Profile | null>(null);
@@ -617,6 +633,10 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
               name: parsed.name,
               display_name: parsed.display_name,
               picture: parsed.picture,
+              about: parsed.about,
+              banner: parsed.banner,
+              nip05: parsed.nip05,
+              website: parsed.website,
             });
           } catch {}
         }
@@ -832,6 +852,11 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
     if (!Array.isArray(tags)) return null;
     const clientTag = tags.find((tag) => tag[0] === 'client');
     return clientTag?.[1] || null;
+  };
+
+  const handleUserClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onSelectUser?.(post.pubkey, profile);
   };
 
   const handleReactionClick = async (e: React.MouseEvent) => {
@@ -1344,10 +1369,14 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
           <img
             src={profile.picture}
             alt={displayName}
-            className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+            onClick={handleUserClick}
+            className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
           />
         ) : (
-          <div className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
+          <div
+            onClick={handleUserClick}
+            className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+          >
             {displayName.slice(0, 2).toUpperCase()}
           </div>
         )}
