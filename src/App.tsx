@@ -239,6 +239,7 @@ export default function App() {
           post={selectedThreadPost}
           onClose={() => setSelectedThreadPost(null)}
           onSelectHashtag={(tag) => setSelectedHashtag(tag)}
+          onOpenThread={(targetPost) => setSelectedThreadPost(targetPost as PostCardPost)}
           mode={mode}
           theme={theme}
           auth={auth}
