@@ -64,6 +64,8 @@ const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
 const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 const NOSTR_BEACON_REGEX =
   /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
+const ANY_NOSTR_BEACON_REGEX =
+  /(?:nostr:)?(?:nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/i;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
@@ -72,6 +74,8 @@ function getReplyTargetId(ev: NostrEvent): string | undefined {
   if (eTags.length > 0) {
     const replyTag = eTags.find((t) => t[3] === 'reply');
     if (replyTag) return replyTag[1];
+    const nonMentionTag = eTags.find((t) => t[3] !== 'mention');
+    if (nonMentionTag) return nonMentionTag[1];
     return eTags[eTags.length - 1][1];
   }
   const upperETags = ev.tags.filter((t) => t[0] === 'E' && t[1]);
@@ -87,6 +91,16 @@ function getRootEventId(ev: NostrEvent): string | undefined {
   if (rootTag) return rootTag[1];
   if (eTags.length > 0) return eTags[0][1];
   return undefined;
+}
+
+function hasQuoteReference(ev: NostrEvent): boolean {
+  if (Array.isArray(ev.tags) && ev.tags.some((t) => t[0] === 'q' && t[1])) {
+    return true;
+  }
+  if (Array.isArray(ev.tags) && ev.tags.some((t) => t[0] === 'e' && t[3] === 'mention')) {
+    return true;
+  }
+  return ANY_NOSTR_BEACON_REGEX.test(ev.content || '');
 }
 
 function getClientName(tags: string[][] | undefined): string | null {
@@ -1440,7 +1454,9 @@ export function ThreadModal({
     const name = getDisplayName(ev.pubkey);
     const handle = getHandle(ev.pubkey);
     const targetId = getReplyTargetId(ev);
-    const parentEv = parentEvents.find((pe) => pe.id === targetId);
+    const parentEv = !hasQuoteReference(ev)
+      ? parentEvents.find((pe) => pe.id === targetId)
+      : undefined;
     const replyToName = parentEv ? getDisplayName(parentEv.pubkey) : null;
     const clientName = getClientName(ev.tags);
 
@@ -1450,6 +1466,7 @@ export function ThreadModal({
     const reactionCount =
       myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
     const hasReposted = Boolean(repostedMap[ev.id]);
+    const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
 
     return (
       <div
@@ -1518,7 +1535,7 @@ export function ThreadModal({
                     onClick={() => openComposer('reply', ev)}
                     aria-label="返信"
                     title="返信"
-                    className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                    className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
                   >
                     <MessageCircle size={14} strokeWidth={1.8} />
                   </button>
@@ -1529,7 +1546,7 @@ export function ThreadModal({
                     disabled={repostingId === ev.id}
                     aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
                     title={hasReposted ? 'リポスト済' : 'リポスト'}
-                    className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
+                    className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors ${
                       hasReposted
                         ? 'border-green-500 text-green-500 bg-green-500/10'
                         : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
@@ -1544,8 +1561,8 @@ export function ThreadModal({
                     disabled={reactingId === ev.id}
                     aria-label="リアクション"
                     title="リアクション"
-                    className={`flex items-center justify-center rounded-full border transition-colors ${
-                      myReaction ? 'gap-1.5 px-2.5 py-1' : 'p-2'
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                      hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
                     } ${
                       myReaction
                         ? 'border-red-500 text-red-500 bg-red-500/10'
@@ -1553,12 +1570,12 @@ export function ThreadModal({
                     }`}
                   >
                     {myReaction ? (
-                      <span>{myReaction}</span>
+                      <span className="leading-none">{myReaction}</span>
                     ) : (
                       <Star size={14} strokeWidth={1.8} />
                     )}
                     {reactionCount > 0 && (
-                      <span className="text-xs font-bold">{reactionCount}</span>
+                      <span className="text-xs font-bold leading-none">{reactionCount}</span>
                     )}
                   </button>
                 </div>
