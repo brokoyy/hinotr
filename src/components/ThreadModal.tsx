@@ -59,6 +59,7 @@ interface MentionUser {
 type ComposerMode = 'reply' | 'quote' | null;
 
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
+const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
 const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 const NOSTR_BEACON_REGEX =
@@ -580,15 +581,52 @@ function ThreadRichContent({
       return <ThreadLinkCard key={`url-${lineIndex}`} url={trimmed} />;
     }
 
+    const parts = line.split(INLINE_IMAGE_REGEX);
+    const hasInlineImage = parts.some((part) => IMAGE_URL_REGEX.test(part.trim()));
+
+    if (!hasInlineImage) {
+      return (
+        <p
+          key={`line-${lineIndex}`}
+          className={`whitespace-pre-wrap break-words min-w-0 ${
+            isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+          }`}
+        >
+          <ThreadMentionText text={line} tags={tags} onSelectHashtag={onSelectHashtag} />
+        </p>
+      );
+    }
+
     return (
-      <p
-        key={`line-${lineIndex}`}
-        className={`whitespace-pre-wrap break-words min-w-0 ${
-          isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
-        }`}
-      >
-        <ThreadMentionText text={line} tags={tags} onSelectHashtag={onSelectHashtag} />
-      </p>
+      <div key={`line-mixed-${lineIndex}`} className="min-w-0 space-y-1">
+        {parts.map((part, partIndex) => {
+          if (!part) return null;
+          const trimmedPart = part.trim();
+          if (IMAGE_URL_REGEX.test(trimmedPart)) {
+            return (
+              <img
+                key={`inline-img-${lineIndex}-${partIndex}`}
+                src={trimmedPart}
+                alt="media"
+                onClick={(e) => e.stopPropagation()}
+                className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
+                onError={(e) => (e.currentTarget.style.display = 'none')}
+              />
+            );
+          }
+          if (!trimmedPart) return null;
+          return (
+            <p
+              key={`inline-txt-${lineIndex}-${partIndex}`}
+              className={`whitespace-pre-wrap break-words min-w-0 ${
+                isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+              }`}
+            >
+              <ThreadMentionText text={part} tags={tags} onSelectHashtag={onSelectHashtag} />
+            </p>
+          );
+        })}
+      </div>
     );
   };
 
