@@ -5,6 +5,7 @@ import {
   Settings,
   SquarePen,
   ArrowLeft,
+  ArrowUp,
   ExternalLink,
   Copy,
   Check,
@@ -73,6 +74,7 @@ interface Kind0Metadata {
 type ComposerMode = 'reply' | 'quote' | null;
 
 const POST_FETCH_LIMIT = 178;
+const SCROLL_TOP_THRESHOLD = 120;
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
@@ -220,6 +222,9 @@ export function ProfileModal({
 }: ProfileModalProps) {
   const { closeFromUi } = useBackButton(Boolean(isOpen && pubkey), onClose);
 
+  const modalScrollRef = useRef<HTMLDivElement>(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
   const [metadata, setMetadata] = useState<Kind0Metadata | null>(initialProfile ?? null);
   const [rawContentObj, setRawContentObj] = useState<Record<string, any>>({});
   const [loadingProfile, setLoadingProfile] = useState(false);
@@ -316,7 +321,13 @@ export function ProfileModal({
   useEffect(() => {
     if (!isOpen || !pubkey) {
       setIsEditing(false);
+      setShowScrollTop(false);
       return;
+    }
+
+    setShowScrollTop(false);
+    if (modalScrollRef.current) {
+      modalScrollRef.current.scrollTop = 0;
     }
 
     let isMounted = true;
@@ -434,6 +445,15 @@ export function ProfileModal({
       isMounted = false;
     };
   }, [isOpen, pubkey, auth?.pubkey]);
+
+  const handleModalScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const scrollTop = e.currentTarget.scrollTop || 0;
+    setShowScrollTop(!isEditing && scrollTop > SCROLL_TOP_THRESHOLD);
+  };
+
+  const handleScrollToTop = () => {
+    modalScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const handleLoadMorePosts = async () => {
     if (!pubkey || isLoadingMore || oldestPostCreatedAt === null) return;
@@ -575,6 +595,7 @@ export function ProfileModal({
       nip05: metadata?.nip05 ?? '',
       website: metadata?.website ?? '',
     });
+    setShowScrollTop(false);
     setIsEditing(true);
   };
 
@@ -989,6 +1010,8 @@ export function ProfileModal({
 
   return (
     <div
+      ref={modalScrollRef}
+      onScroll={handleModalScroll}
       className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
         isDark ? 'bg-black/95 text-white' : 'bg-white text-slate-900'
       }`}
@@ -1332,6 +1355,18 @@ export function ProfileModal({
           </div>
         )}
       </div>
+
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={handleScrollToTop}
+          aria-label="一番上へ戻る"
+          title="一番上へ戻る"
+          className="fixed bottom-6 right-6 w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105 z-40"
+        >
+          <ArrowUp size={22} strokeWidth={2.4} />
+        </button>
+      )}
 
       {repostTargetEvent && (
         <div
