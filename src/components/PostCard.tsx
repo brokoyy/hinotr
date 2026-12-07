@@ -73,6 +73,8 @@ const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
 const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 const NOSTR_BEACON_REGEX =
   /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
+const ANY_NOSTR_BEACON_REGEX =
+  /(?:nostr:)?(?:nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/i;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
@@ -89,6 +91,8 @@ function getReplyTargetEventId(tags: string[][] | undefined): string | undefined
   if (eTags.length > 0) {
     const replyTag = eTags.find((t) => t[3] === 'reply');
     if (replyTag) return replyTag[1];
+    const nonMentionTag = eTags.find((t) => t[3] !== 'mention');
+    if (nonMentionTag) return nonMentionTag[1];
     return eTags[eTags.length - 1][1];
   }
   const upperETags = tags.filter((t) => t[0] === 'E' && t[1]);
@@ -105,6 +109,16 @@ function getReplyTargetPubkey(tags: string[][] | undefined): string | undefined 
     return pTags[pTags.length - 1][1];
   }
   return undefined;
+}
+
+function hasQuoteReference(post: TimelinePost): boolean {
+  if (Array.isArray(post.tags) && post.tags.some((t) => t[0] === 'q' && t[1])) {
+    return true;
+  }
+  if (Array.isArray(post.tags) && post.tags.some((t) => t[0] === 'e' && t[3] === 'mention')) {
+    return true;
+  }
+  return ANY_NOSTR_BEACON_REGEX.test(post.content || '');
 }
 
 function LinkCard({ url }: { url: string }) {
@@ -631,6 +645,8 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
     };
 
     const fetchReplyInfo = async () => {
+      if (hasQuoteReference(post)) return;
+
       const targetEventId = getReplyTargetEventId(post.tags);
       let targetPk = getReplyTargetPubkey(post.tags) || null;
 
@@ -720,7 +736,7 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
     return () => {
       isMounted = false;
     };
-  }, [post.id, post.pubkey, post.tags, post.repostedBy?.pubkey, activePubkey]);
+  }, [post, post.id, post.pubkey, post.tags, post.repostedBy?.pubkey, activePubkey]);
 
   useEffect(() => {
     if (!isReplyModalOpen) {
@@ -1283,7 +1299,9 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
       reposterProfile?.name ||
       post.repostedBy.pubkey.slice(0, 8)
     : null;
-  const isReplyPost = Boolean(getReplyTargetEventId(post.tags) || replyTargetPubkey);
+  const isQuote = hasQuoteReference(post);
+  const isReplyPost =
+    !isQuote && Boolean(getReplyTargetEventId(post.tags) || replyTargetPubkey);
   const replyToLabel = replyTargetProfile
     ? replyTargetProfile.display_name || replyTargetProfile.name
     : replyTargetPubkey
@@ -1298,6 +1316,10 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
     myReaction && !hasMyOnRelay
       ? fetchedExtraReactions.length + 1
       : fetchedExtraReactions.length;
+
+  const hasReplyCount = replyCount > 0;
+  const hasRepostCount = repostCount > 0;
+  const hasReactionBadge = Boolean(myReaction) || finalDisplayCount > 0;
 
   const handleCardClick = () => {
     const selection = window.getSelection?.();
@@ -1366,10 +1388,12 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
                   }}
                   aria-label="返信"
                   title="返信"
-                  className="flex items-center gap-1.5 p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                  className={`flex items-center justify-center h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors ${
+                    hasReplyCount ? 'gap-1.5 px-2.5' : 'w-8'
+                  }`}
                 >
                   <MessageCircle size={14} strokeWidth={1.8} />
-                  {replyCount > 0 && <span className="text-xs font-bold">{replyCount}</span>}
+                  {hasReplyCount && <span className="text-xs font-bold leading-none">{replyCount}</span>}
                 </button>
 
                 <button
@@ -1381,14 +1405,18 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
                   disabled={isReposting}
                   aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
                   title={hasReposted ? 'リポスト済' : 'リポスト'}
-                  className={`flex items-center gap-1.5 p-2 rounded-full border transition-colors ${
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                    hasRepostCount ? 'gap-1.5 px-2.5' : 'w-8'
+                  } ${
                     hasReposted
                       ? 'border-green-500 text-green-500 bg-green-500/10'
                       : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
                   }`}
                 >
                   <Repeat2 size={14} strokeWidth={1.8} />
-                  {repostCount > 0 && <span className="text-xs font-bold">{repostCount}</span>}
+                  {hasRepostCount && (
+                    <span className="text-xs font-bold leading-none">{repostCount}</span>
+                  )}
                 </button>
 
                 <button
@@ -1397,8 +1425,8 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
                   disabled={isReacting}
                   aria-label="リアクション"
                   title="リアクション"
-                  className={`flex items-center justify-center rounded-full border transition-colors ${
-                    myReaction ? 'gap-1.5 px-2.5 py-1' : 'p-2'
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                    hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
                   } ${
                     myReaction
                       ? 'border-red-500 text-red-500 bg-red-500/10'
@@ -1406,12 +1434,12 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
                   }`}
                 >
                   {myReaction ? (
-                    <span>{myReaction}</span>
+                    <span className="leading-none">{myReaction}</span>
                   ) : (
                     <Star size={14} strokeWidth={1.8} />
                   )}
                   {finalDisplayCount > 0 && (
-                    <span className="text-xs font-bold">{finalDisplayCount}</span>
+                    <span className="text-xs font-bold leading-none">{finalDisplayCount}</span>
                   )}
                 </button>
               </div>
