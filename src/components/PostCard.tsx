@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { MessageCircle, Repeat2, Star } from 'lucide-react';
+import { MessageCircle, Repeat2, Star, Heart, Smile, ImagePlus, Loader2 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
   pool,
@@ -1411,44 +1411,49 @@ export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: Po
                 )}
               </div>
 
-              <div className="flex items-center justify-between mt-3">
-                <div className="flex items-center gap-1 relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowEmojiPicker((prev) => !prev)}
-                    className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition"
-                    title="絵文字を挿入"
-                  >
-                    🙂
-                  </button>
+              <div className="flex items-center gap-1 relative">
+  <button
+    type="button"
+    onClick={() => setShowEmojiPicker((prev) => !prev)}
+    className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition flex items-center justify-center"
+    title="絵文字を挿入"
+    aria-label="絵文字を挿入"
+  >
+    <Smile size={18} strokeWidth={1.8} />
+  </button>
 
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={isUploading}
-                    className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition disabled:opacity-50"
-                    title="画像・動画を添付"
-                  >
-                    {isUploading ? '⏳' : '🖼️'}
-                  </button>
+  <button
+    type="button"
+    onClick={() => fileInputRef.current?.click()}
+    disabled={isUploading}
+    className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition disabled:opacity-50 flex items-center justify-center"
+    title="画像・動画を添付"
+    aria-label="画像・動画を添付"
+  >
+    {isUploading ? (
+      <Loader2 size={18} strokeWidth={1.8} className="animate-spin" />
+    ) : (
+      <ImagePlus size={18} strokeWidth={1.8} />
+    )}
+  </button>
 
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    onChange={handleImageUpload}
-                    accept="image/*,video/*"
-                    className="hidden"
-                  />
+  <input
+    type="file"
+    ref={fileInputRef}
+    onChange={handleImageUpload}
+    accept="image/*,video/*"
+    className="hidden"
+  />
 
-                  {showEmojiPicker && (
-                    <EmojiPicker
-                      theme="dark"
-                      pubkey={activePubkey}
-                      onSelect={handleSelectEmoji}
-                      onClose={() => setShowEmojiPicker(false)}
-                    />
-                  )}
-                </div>
+  {showEmojiPicker && (
+    <EmojiPicker
+      theme="dark"
+      pubkey={activePubkey}
+      onSelect={handleSelectEmoji}
+      onClose={() => setShowEmojiPicker(false)}
+    />
+  )}
+</div>
 
                 <div className="flex items-center gap-2">
                   <button
