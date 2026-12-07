@@ -1,6 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
-import { Settings, SquarePen, X, ExternalLink, Copy, Check } from 'lucide-react';
+import type { Event as NostrEvent } from 'nostr-tools';
+import {
+  Settings,
+  SquarePen,
+  ArrowLeft,
+  ExternalLink,
+  Copy,
+  Check,
+  MessageCircle,
+  Repeat2,
+  Star,
+  Quote,
+  Smile,
+  ImagePlus,
+  Loader2,
+} from 'lucide-react';
+import type { AppMode } from '../types/nostr';
 import {
   pool,
   DEFAULT_RELAYS,
@@ -8,14 +24,23 @@ import {
   getWriteRelays,
   normalizeRelayUrl,
   signNostrEvent,
+  buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
 import { useBackButton } from '../hooks/useBackButton';
+import { EmojiPicker } from './EmojiPicker';
+import { HashtagClickableText } from './HashtagModal';
+import {
+  loadMediaCompressionSettings,
+  compressImageFile,
+  compressVideoFile,
+} from '../lib/mediaCompression';
 
 interface ProfileModalProps {
   isOpen: boolean;
   pubkey: string | null;
   auth?: StoredAuth | null;
+  mode?: AppMode;
   initialProfile?: {
     name?: string;
     display_name?: string;
@@ -27,6 +52,8 @@ interface ProfileModalProps {
   } | null;
   onClose: () => void;
   onOpenSettings: () => void;
+  onSelectHashtag?: (tag: string) => void;
+  onOpenThread?: (post: NostrEvent) => void;
   isDark?: boolean;
 }
 
@@ -40,21 +67,172 @@ interface Kind0Metadata {
   website?: string;
 }
 
+type ComposerMode = 'reply' | 'quote' | null;
+
+const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
+const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
+const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
+const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
+const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+
+function getPublishTargetRelays(): string[] {
+  const writeRelays = getWriteRelays();
+  return Array.from(
+    new Set([...writeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
+
+function ProfilePostBody({
+  content,
+  tags,
+  onSelectHashtag,
+}: {
+  content: string;
+  tags: string[][];
+  onSelectHashtag?: (tag: string) => void;
+}) {
+  const lines = content.split(/\r?\n/);
+
+  return (
+    <div className="min-w-0 max-w-full overflow-hidden space-y-1">
+      {lines.map((line, lineIndex) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <div key={`br-${lineIndex}`} className="h-2.5" />;
+        }
+
+        if (IMAGE_URL_REGEX.test(trimmed)) {
+          return (
+            <img
+              key={`img-${lineIndex}`}
+              src={trimmed}
+              alt="media"
+              onClick={(e) => e.stopPropagation()}
+              className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
+              onError={(e) => (e.currentTarget.style.display = 'none')}
+            />
+          );
+        }
+
+        if (VIDEO_URL_REGEX.test(trimmed)) {
+          return (
+            <video
+              key={`vid-${lineIndex}`}
+              src={trimmed}
+              controls
+              onClick={(e) => e.stopPropagation()}
+              className="my-2 rounded-lg max-h-96 max-w-full w-full block"
+            />
+          );
+        }
+
+        if (GENERAL_URL_REGEX.test(trimmed)) {
+          return (
+            <a
+              key={`url-${lineIndex}`}
+              href={trimmed}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="block text-xs text-blue-400 underline truncate my-1"
+            >
+              {trimmed}
+            </a>
+          );
+        }
+
+        const parts = line.split(INLINE_IMAGE_REGEX);
+        const hasInlineImage = parts.some((part) => IMAGE_URL_REGEX.test(part.trim()));
+
+        if (!hasInlineImage) {
+          return (
+            <p
+              key={`line-${lineIndex}`}
+              className="text-sm leading-relaxed whitespace-pre-wrap break-words min-w-0"
+            >
+              <HashtagClickableText
+                text={line}
+                tags={tags}
+                onSelectHashtag={onSelectHashtag}
+              />
+            </p>
+          );
+        }
+
+        return (
+          <div key={`line-mixed-${lineIndex}`} className="min-w-0 space-y-1">
+            {parts.map((part, partIndex) => {
+              if (!part) return null;
+              const trimmedPart = part.trim();
+              if (IMAGE_URL_REGEX.test(trimmedPart)) {
+                return (
+                  <img
+                    key={`inline-img-${lineIndex}-${partIndex}`}
+                    src={trimmedPart}
+                    alt="media"
+                    onClick={(e) => e.stopPropagation()}
+                    className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
+                    onError={(e) => (e.currentTarget.style.display = 'none')}
+                  />
+                );
+              }
+              if (!trimmedPart) return null;
+              return (
+                <p
+                  key={`inline-txt-${lineIndex}-${partIndex}`}
+                  className="text-sm leading-relaxed whitespace-pre-wrap break-words min-w-0"
+                >
+                  <HashtagClickableText
+                    text={part}
+                    tags={tags}
+                    onSelectHashtag={onSelectHashtag}
+                  />
+                </p>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ProfileModal({
   isOpen,
   pubkey,
   auth,
+  mode = 'PHANTOM',
   initialProfile,
   onClose,
   onOpenSettings,
+  onSelectHashtag,
+  onOpenThread,
   isDark = true,
 }: ProfileModalProps) {
   const { closeFromUi } = useBackButton(Boolean(isOpen && pubkey), onClose);
 
   const [metadata, setMetadata] = useState<Kind0Metadata | null>(initialProfile ?? null);
   const [rawContentObj, setRawContentObj] = useState<Record<string, any>>({});
-  const [loading, setLoading] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const [myPosts, setMyPosts] = useState<NostrEvent[]>([]);
+  const [loadingPosts, setLoadingPosts] = useState(false);
+  const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
+  const [myReactionsMap, setMyReactionsMap] = useState<Record<string, string>>({});
+  const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
+  const [reactingId, setReactingId] = useState<string | null>(null);
+  const [repostingId, setRepostingId] = useState<string | null>(null);
+
+  const [repostTargetEvent, setRepostTargetEvent] = useState<NostrEvent | null>(null);
+  const [composerMode, setComposerMode] = useState<ComposerMode>(null);
+  const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
+  const [composerContent, setComposerContent] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -75,7 +253,8 @@ export function ProfileModal({
     }
 
     let isMounted = true;
-    setLoading(true);
+    setLoadingProfile(true);
+    setLoadingPosts(true);
     if (initialProfile) {
       setMetadata(initialProfile);
     }
@@ -84,42 +263,111 @@ export function ProfileModal({
       new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
     );
 
-    pool
-      .querySync(relays, {
-        kinds: [0],
-        authors: [pubkey],
-        limit: 5,
-      } as any)
-      .then((events) => {
-        if (!isMounted || events.length === 0) return;
-        const latest = events.sort((a, b) => b.created_at - a.created_at)[0];
-        try {
-          const parsed = JSON.parse(latest.content);
-          setRawContentObj(parsed);
-          setMetadata({
-            name: parsed.name,
-            display_name: parsed.display_name,
-            about: parsed.about,
-            picture: parsed.picture,
-            banner: parsed.banner,
-            nip05: parsed.nip05,
-            website: parsed.website,
-          });
-        } catch (e) {
-          console.error('Kind 0 JSONパース失敗:', e);
+    const fetchProfileAndPosts = async () => {
+      try {
+        const [profileEvents, authoredEvents] = await Promise.all([
+          pool.querySync(relays, {
+            kinds: [0],
+            authors: [pubkey],
+            limit: 5,
+          } as any),
+          pool.querySync(relays, {
+            kinds: [1, 1111],
+            authors: [pubkey],
+            limit: 50,
+          } as any),
+        ]);
+
+        if (!isMounted) return;
+
+        if (profileEvents.length > 0) {
+          const latest = profileEvents.sort((a, b) => b.created_at - a.created_at)[0];
+          try {
+            const parsed = JSON.parse(latest.content);
+            setRawContentObj(parsed);
+            setMetadata({
+              name: parsed.name,
+              display_name: parsed.display_name,
+              about: parsed.about,
+              picture: parsed.picture,
+              banner: parsed.banner,
+              nip05: parsed.nip05,
+              website: parsed.website,
+            });
+          } catch (e) {
+            console.error('Kind 0 JSONパース失敗:', e);
+          }
         }
-      })
-      .catch((e) => {
-        console.error('Kind 0 取得失敗:', e);
-      })
-      .finally(() => {
-        if (isMounted) setLoading(false);
-      });
+
+        const uniquePostsMap = new Map<string, NostrEvent>();
+        for (const ev of authoredEvents) {
+          if (ev?.id && !uniquePostsMap.has(ev.id)) {
+            uniquePostsMap.set(ev.id, ev);
+          }
+        }
+        const sortedPosts = Array.from(uniquePostsMap.values()).sort(
+          (a, b) => b.created_at - a.created_at
+        );
+        setMyPosts(sortedPosts);
+        setLoadingPosts(false);
+
+        const postIds = sortedPosts.map((p) => p.id);
+        if (postIds.length > 0) {
+          const fetchedReactions = await pool.querySync(relays, {
+            '#e': postIds,
+            kinds: [7],
+            limit: 200,
+          } as any);
+
+          if (!isMounted) return;
+
+          const rxMap: Record<string, NostrEvent[]> = {};
+          const initialMine: Record<string, string> = {};
+
+          for (const id of postIds) {
+            rxMap[id] = [];
+            try {
+              const saved = localStorage.getItem(`hinotr_reaction_${id}`);
+              if (saved) initialMine[id] = saved;
+            } catch {}
+          }
+
+          for (const r of fetchedReactions) {
+            const eTags = r.tags?.filter((t) => t[0] === 'e' && t[1]) || [];
+            const targetId = eTags.length > 0 ? eTags[eTags.length - 1][1] : undefined;
+            if (targetId && rxMap[targetId]) {
+              if (!rxMap[targetId].some((ex) => ex.id === r.id)) {
+                rxMap[targetId].push(r);
+              }
+              if (auth?.pubkey && r.pubkey === auth.pubkey) {
+                const emoji = '🎸🎤';
+                initialMine[targetId] = emoji;
+                try {
+                  localStorage.setItem(`hinotr_reaction_${targetId}`, emoji);
+                } catch {}
+              }
+            }
+          }
+
+          setReactionsByPost(rxMap);
+          setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+        }
+      } catch (e) {
+        console.error('プロフィール・投稿取得失敗:', e);
+      } finally {
+        if (isMounted) {
+          setLoadingProfile(false);
+          setLoadingPosts(false);
+        }
+      }
+    };
+
+    fetchProfileAndPosts();
 
     return () => {
       isMounted = false;
     };
-  }, [isOpen, pubkey]);
+  }, [isOpen, pubkey, auth?.pubkey]);
 
   if (!isOpen || !pubkey) return null;
 
@@ -135,6 +383,15 @@ export function ProfileModal({
   const handle = metadata?.name
     ? `@${metadata.name}`
     : `@${npub.slice(0, 10)}...${npub.slice(-4)}`;
+
+  const formatTime = (ts: number) => {
+    const d = new Date(ts * 1000);
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(
+      d.getDate()
+    ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+      d.getMinutes()
+    ).padStart(2, '0')}`;
+  };
 
   const handleCopyNpub = async () => {
     try {
@@ -186,10 +443,7 @@ export function ProfileModal({
         throw new Error('プロフィールイベントの署名に失敗しました。');
       }
 
-      const publishRelays = Array.from(
-        new Set([...getWriteRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
-      );
-      await Promise.allSettled(pool.publish(publishRelays, signedEvent as any));
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
 
       setRawContentObj(nextContentObj);
       setMetadata({
@@ -210,40 +464,396 @@ export function ProfileModal({
     }
   };
 
-  return (
-    <div
-      onClick={closeFromUi}
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-md rounded-2xl border overflow-hidden shadow-2xl my-auto max-h-[90vh] overflow-y-auto ${
+  const handleReactionClick = async (targetEv: NostrEvent) => {
+    if (mode === 'HINOTORI' || reactingId === targetEv.id) return;
+
+    const nextEmoji = '🎸🎤';
+    const prevReaction = myReactionsMap[targetEv.id];
+
+    setReactingId(targetEv.id);
+    setMyReactionsMap((prev) => ({ ...prev, [targetEv.id]: nextEmoji }));
+    try {
+      localStorage.setItem(`hinotr_reaction_${targetEv.id}`, nextEmoji);
+    } catch {}
+
+    try {
+      const template = {
+        kind: 7,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', targetEv.id],
+          ['p', targetEv.pubkey],
+          buildClientTag(),
+        ],
+        content: nextEmoji,
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リアクションイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setReactionsByPost((prev) => ({
+        ...prev,
+        [targetEv.id]: [...(prev[targetEv.id] || []), signedEvent],
+      }));
+    } catch (e) {
+      console.error('リアクション失敗:', e);
+      setMyReactionsMap((prev) => {
+        const copy = { ...prev };
+        if (prevReaction) {
+          copy[targetEv.id] = prevReaction;
+        } else {
+          delete copy[targetEv.id];
+        }
+        return copy;
+      });
+      try {
+        if (prevReaction) {
+          localStorage.setItem(`hinotr_reaction_${targetEv.id}`, prevReaction);
+        } else {
+          localStorage.removeItem(`hinotr_reaction_${targetEv.id}`);
+        }
+      } catch {}
+      alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setReactingId(null);
+    }
+  };
+
+  const executeDirectRepost = async (targetEv: NostrEvent) => {
+    if (mode === 'HINOTORI' || repostingId === targetEv.id) return;
+
+    setRepostingId(targetEv.id);
+    try {
+      const template = {
+        kind: 6,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', targetEv.id],
+          ['p', targetEv.pubkey],
+          buildClientTag(),
+        ],
+        content: JSON.stringify(targetEv),
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リポストイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setRepostedMap((prev) => ({ ...prev, [targetEv.id]: true }));
+    } catch (e) {
+      console.error('リポスト失敗:', e);
+      alert('リポストに失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setRepostingId(null);
+    }
+  };
+
+  const openComposer = (nextMode: Exclude<ComposerMode, null>, targetEv: NostrEvent) => {
+    setComposerMode(nextMode);
+    setComposerTargetEvent(targetEv);
+    setComposerContent('');
+    setShowEmojiPicker(false);
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 0);
+  };
+
+  const closeComposer = () => {
+    if (isSubmitting || isUploading) return;
+    setComposerMode(null);
+    setComposerTargetEvent(null);
+    setComposerContent('');
+    setShowEmojiPicker(false);
+  };
+
+  const handleSelectEmoji = (emoji: string) => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      setComposerContent((prev) => prev + emoji);
+      return;
+    }
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const next = composerContent.substring(0, start) + emoji + composerContent.substring(end);
+    setComposerContent(next);
+    setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start + emoji.length, start + emoji.length);
+    }, 0);
+  };
+
+  const uploadFile = async (file: File) => {
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return;
+    setIsUploading(true);
+    try {
+      const settings = loadMediaCompressionSettings();
+      const processedFile = file.type.startsWith('image/')
+        ? await compressImageFile(file, settings.compressImage)
+        : file.type.startsWith('video/')
+          ? await compressVideoFile(file, settings.compressVideo)
+          : file;
+
+      const uploadUrl = 'https://nostr.build/api/v2/nip96/upload';
+      const authEventTemplate = {
+        kind: 27235,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['u', uploadUrl],
+          ['method', 'POST'],
+        ],
+        content: '',
+      };
+
+      const signedAuthEvent = await signNostrEvent(authEventTemplate, auth);
+      if (!signedAuthEvent) {
+        throw new Error('認証イベントの署名に失敗しました。');
+      }
+
+      const authHeader = `Nostr ${btoa(JSON.stringify(signedAuthEvent))}`;
+      const formData = new FormData();
+      formData.append('file', processedFile);
+
+      const response = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: { Authorization: authHeader },
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`アップロード失敗 (${response.status}): ${errText}`);
+      }
+
+      const data = await response.json();
+      const mediaUrl =
+        data.data?.[0]?.url ||
+        data.data?.url ||
+        data.url ||
+        data.file?.url ||
+        data.nip94_event?.tags?.find((t: string[]) => t[0] === 'url')?.[1];
+
+      if (mediaUrl) {
+        setComposerContent((prev) => {
+          const trimmed = prev.trim();
+          return trimmed ? `${trimmed}\n${mediaUrl}` : mediaUrl;
+        });
+      }
+    } catch (err) {
+      console.error('メディアアップロードエラー:', err);
+      alert('ファイルのアップロードに失敗しました。');
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleComposerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      mode === 'HINOTORI' ||
+      !composerMode ||
+      !composerTargetEvent ||
+      isSubmitting ||
+      !composerContent.trim()
+    ) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const tags: string[][] = [buildClientTag()];
+      let finalContent = composerContent;
+
+      if (composerMode === 'reply') {
+        tags.push(['e', composerTargetEvent.id, '', 'reply']);
+        tags.push(['p', composerTargetEvent.pubkey]);
+      } else if (composerMode === 'quote') {
+        tags.push(['q', composerTargetEvent.id]);
+        tags.push(['p', composerTargetEvent.pubkey]);
+        const noteId = nip19.noteEncode(composerTargetEvent.id);
+        const beacon = `nostr:${noteId}`;
+        if (!finalContent.includes(noteId)) {
+          finalContent = `${finalContent.trim()}\n${beacon}`;
+        }
+      }
+
+      const template = {
+        kind: 1,
+        created_at: Math.floor(Date.now() / 1000),
+        tags,
+        content: finalContent,
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('イベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      if (composerMode === 'quote') {
+        setRepostedMap((prev) => ({ ...prev, [composerTargetEvent.id]: true }));
+      }
+      closeComposer();
+    } catch (err) {
+      console.error('送信失敗:', err);
+      alert('送信に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const renderMyPostItem = (ev: NostrEvent) => {
+    const evReactions = reactionsByPost[ev.id] || [];
+    const myReaction = myReactionsMap[ev.id];
+    const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
+    const reactionCount =
+      myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
+    const hasReposted = Boolean(repostedMap[ev.id]);
+    const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
+
+    return (
+      <article
+        key={ev.id}
+        onClick={() => {
+          const selection = window.getSelection?.();
+          if (selection && selection.toString().trim().length > 0) return;
+          onOpenThread?.(ev);
+        }}
+        className={`p-4 border-b transition-colors cursor-pointer min-w-0 ${
           isDark
-            ? 'bg-slate-900 border-white/10 text-white'
-            : 'bg-white border-slate-200 text-slate-900'
+            ? 'border-slate-800/80 hover:bg-white/[0.04]'
+            : 'border-slate-200/80 hover:bg-slate-50/70'
         }`}
       >
-        {/* 上部バー：左に閉じる、右上に「プロフィール編集」＆「設定」 */}
-        <div
-          className={`sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-3 border-b backdrop-blur-md ${
-            isDark
-              ? 'bg-slate-900/95 border-slate-800'
-              : 'bg-white/95 border-slate-200'
+        <div className="flex items-start gap-3 min-w-0">
+          {metadata?.picture ? (
+            <img
+              src={metadata.picture}
+              alt={displayName}
+              className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+            />
+          ) : (
+            <div className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
+              {displayName.slice(0, 2).toUpperCase()}
+            </div>
+          )}
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 truncate">
+                <span className="font-bold text-sm truncate">{displayName}</span>
+                <span className="text-xs opacity-60 truncate">{handle}</span>
+              </div>
+              <span className="text-xs opacity-50 flex-shrink-0">
+                {formatTime(ev.created_at)}
+              </span>
+            </div>
+
+            <div className="mt-1.5">
+              <ProfilePostBody
+                content={ev.content}
+                tags={ev.tags}
+                onSelectHashtag={onSelectHashtag}
+              />
+            </div>
+
+            {mode === 'PHANTOM' && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex items-center gap-3 mt-3 text-xs opacity-80"
+              >
+                <button
+                  type="button"
+                  onClick={() => openComposer('reply', ev)}
+                  aria-label="返信"
+                  title="返信"
+                  className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                >
+                  <MessageCircle size={14} strokeWidth={1.8} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRepostTargetEvent(ev)}
+                  disabled={repostingId === ev.id}
+                  aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+                  title={hasReposted ? 'リポスト済' : 'リポスト'}
+                  className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors ${
+                    hasReposted
+                      ? 'border-green-500 text-green-500 bg-green-500/10'
+                      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                  }`}
+                >
+                  <Repeat2 size={14} strokeWidth={1.8} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleReactionClick(ev)}
+                  disabled={reactingId === ev.id}
+                  aria-label="リアクション"
+                  title="リアクション"
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                    hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
+                  } ${
+                    myReaction
+                      ? 'border-red-500 text-red-500 bg-red-500/10'
+                      : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                  }`}
+                >
+                  {myReaction ? (
+                    <span className="leading-none">{myReaction}</span>
+                  ) : (
+                    <Star size={14} strokeWidth={1.8} />
+                  )}
+                  {reactionCount > 0 && (
+                    <span className="text-xs font-bold leading-none">{reactionCount}</span>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <div
+      className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
+        isDark ? 'bg-black/95 text-white' : 'bg-white text-slate-900'
+      }`}
+    >
+      <div
+        className={`w-full max-w-xl min-h-screen flex flex-col border-x ${
+          isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
         }`}
+      >
+        {/* スレッドと同じ全面ヘッダー：左に戻る、右上に「プロフィール編集」＆「設定」 */}
+        <div
+          className={`sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b backdrop-blur-md ${
+            isDark
+              ? 'bg-slate-950/90 border-slate-800 text-white'
+              : 'bg-white/90 border-slate-200 text-slate-900'
+          }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={closeFromUi}
-              aria-label="閉じる"
-              className={`p-1.5 rounded-full transition flex-shrink-0 ${
-                isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
-              }`}
+              aria-label="戻る"
+              title="戻る"
+              className="p-1.5 rounded-full hover:bg-slate-800/40 transition flex items-center justify-center flex-shrink-0"
             >
-              <X size={18} strokeWidth={2} />
+              <ArrowLeft size={18} strokeWidth={2} />
             </button>
-            <h2 className="text-sm font-bold truncate">
-              {isEditing ? 'プロフィールを編集' : 'プロフィール'}
+            <h2 className="text-base font-bold tracking-wide truncate">
+              {isEditing ? 'プロフィール編集' : displayName}
             </h2>
           </div>
 
@@ -252,11 +862,7 @@ export function ProfileModal({
               <button
                 type="button"
                 onClick={startEditing}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
-                  isDark
-                    ? 'border-slate-700 hover:border-slate-500 hover:bg-slate-800'
-                    : 'border-slate-300 hover:border-slate-400 hover:bg-slate-100'
-                }`}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-slate-700 hover:border-slate-500 transition"
               >
                 <SquarePen size={14} strokeWidth={1.8} />
                 <span>プロフィール編集</span>
@@ -271,11 +877,7 @@ export function ProfileModal({
               }}
               aria-label="設定"
               title="設定"
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
-                isDark
-                  ? 'border-slate-700 hover:border-slate-500 hover:bg-slate-800'
-                  : 'border-slate-300 hover:border-slate-400 hover:bg-slate-100'
-              }`}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-slate-700 hover:border-slate-500 transition"
             >
               <Settings size={14} strokeWidth={1.8} />
               <span>設定</span>
@@ -293,7 +895,7 @@ export function ProfileModal({
                 onChange={(e) => setEditForm({ ...editForm, display_name: e.target.value })}
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-800 border-white/10 text-white'
+                    ? 'bg-slate-900 border-slate-700 text-white'
                     : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               />
@@ -307,7 +909,7 @@ export function ProfileModal({
                 onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-800 border-white/10 text-white'
+                    ? 'bg-slate-900 border-slate-700 text-white'
                     : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               />
@@ -321,7 +923,7 @@ export function ProfileModal({
                 onChange={(e) => setEditForm({ ...editForm, about: e.target.value })}
                 className={`w-full px-3 py-2 rounded-xl border resize-none ${
                   isDark
-                    ? 'bg-slate-800 border-white/10 text-white'
+                    ? 'bg-slate-900 border-slate-700 text-white'
                     : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               />
@@ -336,7 +938,7 @@ export function ProfileModal({
                 placeholder="https://..."
                 className={`w-full px-3 py-2 rounded-xl border font-mono ${
                   isDark
-                    ? 'bg-slate-800 border-white/10 text-white'
+                    ? 'bg-slate-900 border-slate-700 text-white'
                     : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               />
@@ -351,7 +953,7 @@ export function ProfileModal({
                 placeholder="https://..."
                 className={`w-full px-3 py-2 rounded-xl border font-mono ${
                   isDark
-                    ? 'bg-slate-800 border-white/10 text-white'
+                    ? 'bg-slate-900 border-slate-700 text-white'
                     : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               />
@@ -366,7 +968,7 @@ export function ProfileModal({
                 placeholder="name@example.com"
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-800 border-white/10 text-white'
+                    ? 'bg-slate-900 border-slate-700 text-white'
                     : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               />
@@ -381,7 +983,7 @@ export function ProfileModal({
                 placeholder="https://..."
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-800 border-white/10 text-white'
+                    ? 'bg-slate-900 border-slate-700 text-white'
                     : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               />
@@ -406,32 +1008,38 @@ export function ProfileModal({
             </div>
           </form>
         ) : (
-          <div>
-            <div className="h-28 bg-slate-800 relative overflow-hidden">
+          <div className="flex-1">
+            {/* バナー領域（ここだけに overflow-hidden を適用し、アイコンが重なっても切れないようにする） */}
+            <div className="relative z-0 h-32 bg-slate-800 overflow-hidden">
               {metadata?.banner && (
                 <img
                   src={metadata.banner}
                   alt="banner"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover block"
                   onError={(e) => (e.currentTarget.style.display = 'none')}
                 />
               )}
             </div>
 
-            <div className="px-5 pb-5">
-              <div className="-mt-10 mb-3 flex items-end justify-between">
+            {/* プロフィール情報（アイコンは z-10 でバナー・ヘッダーとの重なり順を明確化） */}
+            <div
+              className={`relative z-10 px-4 pb-4 border-b ${
+                isDark ? 'border-slate-800' : 'border-slate-200'
+              }`}
+            >
+              <div className="-mt-10 mb-3 flex items-end justify-between gap-2">
                 {metadata?.picture ? (
                   <img
                     src={metadata.picture}
                     alt={displayName}
-                    className={`w-20 h-20 rounded-full object-cover border-4 bg-slate-800 ${
-                      isDark ? 'border-slate-900' : 'border-white'
+                    className={`relative z-10 w-20 h-20 rounded-full object-cover flex-shrink-0 border-4 bg-slate-800 ${
+                      isDark ? 'border-slate-950' : 'border-white'
                     }`}
                   />
                 ) : (
                   <div
-                    className={`w-20 h-20 rounded-full border-4 bg-slate-700 text-white flex items-center justify-center text-lg font-bold ${
-                      isDark ? 'border-slate-900' : 'border-white'
+                    className={`relative z-10 w-20 h-20 rounded-full flex-shrink-0 border-4 bg-slate-700 text-white flex items-center justify-center text-lg font-bold ${
+                      isDark ? 'border-slate-950' : 'border-white'
                     }`}
                   >
                     {displayName.slice(0, 2).toUpperCase()}
@@ -441,23 +1049,19 @@ export function ProfileModal({
                 <button
                   type="button"
                   onClick={handleCopyNpub}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border opacity-80 transition ${
-                    isDark
-                      ? 'border-slate-700 hover:border-slate-500'
-                      : 'border-slate-300 hover:border-slate-400'
-                  }`}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition"
                 >
                   {copied ? <Check size={12} /> : <Copy size={12} />}
                   <span>{copied ? 'コピー済' : 'npub'}</span>
                 </button>
               </div>
 
-              {loading && !metadata ? (
-                <div className="py-4 text-xs opacity-60">プロフィールを読み込み中...</div>
+              {loadingProfile && !metadata ? (
+                <div className="py-3 text-xs opacity-60">プロフィールを読み込み中...</div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   <div>
-                    <div className="text-base font-bold leading-snug">{displayName}</div>
+                    <div className="text-lg font-bold leading-snug">{displayName}</div>
                     <div className="text-xs opacity-60">{handle}</div>
                     {metadata?.nip05 && (
                       <div className="text-xs text-blue-400 mt-0.5">{metadata.nip05}</div>
@@ -465,7 +1069,7 @@ export function ProfileModal({
                   </div>
 
                   {metadata?.about && (
-                    <p className="text-xs leading-relaxed whitespace-pre-wrap break-words opacity-90">
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap break-words opacity-90">
                       {metadata.about}
                     </p>
                   )}
@@ -482,15 +1086,188 @@ export function ProfileModal({
                     </a>
                   )}
 
-                  <div className="pt-2 border-t border-slate-800/40 text-[11px] font-mono opacity-50 break-all">
+                  <div className="pt-1 text-[11px] font-mono opacity-50 break-all">
                     {npub}
                   </div>
                 </div>
               )}
             </div>
+
+            {/* 自分の投稿一覧 */}
+            <div>
+              <div
+                className={`px-4 py-2.5 text-xs font-bold opacity-75 border-b ${
+                  isDark ? 'border-slate-800/80 bg-slate-900/40' : 'border-slate-200/80 bg-slate-50'
+                }`}
+              >
+                投稿一覧
+              </div>
+
+              {loadingPosts && myPosts.length === 0 ? (
+                <div className="p-8 text-center text-xs opacity-60">投稿を読み込み中...</div>
+              ) : myPosts.length === 0 ? (
+                <div className="p-8 text-center text-xs opacity-50">投稿はまだありません</div>
+              ) : (
+                myPosts.map(renderMyPostItem)
+              )}
+            </div>
           </div>
         )}
       </div>
+
+      {repostTargetEvent && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+        >
+          <div className="bg-slate-900 border border-white/10 p-5 rounded-2xl w-full max-w-xs shadow-2xl text-white space-y-4">
+            <h3 className="text-base font-bold text-center">リポストしますか？</h3>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = repostTargetEvent;
+                  setRepostTargetEvent(null);
+                  await executeDirectRepost(target);
+                }}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition flex items-center justify-center gap-1.5"
+              >
+                <Repeat2 size={14} strokeWidth={1.8} />
+                <span>リポスト</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = repostTargetEvent;
+                  setRepostTargetEvent(null);
+                  openComposer('quote', target);
+                }}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition flex items-center justify-center gap-1.5"
+              >
+                <Quote size={14} strokeWidth={1.8} />
+                <span>引用</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRepostTargetEvent(null)}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-gray-300 transition"
+              >
+                キャンセル
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {composerMode && composerTargetEvent && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+        >
+          <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative space-y-3">
+            <h2 className="text-lg font-bold">
+              {composerMode === 'reply' ? '返信' : '引用リポスト'}
+            </h2>
+
+            <div className="p-3 rounded-xl bg-slate-800/80 border border-white/10 text-xs space-y-1.5 max-h-36 overflow-y-auto">
+              <p className="whitespace-pre-wrap break-words text-slate-200 line-clamp-4">
+                {composerTargetEvent.content}
+              </p>
+            </div>
+
+            <form onSubmit={handleComposerSubmit}>
+              <div className="relative">
+                <textarea
+                  ref={textareaRef}
+                  value={composerContent}
+                  onChange={(e) => setComposerContent(e.target.value)}
+                  placeholder={
+                    isUploading
+                      ? 'アップロード中...'
+                      : composerMode === 'reply'
+                        ? '返信を入力...'
+                        : '引用コメントを入力...'
+                  }
+                  disabled={isUploading}
+                  className="w-full h-28 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
+                />
+              </div>
+
+              <div className="flex items-center justify-between mt-3">
+                <div className="flex items-center gap-1 relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker((prev) => !prev)}
+                    className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition flex items-center justify-center"
+                    title="絵文字を挿入"
+                    aria-label="絵文字を挿入"
+                  >
+                    <Smile size={18} strokeWidth={1.8} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isUploading}
+                    className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition disabled:opacity-50 flex items-center justify-center"
+                    title="画像・動画を添付"
+                    aria-label="画像・動画を添付"
+                  >
+                    {isUploading ? (
+                      <Loader2 size={18} strokeWidth={1.8} className="animate-spin" />
+                    ) : (
+                      <ImagePlus size={18} strokeWidth={1.8} />
+                    )}
+                  </button>
+
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) uploadFile(f);
+                    }}
+                    accept="image/*,video/*"
+                    className="hidden"
+                  />
+
+                  {showEmojiPicker && (
+                    <EmojiPicker
+                      theme="dark"
+                      pubkey={pubkey}
+                      onSelect={handleSelectEmoji}
+                      onClose={() => setShowEmojiPicker(false)}
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeComposer}
+                    className="px-4 py-2 text-xs font-bold text-gray-400 hover:text-white"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || isUploading || !composerContent.trim()}
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition"
+                  >
+                    {isSubmitting
+                      ? '送信中...'
+                      : isUploading
+                        ? 'アップロード中...'
+                        : composerMode === 'reply'
+                          ? '返信する'
+                          : '引用投稿する'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
