@@ -5,7 +5,6 @@ import {
   Settings,
   SquarePen,
   ArrowLeft,
-  Guitar,
   ExternalLink,
   Copy,
   Check,
@@ -1362,9 +1361,13 @@ export function ProfileModal({
           onClick={handleScrollToTop}
           aria-label="一番上へ戻る"
           title="一番上へ戻る"
-          className="fixed bottom-6 right-6 lg:right-auto lg:left-[calc(50%+20rem)] lg:bottom-6 w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105 z-40"
+          className="fixed bottom-6 right-6 lg:right-auto lg:left-[calc(50%+20rem)] lg:bottom-6 w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl overflow-hidden flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105 z-40"
         >
-          <Guitar size={22} strokeWidth={2.2} />
+          <img
+            src="/tak.png"
+            alt=""
+            className="w-full h-full object-cover rounded-full pointer-events-none select-none"
+          />
         </button>
       )}
 
