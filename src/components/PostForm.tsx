@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Smile, ImagePlus, Loader2 } from 'lucide-react';
 import { pool, DEFAULT_RELAYS, signNostrEvent, buildClientTag, type StoredAuth } from '../lib/nostr';
 import { EmojiPicker } from './EmojiPicker';
 import { nip19 } from 'nostr-tools';
@@ -32,13 +33,11 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
 
   const activePubkey = auth?.pubkey ?? pubkey ?? null;
 
-  // メンション補完用の一覧・状態
   const [follows, setFollows] = useState<MentionUser[]>([]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStartIndex, setMentionStartIndex] = useState<number>(-1);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
 
-  // モーダルが開いたときの初期化とフォローリスト（名前解決用）の取得
   useEffect(() => {
     if (!isOpen) {
       setShowEmojiPicker(false);
@@ -107,7 +106,6 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
     };
   }, [isOpen, activePubkey]);
 
-  // 入力値変更時の監視
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     const cursorPosition = e.target.selectionStart;
@@ -137,7 +135,6 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
     }
   };
 
-  // メンション候補の絞り込み
   const filteredFollows =
     mentionQuery !== null
       ? follows
@@ -208,7 +205,6 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
     }, 0);
   };
 
-  // 共通の画像・動画アップロード処理（nostr.build / NIP-98認証・圧縮設定対応）
   const uploadFile = async (file: File) => {
     if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return;
 
@@ -284,14 +280,12 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
     }
   };
 
-  // ファイル選択ボタンからのアップロード
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     await uploadFile(files[0]);
   };
 
-  // Ctrl+V（クリップボードからの画像貼り付け）アップロード
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (isUploading) return;
 
@@ -330,7 +324,6 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
         }
       });
 
-      // ハッシュタグを抽出して ['t', 'タグ名'] を追加（NIP-12準拠）
       const hashtagRegex = /(?:^|[\s\u3000])#([^\s\u3000#.,!?;:'"()[\]{}<>]+)/g;
       const addedHashtags = new Set<string>();
       let match: RegExpExecArray | null;
@@ -429,20 +422,26 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
               <button
                 type="button"
                 onClick={() => setShowEmojiPicker((prev) => !prev)}
-                className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition"
+                className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition flex items-center justify-center"
                 title="絵文字を挿入"
+                aria-label="絵文字を挿入"
               >
-                🙂
+                <Smile size={18} strokeWidth={1.8} />
               </button>
 
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
-                className="p-2 rounded-xl text-lg hover:bg-slate-800 text-gray-300 transition disabled:opacity-50"
+                className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition disabled:opacity-50 flex items-center justify-center"
                 title="画像・動画を添付"
+                aria-label="画像・動画を添付"
               >
-                {isUploading ? '⏳' : '🖼️'}
+                {isUploading ? (
+                  <Loader2 size={18} strokeWidth={1.8} className="animate-spin" />
+                ) : (
+                  <ImagePlus size={18} strokeWidth={1.8} />
+                )}
               </button>
 
               <input
