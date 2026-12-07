@@ -1,17 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
-import { AlertTriangle, MessageCircle, Repeat2, Star } from 'lucide-react';
+import type { Event as NostrEvent } from 'nostr-tools';
+import { MessageCircle, Repeat2, Star } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
   pool,
   DEFAULT_RELAYS,
+  getReadRelays,
   getWriteRelays,
   normalizeRelayUrl,
   signNostrEvent,
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
-import type { Event as NostrEvent } from 'nostr-tools';
 import { EmojiPicker } from './EmojiPicker';
 import { HashtagClickableText } from './HashtagModal';
 import {
@@ -20,22 +21,21 @@ import {
   compressVideoFile,
 } from '../lib/mediaCompression';
 
-interface RepostInfo {
-  repostEventId: string;
-  pubkey: string;
-  created_at: number;
+export interface PostCardPost extends TimelinePost {
+  repostedBy?: {
+    repostEventId: string;
+    pubkey: string;
+    created_at: number;
+  };
+  reactions?: NostrEvent[];
 }
-
-export type PostCardPost = TimelinePost & {
-  repostedBy?: RepostInfo;
-};
 
 interface PostCardProps {
   post: PostCardPost;
-  mode: AppMode;
-  auth?: StoredAuth | null;
   onOpenThread?: (post: PostCardPost) => void;
   onSelectHashtag?: (tag: string) => void;
+  mode: AppMode;
+  auth?: StoredAuth | null;
 }
 
 interface Profile {
@@ -58,37 +58,13 @@ interface MentionUser {
   picture?: string;
 }
 
-type ComposerMode = 'reply' | 'quote' | null;
-
-const profileCache: Record<string, Profile> = {};
-const eventCache: Record<string, NostrEvent> = {};
-
-const IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
-const VIDEO_REGEX = /(https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?)/gi;
-const GENERAL_URL_REGEX = /(https?:\/\/[^\s]+)/gi;
-
-const NOSTR_BEACON_REGEX = /(nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
+const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
+const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
+const NOSTR_BEACON_REGEX =
+  /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
+const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
-
-const getClientName = (tags: string[][]) => {
-  const clientTag = tags?.find((tag) => tag[0] === 'client');
-  return clientTag ? clientTag[1] : null;
-};
-
-function getReplyTargetEventId(tags: string[][] | undefined): string | undefined {
-  if (!Array.isArray(tags)) return undefined;
-  const eTags = tags.filter((tag) => tag[0] === 'e' && tag[1]);
-  if (eTags.length > 0) {
-    const replyTag = eTags.find((tag) => tag[3] === 'reply');
-    if (replyTag) return replyTag[1];
-    return eTags[eTags.length - 1][1];
-  }
-  const upperETags = tags.filter((tag) => tag[0] === 'E' && tag[1]);
-  if (upperETags.length > 0) {
-    return upperETags[upperETags.length - 1][1];
-  }
-  return undefined;
-}
 
 function getPublishTargetRelays(): string[] {
   const writeRelays = getWriteRelays();
@@ -104,7 +80,7 @@ function LinkCard({ url }: { url: string }) {
   const getYouTubeInfo = (targetUrl: string) => {
     const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
     const match = targetUrl.match(regExp);
-    return (match && match[2].length === 11) ? match[2] : null;
+    return match && match[2].length === 11 ? match[2] : null;
   };
 
   const youtubeId = getYouTubeInfo(url);
@@ -222,7 +198,7 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
     const fetchTarget = async () => {
       try {
         let eventId = '';
-        const cleanBeacon = beacon.replace(/^nostr:/, '');
+        const cleanBeacon = beacon.replace(/^nostr:/i, '');
 
         if (cleanBeacon.startsWith('note1') || cleanBeacon.startsWith('nevent1')) {
           const decoded = nip19.decode(cleanBeacon);
@@ -240,23 +216,18 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
 
         const event = await pool.get(DEFAULT_RELAYS, { ids: [eventId] });
         if (event && isMounted) {
-          eventCache[event.id] = event;
           setTargetEvent(event);
-
-          if (profileCache[event.pubkey]) {
-            setProfile(profileCache[event.pubkey]);
-          } else {
-            const profileEvent = await pool.get(DEFAULT_RELAYS, { kinds: [0], authors: [event.pubkey] });
-            if (profileEvent && isMounted) {
-              const data = JSON.parse(profileEvent.content);
-              const userProfile: Profile = {
-                name: data.name,
-                display_name: data.display_name,
-                picture: data.picture,
-              };
-              profileCache[event.pubkey] = userProfile;
-              setProfile(userProfile);
-            }
+          const profileEvent = await pool.get(DEFAULT_RELAYS, {
+            kinds: [0],
+            authors: [event.pubkey],
+          });
+          if (profileEvent && isMounted) {
+            const data = JSON.parse(profileEvent.content);
+            setProfile({
+              name: data.name,
+              display_name: data.display_name,
+              picture: data.picture,
+            });
           }
         }
       } catch (e) {
@@ -275,8 +246,14 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
   if (loading) {
     return (
       <div
+        onClick={(e) => e.stopPropagation()}
         className="my-2 p-3 rounded-xl text-xs animate-pulse truncate min-w-0"
-        style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
+        style={{
+          backgroundColor: '#0f172a',
+          borderColor: '#1e293b',
+          color: '#94a3b8',
+          borderWidth: '1px',
+        }}
       >
         引用投稿を読み込み中... ({beacon})
       </div>
@@ -286,8 +263,14 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
   if (!targetEvent) {
     return (
       <div
+        onClick={(e) => e.stopPropagation()}
         className="my-2 p-3 rounded-xl text-xs font-mono truncate min-w-0"
-        style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#94a3b8', borderWidth: '1px' }}
+        style={{
+          backgroundColor: '#0f172a',
+          borderColor: '#1e293b',
+          color: '#94a3b8',
+          borderWidth: '1px',
+        }}
       >
         引用投稿が見つかりませんでした ({beacon})
       </div>
@@ -298,21 +281,36 @@ function EmbeddedNoteCard({ beacon }: { beacon: string }) {
 
   return (
     <div
+      onClick={(e) => e.stopPropagation()}
       className="my-2 p-3 rounded-xl text-xs space-y-2 shadow-sm min-w-0 overflow-hidden"
-      style={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#f8fafc', borderWidth: '1px' }}
+      style={{
+        backgroundColor: '#0f172a',
+        borderColor: '#1e293b',
+        color: '#f8fafc',
+        borderWidth: '1px',
+      }}
     >
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           {profile?.picture ? (
-            <img src={profile.picture} alt="" className="w-5 h-5 rounded-full object-cover flex-shrink-0" />
+            <img
+              src={profile.picture}
+              alt=""
+              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
+            />
           ) : (
             <div className="w-5 h-5 rounded-full bg-slate-700 flex-shrink-0" />
           )}
           <span className="font-bold truncate max-w-[120px]">{displayName}</span>
-          <span className="truncate" style={{ color: '#94a3b8' }}>{formatPubkey(targetEvent.pubkey)}</span>
+          <span className="truncate" style={{ color: '#94a3b8' }}>
+            {formatPubkey(targetEvent.pubkey)}
+          </span>
         </div>
       </div>
-      <p className="line-clamp-3 whitespace-pre-wrap break-words min-w-0" style={{ color: '#e2e8f0' }}>
+      <p
+        className="line-clamp-3 whitespace-pre-wrap break-words min-w-0"
+        style={{ color: '#e2e8f0' }}
+      >
         {targetEvent.content}
       </p>
     </div>
@@ -338,26 +336,15 @@ function MentionTextRenderer({
     const npubList = Array.from(new Set(matches.map((m) => m[2])));
 
     const fetchNames = async () => {
-      const newMap: Record<string, string> = {};
       const pubkeysToFetch: string[] = [];
-
       npubList.forEach((npub) => {
         try {
           const decoded = nip19.decode(npub);
           if (decoded.type === 'npub') {
-            const pk = decoded.data;
-            if (profileCache[pk]) {
-              newMap[npub] = profileCache[pk].display_name || profileCache[pk].name || `@${npub.slice(0, 8)}...`;
-            } else {
-              pubkeysToFetch.push(pk);
-            }
+            pubkeysToFetch.push(decoded.data);
           }
-        } catch (e) {}
+        } catch {}
       });
-
-      if (isMounted && Object.keys(newMap).length > 0) {
-        setResolvedNames((prev) => ({ ...prev, ...newMap }));
-      }
 
       if (pubkeysToFetch.length > 0) {
         try {
@@ -372,17 +359,14 @@ function MentionTextRenderer({
               const data = JSON.parse(ev.content);
               const name = data.display_name || data.name;
               const npub = nip19.npubEncode(ev.pubkey);
-              if (name) {
-                fetchedMap[npub] = name;
-                profileCache[ev.pubkey] = { name: data.name, display_name: data.display_name, picture: data.picture };
-              }
-            } catch (e) {}
+              if (name) fetchedMap[npub] = name;
+            } catch {}
           });
 
           if (isMounted) {
             setResolvedNames((prev) => ({ ...prev, ...fetchedMap }));
           }
-        } catch (e) {}
+        } catch {}
       }
     };
 
@@ -415,7 +399,10 @@ function MentionTextRenderer({
 
     const displayName = resolvedNames[npub] || `@${npub.slice(0, 8)}...`;
     parts.push(
-      <span key={`npub-${startIndex}`} className="text-blue-400 font-semibold bg-blue-500/10 px-1 rounded inline-block max-w-full truncate align-bottom">
+      <span
+        key={`npub-${startIndex}`}
+        className="text-blue-400 font-semibold bg-blue-500/10 px-1 rounded inline-block max-w-full truncate align-bottom"
+      >
         @{displayName}
       </span>
     );
@@ -445,25 +432,42 @@ function MentionTextRenderer({
   );
 }
 
-export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: PostCardProps) {
-  const [profile, setProfile] = useState<Profile | null>(
-    profileCache[post.pubkey] || null
-  );
-  const [reposterProfile, setReposterProfile] = useState<Profile | null>(
-    post.repostedBy ? profileCache[post.repostedBy.pubkey] || null : null
-  );
+export function PostCard({ post, onOpenThread, onSelectHashtag, mode, auth }: PostCardProps) {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [reposterProfile, setReposterProfile] = useState<Profile | null>(null);
+  const [replyCount, setReplyCount] = useState<number>(0);
+  const [repostCount, setRepostCount] = useState<number>(0);
 
-  const replyTargetId = getReplyTargetEventId(post.tags);
-  const [replyParentEvent, setReplyParentEvent] = useState<NostrEvent | null>(
-    replyTargetId ? eventCache[replyTargetId] || null : null
-  );
-  const [replyParentProfile, setReplyParentProfile] = useState<Profile | null>(
-    replyParentEvent ? profileCache[replyParentEvent.pubkey] || null : null
-  );
+  const fetchedReactions: NostrEvent[] = (post as any).reactions || [];
+  const [fetchedExtraReactions, setFetchedExtraReactions] = useState<NostrEvent[]>([]);
+  const [myReaction, setMyReaction] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(`hinotr_reaction_${post.id}`) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [resolvedPubkey, setResolvedPubkey] = useState<string | null>(auth?.pubkey ?? null);
 
-  const [composerMode, setComposerMode] = useState<ComposerMode>(null);
-  const [composerContent, setComposerContent] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`hinotr_reaction_${post.id}`) || null;
+      setMyReaction(saved);
+    } catch {
+      setMyReaction(null);
+    }
+  }, [post.id]);
+
+  const [isReacting, setIsReacting] = useState(false);
+  const [hasReposted, setHasReposted] = useState(false);
+  const [isReposting, setIsReposting] = useState(false);
+  const [isRepostModalOpen, setIsRepostModalOpen] = useState(false);
+
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  const [isReplyModalOpen, setIsReplyModalOpen] = useState(false);
+  const [replyContent, setReplyContent] = useState('');
+  const [isReplying, setIsReplying] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -474,211 +478,144 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
   const [mentionStartIndex, setMentionStartIndex] = useState<number>(-1);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
 
-  const [isRepostChoiceOpen, setIsRepostChoiceOpen] = useState(false);
-  const [isReacting, setIsReacting] = useState(false);
-  const [isReposting, setIsReposting] = useState(false);
-  const [hasReposted, setHasReposted] = useState(false);
-
-  const contentWarningTag = post.tags?.find((tag) => tag[0] === 'content-warning');
-  const hasContentWarning = !!contentWarningTag;
-  const warningReason = contentWarningTag?.[1] || '閲覧注意 (NSFW)';
-  const [isRevealed, setIsRevealed] = useState(false);
-
-  const fetchedReactions: NostrEvent[] = (post as any).reactions || [];
-  const [fetchedExtraReactions, setFetchedExtraReactions] = useState<NostrEvent[]>([]);
-  const [myReaction, setMyReaction] = useState<string | null>(null);
-  const [resolvedPubkey, setResolvedPubkey] = useState<string | null>(auth?.pubkey ?? null);
-
-  useEffect(() => {
-    const resolveActivePubkey = async (): Promise<string | null> => {
-      if (auth?.pubkey) return auth.pubkey;
-      if (!auth && window.nostr && typeof window.nostr.getPublicKey === 'function') {
-        try {
-          return await window.nostr.getPublicKey();
-        } catch {
-          return null;
-        }
-      }
-      return null;
-    };
-
-    let isMounted = true;
-    resolveActivePubkey().then((activePubkey) => {
-      if (isMounted) {
-        setResolvedPubkey(activePubkey);
-      }
-    });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [auth]);
-
   const activePubkey = auth?.pubkey ?? resolvedPubkey;
 
-  const mergedReactionsMap = new Map<string, NostrEvent>();
-  for (const r of fetchedReactions) {
-    if (r?.id) mergedReactionsMap.set(r.id, r);
-  }
-  for (const r of fetchedExtraReactions) {
-    if (r?.id) mergedReactionsMap.set(r.id, r);
-  }
-  const mergedReactions = Array.from(mergedReactionsMap.values());
-
-  const hasMyReactionInMerged = activePubkey
-    ? mergedReactions.some((r) => r.pubkey === activePubkey)
-    : false;
-
-  const baseCountAfterClick = hasMyReactionInMerged
-    ? mergedReactions.length
-    : mergedReactions.length + 1;
-
-  const finalDisplayCount = myReaction ? baseCountAfterClick : 0;
-
   useEffect(() => {
-    eventCache[post.id] = post;
-    if (profileCache[post.pubkey]) {
-      setProfile(profileCache[post.pubkey]);
+    if (auth?.pubkey) {
+      setResolvedPubkey(auth.pubkey);
       return;
     }
+    if ((window as any).nostr?.getPublicKey) {
+      (window as any).nostr
+        .getPublicKey()
+        .then((pk: string) => {
+          if (pk) setResolvedPubkey(pk);
+        })
+        .catch(() => {});
+    }
+  }, [auth?.pubkey]);
 
+  useEffect(() => {
     let isMounted = true;
-    const fetchProfile = async () => {
+    const relays = Array.from(
+      new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+    );
+
+    const fetchAuthorProfile = async () => {
       try {
-        const event = await pool.get(DEFAULT_RELAYS, {
+        const events = await pool.querySync(relays, {
           kinds: [0],
           authors: [post.pubkey],
-        });
-
-        if (event && isMounted) {
-          const data = JSON.parse(event.content);
-          const userProfile: Profile = {
-            name: data.name,
-            display_name: data.display_name,
-            picture: data.picture,
-          };
-          profileCache[post.pubkey] = userProfile;
-          setProfile(userProfile);
-        }
-      } catch (e) {
-        console.error('プロフィール取得失敗:', e);
-      }
-    };
-
-    fetchProfile();
-    return () => {
-      isMounted = false;
-    };
-  }, [post]);
-
-  useEffect(() => {
-    if (!replyTargetId) {
-      setReplyParentEvent(null);
-      setReplyParentProfile(null);
-      return;
-    }
-
-    let isMounted = true;
-
-    const loadParent = async () => {
-      try {
-        let parentEv = eventCache[replyTargetId] || null;
-        if (!parentEv) {
-          const fetched = await pool.get(DEFAULT_RELAYS, { ids: [replyTargetId] });
-          if (fetched) {
-            parentEv = fetched as unknown as NostrEvent;
-            eventCache[replyTargetId] = parentEv;
-          }
-        }
-        if (!isMounted || !parentEv) return;
-        setReplyParentEvent(parentEv);
-
-        if (profileCache[parentEv.pubkey]) {
-          setReplyParentProfile(profileCache[parentEv.pubkey]);
-        } else {
-          const pEvent = await pool.get(DEFAULT_RELAYS, {
-            kinds: [0],
-            authors: [parentEv.pubkey],
-          });
-          if (isMounted && pEvent) {
-            const parsed = JSON.parse(pEvent.content);
-            const userProf: Profile = {
+          limit: 1,
+        } as any);
+        if (isMounted && events.length > 0) {
+          try {
+            const parsed = JSON.parse(events[0].content);
+            setProfile({
               name: parsed.name,
               display_name: parsed.display_name,
               picture: parsed.picture,
-            };
-            profileCache[parentEv.pubkey] = userProf;
-            setReplyParentProfile(userProf);
+            });
+          } catch {}
+        }
+      } catch {}
+    };
+
+    const fetchReposterProfile = async () => {
+      if (!post.repostedBy?.pubkey) return;
+      try {
+        const events = await pool.querySync(relays, {
+          kinds: [0],
+          authors: [post.repostedBy.pubkey],
+          limit: 1,
+        } as any);
+        if (isMounted && events.length > 0) {
+          try {
+            const parsed = JSON.parse(events[0].content);
+            setReposterProfile({
+              name: parsed.name,
+              display_name: parsed.display_name,
+              picture: parsed.picture,
+            });
+          } catch {}
+        }
+      } catch {}
+    };
+
+    const fetchCounts = async () => {
+      try {
+        const [replies, reposts, kind7Reactions] = await Promise.all([
+          pool.querySync(relays, {
+            '#e': [post.id],
+            kinds: [1, 1111],
+            limit: 100,
+          } as any),
+          pool.querySync(relays, {
+            '#e': [post.id],
+            kinds: [6],
+            limit: 100,
+          } as any),
+          pool.querySync(relays, {
+            '#e': [post.id],
+            kinds: [7],
+            limit: 100,
+          } as any),
+        ]);
+
+        if (!isMounted) return;
+
+        setReplyCount(replies.length);
+        setRepostCount(reposts.length);
+
+        const mergedMap = new Map<string, NostrEvent>();
+        for (const r of [...fetchedReactions, ...kind7Reactions]) {
+          if (r?.id) mergedMap.set(r.id, r);
+        }
+        const allRx = Array.from(mergedMap.values());
+        setFetchedExtraReactions(allRx);
+
+        if (activePubkey) {
+          const mine = allRx.find((r) => r.pubkey === activePubkey);
+          if (mine) {
+            const emoji = '🎸🎤';
+            setMyReaction(emoji);
+            try {
+              localStorage.setItem(`hinotr_reaction_${post.id}`, emoji);
+            } catch {}
           }
         }
-      } catch (e) {
-        console.error('返信元イベントの取得失敗:', e);
-      }
+      } catch {}
     };
 
-    loadParent();
-    return () => {
-      isMounted = false;
-    };
-  }, [replyTargetId]);
-
-  useEffect(() => {
-    const reposterPubkey = post.repostedBy?.pubkey;
-    if (!reposterPubkey) {
-      setReposterProfile(null);
-      return;
-    }
-
-    if (profileCache[reposterPubkey]) {
-      setReposterProfile(profileCache[reposterPubkey]);
-      return;
-    }
-
-    let isMounted = true;
-    const fetchReposterProfile = async () => {
-      try {
-        const event = await pool.get(DEFAULT_RELAYS, {
-          kinds: [0],
-          authors: [reposterPubkey],
-        });
-
-        if (event && isMounted) {
-          const data = JSON.parse(event.content);
-          const userProfile: Profile = {
-            name: data.name,
-            display_name: data.display_name,
-            picture: data.picture,
-          };
-          profileCache[reposterPubkey] = userProfile;
-          setReposterProfile(userProfile);
-        }
-      } catch (e) {
-        console.error('リポスト者プロフィール取得失敗:', e);
-      }
-    };
-
+    fetchAuthorProfile();
     fetchReposterProfile();
+    fetchCounts();
+
     return () => {
       isMounted = false;
     };
-  }, [post.repostedBy?.pubkey]);
+  }, [post.id, post.pubkey, post.repostedBy?.pubkey, activePubkey]);
 
   useEffect(() => {
-    if (!composerMode) {
+    if (!isReplyModalOpen) {
       setShowEmojiPicker(false);
       setMentionQuery(null);
       return;
     }
 
     let isMounted = true;
-    if (!activePubkey) return;
-
     const fetchFollowsAndProfiles = async () => {
       try {
+        let pubkeyToUse = activePubkey;
+        if (!pubkeyToUse && (window as any).nostr?.getPublicKey) {
+          pubkeyToUse = await (window as any).nostr.getPublicKey();
+        }
+        if (!pubkeyToUse) return;
+
         const targetRelays = Array.from(new Set([...DEFAULT_RELAYS, 'wss://purplepag.es']));
         const events = await pool.querySync(targetRelays, {
           kinds: [3],
-          authors: [activePubkey],
+          authors: [pubkeyToUse],
           limit: 1,
         } as any);
 
@@ -701,7 +638,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
           try {
             const np = nip19.npubEncode(pk);
             userMap.set(pk, { pubkey: pk, npub: np, name: np.slice(0, 10) + '...' });
-          } catch (e) {}
+          } catch {}
         });
 
         profileEvents.forEach((ev) => {
@@ -714,7 +651,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
               name: meta.display_name || meta.name || np.slice(0, 10) + '...',
               picture: meta.picture,
             });
-          } catch (e) {}
+          } catch {}
         });
 
         if (isMounted) {
@@ -729,30 +666,117 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
     return () => {
       isMounted = false;
     };
-  }, [composerMode, activePubkey]);
+  }, [isReplyModalOpen, activePubkey]);
 
-  const openComposer = (nextMode: Exclude<ComposerMode, null>) => {
-    setComposerMode(nextMode);
-    setComposerContent('');
-    setShowEmojiPicker(false);
-    setMentionQuery(null);
-    setTimeout(() => {
-      textareaRef.current?.focus();
-    }, 0);
+  const formatPubkey = (hex: string) => {
+    try {
+      const npub = nip19.npubEncode(hex);
+      return `@${npub.slice(0, 8)}...${npub.slice(-4)}`;
+    } catch {
+      return `@${hex.slice(0, 6)}...`;
+    }
   };
 
-  const closeComposer = () => {
-    if (isSubmitting || isUploading) return;
-    setComposerMode(null);
-    setComposerContent('');
-    setShowEmojiPicker(false);
-    setMentionQuery(null);
+  const formatTime = (ts: number) => {
+    const d = new Date(ts * 1000);
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(
+      d.getDate()
+    ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+      d.getMinutes()
+    ).padStart(2, '0')}`;
   };
 
-  const handleComposerTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+  const getClientName = (tags: string[][] | undefined): string | null => {
+    if (!Array.isArray(tags)) return null;
+    const clientTag = tags.find((tag) => tag[0] === 'client');
+    return clientTag?.[1] || null;
+  };
+
+  const handleReactionClick = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (mode === 'HINOTORI' || isReacting) return;
+
+    const nextEmoji = '🎸🎤';
+    const prevReaction = myReaction;
+
+    setIsReacting(true);
+    setMyReaction(nextEmoji);
+    try {
+      localStorage.setItem(`hinotr_reaction_${post.id}`, nextEmoji);
+    } catch {}
+
+    try {
+      const template = {
+        kind: 7,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', post.id],
+          ['p', post.pubkey],
+          buildClientTag(),
+        ],
+        content: nextEmoji,
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リアクションイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setFetchedExtraReactions((prev) => [...prev, signedEvent]);
+    } catch (err) {
+      console.error('リアクション失敗:', err);
+      setMyReaction(prevReaction);
+      try {
+        if (prevReaction) {
+          localStorage.setItem(`hinotr_reaction_${post.id}`, prevReaction);
+        } else {
+          localStorage.removeItem(`hinotr_reaction_${post.id}`);
+        }
+      } catch {}
+      alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsReacting(false);
+    }
+  };
+
+  const executeDirectRepost = async () => {
+    if (mode === 'HINOTORI' || isReposting) return;
+
+    setIsReposting(true);
+    try {
+      const { repostedBy: _ignored, reactions: _r, ...cleanEvent } = post as any;
+      const template = {
+        kind: 6,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', post.id],
+          ['p', post.pubkey],
+          buildClientTag(),
+        ],
+        content: JSON.stringify(cleanEvent),
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リポストイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setHasReposted(true);
+      setRepostCount((prev) => prev + 1);
+    } catch (err) {
+      console.error('リポスト失敗:', err);
+      alert('リポストに失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsReposting(false);
+    }
+  };
+
+  const handleReplyTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     const cursorPosition = e.target.selectionStart;
-    setComposerContent(val);
+    setReplyContent(val);
 
     if (mentionQuery !== null || val.includes('@')) {
       const textBeforeCursor = val.slice(0, cursorPosition);
@@ -795,13 +819,13 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
     if (!textarea) return;
 
     const cursorPosition = textarea.selectionStart;
-    const before = composerContent.slice(0, mentionStartIndex);
-    const after = composerContent.slice(cursorPosition);
+    const before = replyContent.slice(0, mentionStartIndex);
+    const after = replyContent.slice(cursorPosition);
 
     const mentionText = `@${user.name} `;
     const newContent = before + mentionText + after;
 
-    setComposerContent(newContent);
+    setReplyContent(newContent);
     setMentionQuery(null);
     setMentionStartIndex(-1);
 
@@ -812,7 +836,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
     }, 0);
   };
 
-  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleReplyKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionQuery !== null && filteredFollows.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -832,15 +856,15 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
   const handleSelectEmoji = (emoji: string) => {
     const textarea = textareaRef.current;
     if (!textarea) {
-      setComposerContent((prev) => prev + emoji);
+      setReplyContent((prev) => prev + emoji);
       return;
     }
 
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
-    const newContent = composerContent.substring(0, start) + emoji + composerContent.substring(end);
+    const newContent = replyContent.substring(0, start) + emoji + replyContent.substring(end);
 
-    setComposerContent(newContent);
+    setReplyContent(newContent);
     setTimeout(() => {
       textarea.focus();
       textarea.setSelectionRange(start + emoji.length, start + emoji.length);
@@ -904,7 +928,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
         data.nip94_event?.tags?.find((t: string[]) => t[0] === 'url')?.[1];
 
       if (mediaUrl) {
-        setComposerContent((prev) => {
+        setReplyContent((prev) => {
           const trimmed = prev.trim();
           return trimmed ? `${trimmed}\n${mediaUrl}` : mediaUrl;
         });
@@ -952,102 +976,20 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
     }
   };
 
-  const handleReactionClick = async () => {
-    if (mode === 'HINOTORI' || isReacting) return;
-
-    const nextEmoji = '🎸🎤';
-    const prevReaction = myReaction;
-
-    setIsReacting(true);
-    setMyReaction(nextEmoji);
-
-    try {
-      const relays = Array.from(
-        new Set([...getPublishTargetRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
-      );
-
-      const template = {
-        kind: 7,
-        created_at: Math.floor(Date.now() / 1000),
-        tags: [
-          ['e', post.id],
-          ['p', post.pubkey],
-          buildClientTag(),
-        ],
-        content: nextEmoji,
-      };
-      const signedEvent = await signNostrEvent(template, auth);
-      if (!signedEvent) {
-        throw new Error('リアクションイベントの署名に失敗しました。');
-      }
-
-      const [, existingReactions] = await Promise.all([
-        Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any)),
-        pool.querySync(relays, {
-          '#e': [post.id],
-          kinds: [7],
-          limit: 200,
-        } as any).catch(() => [] as NostrEvent[]),
-      ]);
-
-      setFetchedExtraReactions([...existingReactions, signedEvent as unknown as NostrEvent]);
-    } catch (e) {
-      console.error('リアクション失敗:', e);
-      setMyReaction(prevReaction);
-      alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
-    } finally {
-      setIsReacting(false);
-    }
-  };
-
-  const executeDirectRepost = async () => {
-    if (mode === 'HINOTORI' || isReposting) return;
-
-    setIsReposting(true);
-    try {
-      const { repostedBy: _ignored, ...cleanPost } = post as any;
-      const template = {
-        kind: 6,
-        created_at: Math.floor(Date.now() / 1000),
-        tags: [
-          ['e', post.id],
-          ['p', post.pubkey],
-          buildClientTag(),
-        ],
-        content: JSON.stringify(cleanPost),
-      };
-      const signedEvent = await signNostrEvent(template, auth);
-      if (!signedEvent) {
-        throw new Error('リポストイベントの署名に失敗しました。');
-      }
-      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
-      setHasReposted(true);
-    } catch (e) {
-      console.error('リポスト失敗:', e);
-      alert('リポストに失敗しました。ログイン状態を確認してください。');
-    } finally {
-      setIsReposting(false);
-    }
-  };
-
-  const handleComposerSubmit = async (e: React.FormEvent) => {
+  const handleReplySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mode === 'HINOTORI' || !composerMode || isSubmitting || !composerContent.trim()) return;
+    if (mode === 'HINOTORI' || !replyContent.trim() || isReplying) return;
 
-    setIsSubmitting(true);
+    setIsReplying(true);
     try {
-      const tags: string[][] = [buildClientTag()];
-
-      if (composerMode === 'reply') {
-        tags.push(['e', post.id, '', 'reply']);
-        tags.push(['p', post.pubkey]);
-      } else if (composerMode === 'quote') {
-        tags.push(['q', post.id]);
-        tags.push(['p', post.pubkey]);
-      }
+      const tags: string[][] = [
+        ['e', post.id, '', 'reply'],
+        ['p', post.pubkey],
+        buildClientTag(),
+      ];
 
       follows.forEach((user) => {
-        if (composerContent.includes(`@${user.name}`) && user.pubkey !== post.pubkey) {
+        if (replyContent.includes(`@${user.name}`) && user.pubkey !== post.pubkey) {
           tags.push(['p', user.pubkey]);
         }
       });
@@ -1056,7 +998,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
       const addedHashtags = new Set<string>();
       let match: RegExpExecArray | null;
 
-      while ((match = hashtagRegex.exec(composerContent)) !== null) {
+      while ((match = hashtagRegex.exec(replyContent)) !== null) {
         const normalizedTag = match[1].toLowerCase();
         if (normalizedTag && !addedHashtags.has(normalizedTag)) {
           addedHashtags.add(normalizedTag);
@@ -1064,188 +1006,142 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
         }
       }
 
-      let finalContent = composerContent;
-      if (composerMode === 'quote') {
-        const noteId = nip19.noteEncode(post.id);
-        const beacon = `nostr:${noteId}`;
-        if (!finalContent.includes(noteId)) {
-          finalContent = `${finalContent.trim()}\n${beacon}`;
-        }
-      }
-
       const template = {
         kind: 1,
         created_at: Math.floor(Date.now() / 1000),
         tags,
-        content: finalContent,
+        content: replyContent,
       };
 
       const signedEvent = await signNostrEvent(template, auth);
       if (!signedEvent) {
-        throw new Error('投稿イベントの署名に失敗しました。');
+        throw new Error('返信イベントの署名に失敗しました。');
       }
 
       await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
-      if (composerMode === 'quote') {
-        setHasReposted(true);
-      }
-      setComposerContent('');
+      setReplyContent('');
       setShowEmojiPicker(false);
       setMentionQuery(null);
-      setComposerMode(null);
-    } catch (error) {
-      console.error('送信失敗:', error);
-      alert('送信に失敗しました。ログイン状態や拡張機能を確認してください。');
+      setIsReplyModalOpen(false);
+      setReplyCount((prev) => prev + 1);
+    } catch (err) {
+      console.error('返信失敗:', err);
+      alert('返信の送信に失敗しました。ログイン状態や拡張機能を確認してください。');
     } finally {
-      setIsSubmitting(false);
+      setIsReplying(false);
     }
   };
 
-  const formatTimestamp = (timestamp: number) => {
-    const date = new Date(timestamp * 1000);
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    const hours = String(date.getHours()).padStart(2, '0');
-    const minutes = String(date.getMinutes()).padStart(2, '0');
-    return `${year}/${month}/${day} ${hours}:${minutes}`;
-  };
-
-  const formatNpub = (hexKey: string) => {
-    try {
-      const npub = nip19.npubEncode(hexKey);
-      return `@${npub.slice(0, 12)}...${npub.slice(-8)}`;
-    } catch (e) {
-      return `@${hexKey.slice(0, 8)}...${hexKey.slice(-8)}`;
+  const renderOrderedLine = (line: string, lineIndex: number, tags: string[][]) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return <div key={`br-${lineIndex}`} className="h-3" />;
     }
+
+    if (NOSTR_BEACON_REGEX.test(trimmed)) {
+      return <EmbeddedNoteCard key={`beacon-${lineIndex}`} beacon={trimmed} />;
+    }
+
+    const imgMatch = trimmed.match(IMAGE_URL_REGEX);
+    if (imgMatch) {
+      return (
+        <img
+          key={`img-${lineIndex}`}
+          src={trimmed}
+          alt="media"
+          onClick={(e) => e.stopPropagation()}
+          className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
+          onError={(e) => (e.currentTarget.style.display = 'none')}
+        />
+      );
+    }
+
+    if (VIDEO_URL_REGEX.test(trimmed)) {
+      return (
+        <video
+          key={`vid-${lineIndex}`}
+          src={trimmed}
+          controls
+          onClick={(e) => e.stopPropagation()}
+          className="my-2 rounded-lg max-h-96 max-w-full w-full block"
+        />
+      );
+    }
+
+    if (GENERAL_URL_REGEX.test(trimmed)) {
+      return <LinkCard key={`url-${lineIndex}`} url={trimmed} />;
+    }
+
+    return (
+      <p key={`line-${lineIndex}`} className="whitespace-pre-wrap break-words min-w-0">
+        <MentionTextRenderer text={line} tags={tags} onSelectHashtag={onSelectHashtag} />
+      </p>
+    );
   };
 
   const renderContent = (content: string, tags: string[][]) => {
-    const beacons: string[] = (content.match(NOSTR_BEACON_REGEX) || []) as string[];
-    const images: string[] = (content.match(IMAGE_REGEX) || []) as string[];
-    const videos: string[] = (content.match(VIDEO_REGEX) || []) as string[];
-
-    const textOnly = content
-      .replace(NOSTR_BEACON_REGEX, '')
-      .replace(IMAGE_REGEX, '')
-      .replace(VIDEO_REGEX, '')
-      .trim();
-
-    const matchedUrls: string[] = (textOnly.match(GENERAL_URL_REGEX) || []) as string[];
-    const otherUrls = matchedUrls.filter(
-      (url: string) => !images.includes(url) && !videos.includes(url)
-    );
+    const lines = content.split(/\r?\n/);
+    const imageCount = (content.match(ANY_IMAGE_REGEX) || []).length;
+    const isLongPost = content.length > 260 || lines.length > 6 || imageCount >= 2;
+    const shouldClamp = isLongPost && !isExpanded;
 
     return (
       <div className="min-w-0 max-w-full overflow-hidden">
-        <p className="whitespace-pre-wrap break-words min-w-0">
-          <MentionTextRenderer
-            text={textOnly}
-            tags={tags}
-            onSelectHashtag={onSelectHashtag}
-          />
-        </p>
+        <div className={shouldClamp ? 'max-h-72 overflow-hidden relative' : ''}>
+          {lines.map((line, idx) => renderOrderedLine(line, idx, tags))}
+          {shouldClamp && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-950/85 to-transparent" />
+          )}
+        </div>
 
-        {beacons.map((beacon, i) => (
-          <EmbeddedNoteCard key={i} beacon={beacon} />
-        ))}
-
-        {images.map((img, i) => (
-          <img
-            key={i}
-            src={img}
-            alt="media"
-            onClick={(e) => e.stopPropagation()}
-            className="mt-2 rounded-lg max-h-96 max-w-full object-cover"
-            onError={(e) => (e.currentTarget.style.display = 'none')}
-          />
-        ))}
-
-        {videos.map((vid, i) => (
-          <video
-            key={i}
-            src={vid}
-            controls
-            onClick={(e) => e.stopPropagation()}
-            className="mt-2 rounded-lg max-h-96 max-w-full w-full"
-          />
-        ))}
-
-        {otherUrls.map((url, i) => (
-          <LinkCard key={i} url={url} />
-        ))}
+        {isLongPost && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsExpanded((prev) => !prev);
+            }}
+            className="mt-2 text-xs font-bold text-blue-500 hover:text-blue-400 transition"
+          >
+            {isExpanded ? '折りたたむ' : '続きを読む'}
+          </button>
+        )}
       </div>
     );
   };
 
   const displayName = profile?.display_name || profile?.name || post.pubkey.slice(0, 8);
-  const reposterDisplayName = post.repostedBy
+  const handleName = profile?.name ? `@${profile.name}` : formatPubkey(post.pubkey);
+  const reposterName = post.repostedBy
     ? reposterProfile?.display_name ||
       reposterProfile?.name ||
-      formatNpub(post.repostedBy.pubkey)
+      post.repostedBy.pubkey.slice(0, 8)
     : null;
-  const replyParentName = replyParentEvent
-    ? replyParentProfile?.display_name ||
-      replyParentProfile?.name ||
-      replyParentEvent.pubkey.slice(0, 8)
-    : null;
+  const clientName = getClientName(post.tags);
+
+  const hasMyOnRelay = activePubkey
+    ? fetchedExtraReactions.some((r) => r.pubkey === activePubkey)
+    : false;
+  const finalDisplayCount =
+    myReaction && !hasMyOnRelay
+      ? fetchedExtraReactions.length + 1
+      : fetchedExtraReactions.length;
 
   const handleCardClick = () => {
-    if (!onOpenThread) return;
     const selection = window.getSelection?.();
     if (selection && selection.toString().trim().length > 0) return;
-    onOpenThread(post);
+    onOpenThread?.(post);
   };
 
   return (
-    <div
+    <article
       onClick={handleCardClick}
-      className={`p-4 transition-opacity duration-1000 overflow-hidden ${
-        post.isFading ? 'opacity-20' : 'opacity-100'
-      } ${onOpenThread ? 'cursor-pointer hover:bg-white/[0.03]' : ''}`}
-      style={{ borderBottom: '1px solid #1e293b' }}
+      className="p-4 border-b border-slate-200 dark:border-slate-800/80 hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition-colors cursor-pointer min-w-0"
     >
-      {post.repostedBy && (
-        <div className="flex items-center gap-2 mb-2.5 opacity-80 min-w-0">
-          <Repeat2 size={14} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
-          <span className="flex-shrink-0">by</span>
-          {reposterProfile?.picture ? (
-            <img
-              src={reposterProfile.picture}
-              alt={reposterDisplayName || ''}
-              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
-              onError={(e) => (e.currentTarget.style.display = 'none')}
-            />
-          ) : (
-            <div className="w-5 h-5 rounded-full bg-slate-300 dark:bg-slate-700 flex items-center justify-center text-[10px] font-bold flex-shrink-0">
-              {(reposterDisplayName || '??').slice(0, 2).toUpperCase()}
-            </div>
-          )}
-          <span className="font-semibold truncate">{reposterDisplayName}</span>
-          {reposterProfile?.name && (
-            <span className="opacity-60 truncate">@{reposterProfile.name}</span>
-          )}
-        </div>
-      )}
-
-      {replyTargetId && (
-        <div className="flex items-center gap-2 mb-2 text-sm opacity-75 min-w-0">
-          <MessageCircle size={14} strokeWidth={1.8} className="text-slate-400 flex-shrink-0" />
-          {replyParentProfile?.picture ? (
-            <img
-              src={replyParentProfile.picture}
-              alt={replyParentName || ''}
-              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
-              onError={(e) => (e.currentTarget.style.display = 'none')}
-            />
-          ) : (
-            <div className="w-5 h-5 rounded-full bg-slate-700 flex-shrink-0" />
-          )}
-          <span className="truncate">
-            {replyParentEvent
-              ? replyParentEvent.content.replace(/\s+/g, ' ').trim() || '(メディア・引用投稿)'
-              : '返信元の投稿を表示'}
-          </span>
+      {reposterName && (
+        <div className="flex items-center gap-1.5 text-xs opacity-60 mb-2 pl-9 truncate">
+          <Repeat2 size={13} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
+          <span className="truncate">{reposterName} さんがリポスト</span>
         </div>
       )}
 
@@ -1255,110 +1151,93 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
             src={profile.picture}
             alt={displayName}
             className="w-10 h-10 rounded-full object-cover flex-shrink-0"
-            onError={(e) => (e.currentTarget.style.display = 'none')}
           />
         ) : (
-          <div className="w-10 h-10 rounded-full bg-slate-300 dark:bg-slate-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
+          <div className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
             {displayName.slice(0, 2).toUpperCase()}
           </div>
         )}
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-0.5 min-w-0">
-            <div className="flex items-center gap-2 truncate min-w-0">
-              <span className="font-bold truncate">{displayName}</span>
-              <span className="text-xs opacity-50 truncate">
-                {formatNpub(post.pubkey)}
-              </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 truncate">
+              <span className="font-bold text-sm truncate">{displayName}</span>
+              <span className="text-xs opacity-60 truncate">{handleName}</span>
             </div>
             <span className="text-xs opacity-50 flex-shrink-0">
-              {formatTimestamp(post.created_at)}
+              {formatTime(post.created_at)}
             </span>
           </div>
 
-          {replyTargetId && replyParentName && (
-            <div className="text-xs opacity-60 mb-1 truncate">
-              To @{replyParentName}
-            </div>
-          )}
-
-          {hasContentWarning && !isRevealed ? (
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsRevealed(true);
-              }}
-              className="cursor-pointer my-2 p-6 rounded-2xl flex flex-col items-center justify-center gap-2 bg-white text-slate-900 border border-slate-200 dark:bg-black dark:text-slate-100 dark:border-slate-800 shadow-md transition hover:opacity-90"
-            >
-              <AlertTriangle className="w-10 h-10 text-amber-500" />
-              <span className="text-sm font-bold tracking-wide truncate max-w-full">{warningReason}</span>
-              <span className="text-xs text-blue-500 dark:text-blue-400 underline mt-1">
-                タップして表示
-              </span>
-            </div>
-          ) : (
-            renderContent(post.content, post.tags)
-          )}
+          <div className="mt-1.5 text-sm">{renderContent(post.content, post.tags)}</div>
 
           {mode === 'PHANTOM' && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex items-center justify-between gap-2 mt-3 text-xs opacity-70 min-w-0"
+              className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
             >
               <div className="flex items-center gap-3 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => openComposer('reply')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsReplyModalOpen(true);
+                  }}
                   aria-label="返信"
                   title="返信"
-                  className="flex items-center justify-center p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                  className="flex items-center gap-1.5 p-2 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
                 >
                   <MessageCircle size={14} strokeWidth={1.8} />
+                  {replyCount > 0 && <span className="text-xs font-bold">{replyCount}</span>}
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setIsRepostChoiceOpen(true)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsRepostModalOpen(true);
+                  }}
                   disabled={isReposting}
                   aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
                   title={hasReposted ? 'リポスト済' : 'リポスト'}
-                  className={`flex items-center justify-center p-2 rounded-full border transition-colors ${
+                  className={`flex items-center gap-1.5 p-2 rounded-full border transition-colors ${
                     hasReposted
                       ? 'border-green-500 text-green-500 bg-green-500/10'
                       : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
                   }`}
                 >
                   <Repeat2 size={14} strokeWidth={1.8} />
+                  {repostCount > 0 && <span className="text-xs font-bold">{repostCount}</span>}
                 </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleReactionClick}
-                    disabled={isReacting}
-                    aria-label="リアクション"
-                    title="リアクション"
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
-    myReaction
-      ? 'border-red-500 text-red-500 bg-red-500/10'
-      : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-  }`}
->
-  {myReaction ? (
-    <span>{myReaction}</span>
-  ) : (
-    <Star size={14} strokeWidth={1.8} />
-  )}
-  {finalDisplayCount > 0 && (
-    <span className="text-xs font-bold">{finalDisplayCount}</span>
-  )}
-</button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleReactionClick}
+                  disabled={isReacting}
+                  aria-label="リアクション"
+                  title="リアクション"
+                  className={`flex items-center justify-center rounded-full border transition-colors ${
+                    myReaction ? 'gap-1.5 px-2.5 py-1' : 'p-2'
+                  } ${
+                    myReaction
+                      ? 'border-red-500 text-red-500 bg-red-500/10'
+                      : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                  }`}
+                >
+                  {myReaction ? (
+                    <span>{myReaction}</span>
+                  ) : (
+                    <Star size={14} strokeWidth={1.8} />
+                  )}
+                  {finalDisplayCount > 0 && (
+                    <span className="text-xs font-bold">{finalDisplayCount}</span>
+                  )}
+                </button>
               </div>
 
-              {getClientName(post.tags) && (
+              {clientName && (
                 <span className="opacity-60 text-[11px] truncate max-w-[120px]">
-                  via <span className="font-semibold">{getClientName(post.tags)}</span>
+                  via <span className="font-semibold">{clientName}</span>
                 </span>
               )}
             </div>
@@ -1366,7 +1245,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
         </div>
       </div>
 
-      {isRepostChoiceOpen && (
+      {isRepostModalOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
           className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
@@ -1378,7 +1257,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
               <button
                 type="button"
                 onClick={async () => {
-                  setIsRepostChoiceOpen(false);
+                  setIsRepostModalOpen(false);
                   await executeDirectRepost();
                 }}
                 className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition flex items-center justify-center gap-1.5"
@@ -1390,8 +1269,9 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
               <button
                 type="button"
                 onClick={() => {
-                  setIsRepostChoiceOpen(false);
-                  openComposer('quote');
+                  setIsRepostModalOpen(false);
+                  setReplyContent(`\nnostr:${nip19.noteEncode(post.id)}`);
+                  setIsReplyModalOpen(true);
                 }}
                 className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition"
               >
@@ -1400,7 +1280,7 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
 
               <button
                 type="button"
-                onClick={() => setIsRepostChoiceOpen(false)}
+                onClick={() => setIsRepostModalOpen(false)}
                 className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-gray-300 transition"
               >
                 キャンセル
@@ -1410,41 +1290,33 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
         </div>
       )}
 
-      {composerMode && (
+      {isReplyModalOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
           className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
         >
           <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative space-y-3">
-            <h2 className="text-lg font-bold">
-              {composerMode === 'reply' ? '返信' : '引用リポスト'}
-            </h2>
+            <h2 className="text-lg font-bold">返信</h2>
 
             <div className="p-3 rounded-xl bg-slate-800/80 border border-white/10 text-xs space-y-1.5 max-h-36 overflow-y-auto">
               <div className="flex items-center justify-between gap-2 text-slate-300">
                 <span className="font-bold truncate">{displayName}</span>
-                <span className="text-[11px] opacity-60 truncate">{formatNpub(post.pubkey)}</span>
+                <span className="text-[11px] opacity-60 truncate">{handleName}</span>
               </div>
               <p className="whitespace-pre-wrap break-words text-slate-200 line-clamp-4">
                 {post.content}
               </p>
             </div>
 
-            <form onSubmit={handleComposerSubmit}>
+            <form onSubmit={handleReplySubmit}>
               <div className="relative">
                 <textarea
                   ref={textareaRef}
-                  value={composerContent}
-                  onChange={handleComposerTextChange}
-                  onKeyDown={handleComposerKeyDown}
+                  value={replyContent}
+                  onChange={handleReplyTextChange}
+                  onKeyDown={handleReplyKeyDown}
                   onPaste={handlePaste}
-                  placeholder={
-                    isUploading
-                      ? 'アップロード中...'
-                      : composerMode === 'reply'
-                        ? '返信を入力... (@でメンション)'
-                        : '引用コメントを入力... (@でメンション)'
-                  }
+                  placeholder={isUploading ? 'アップロード中...' : '返信を入力... (@でメンション)'}
                   disabled={isUploading}
                   className="w-full h-28 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
                 />
@@ -1527,23 +1399,26 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={closeComposer}
+                    onClick={() => {
+                      if (!isReplying && !isUploading) {
+                        setIsReplyModalOpen(false);
+                        setReplyContent('');
+                      }
+                    }}
                     className="px-4 py-2 text-xs font-bold text-gray-400 hover:text-white"
                   >
                     キャンセル
                   </button>
                   <button
                     type="submit"
-                    disabled={isSubmitting || isUploading || !composerContent.trim()}
+                    disabled={isReplying || isUploading || !replyContent.trim()}
                     className="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition"
                   >
-                    {isSubmitting
+                    {isReplying
                       ? '送信中...'
                       : isUploading
                         ? 'アップロード中...'
-                        : composerMode === 'reply'
-                          ? '返信する'
-                          : '引用投稿する'}
+                        : '返信する'}
                   </button>
                 </div>
               </div>
@@ -1551,6 +1426,6 @@ export function PostCard({ post, mode, auth, onOpenThread, onSelectHashtag }: Po
           </div>
         </div>
       )}
-    </div>
+    </article>
   );
 }
