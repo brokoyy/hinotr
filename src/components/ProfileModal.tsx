@@ -17,6 +17,7 @@ import {
   Loader2,
   UserPlus,
   UserCheck,
+  ChevronDown,
 } from 'lucide-react';
 import type { AppMode } from '../types/nostr';
 import {
@@ -71,6 +72,7 @@ interface Kind0Metadata {
 
 type ComposerMode = 'reply' | 'quote' | null;
 
+const POST_FETCH_LIMIT = 178;
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
@@ -80,6 +82,12 @@ function getPublishTargetRelays(): string[] {
   const writeRelays = getWriteRelays();
   return Array.from(
     new Set([...writeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
+
+function getReadTargetRelays(): string[] {
+  return Array.from(
+    new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
   );
 }
 
@@ -223,6 +231,10 @@ export function ProfileModal({
 
   const [userPosts, setUserPosts] = useState<NostrEvent[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
+  const [oldestPostCreatedAt, setOldestPostCreatedAt] = useState<number | null>(null);
+
   const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
   const [myReactionsMap, setMyReactionsMap] = useState<Record<string, string>>({});
   const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
@@ -253,6 +265,54 @@ export function ProfileModal({
 
   const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
 
+  const hydrateReactionsForPosts = async (
+    targetPosts: NostrEvent[],
+    relays: string[],
+    onDone?: (
+      rxMap: Record<string, NostrEvent[]>,
+      mineMap: Record<string, string>
+    ) => void
+  ) => {
+    const postIds = targetPosts.map((p) => p.id);
+    if (postIds.length === 0) return;
+
+    const fetchedReactions = await pool.querySync(relays, {
+      '#e': postIds,
+      kinds: [7],
+      limit: Math.max(200, postIds.length * 4),
+    } as any);
+
+    const rxMap: Record<string, NostrEvent[]> = {};
+    const initialMine: Record<string, string> = {};
+
+    for (const id of postIds) {
+      rxMap[id] = [];
+      try {
+        const saved = localStorage.getItem(`hinotr_reaction_${id}`);
+        if (saved) initialMine[id] = saved;
+      } catch {}
+    }
+
+    for (const r of fetchedReactions) {
+      const eTags = r.tags?.filter((t) => t[0] === 'e' && t[1]) || [];
+      const targetId = eTags.length > 0 ? eTags[eTags.length - 1][1] : undefined;
+      if (targetId && rxMap[targetId]) {
+        if (!rxMap[targetId].some((ex) => ex.id === r.id)) {
+          rxMap[targetId].push(r);
+        }
+        if (auth?.pubkey && r.pubkey === auth.pubkey) {
+          const emoji = '🎸🎤';
+          initialMine[targetId] = emoji;
+          try {
+            localStorage.setItem(`hinotr_reaction_${targetId}`, emoji);
+          } catch {}
+        }
+      }
+    }
+
+    onDone?.(rxMap, initialMine);
+  };
+
   useEffect(() => {
     if (!isOpen || !pubkey) {
       setIsEditing(false);
@@ -262,14 +322,15 @@ export function ProfileModal({
     let isMounted = true;
     setLoadingProfile(true);
     setLoadingPosts(true);
+    setIsLoadingMore(false);
+    setHasMorePosts(false);
+    setOldestPostCreatedAt(null);
     setMetadata(initialProfile ?? null);
     setUserPosts([]);
     setIsFollowing(false);
     setLatestContactEvent(null);
 
-    const relays = Array.from(
-      new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
-    );
+    const relays = getReadTargetRelays();
 
     const fetchProfileAndPosts = async () => {
       try {
@@ -282,7 +343,7 @@ export function ProfileModal({
           pool.querySync(relays, {
             kinds: [1, 1111],
             authors: [pubkey],
-            limit: 50,
+            limit: POST_FETCH_LIMIT,
           } as any),
         ];
 
@@ -343,46 +404,19 @@ export function ProfileModal({
         setUserPosts(sortedPosts);
         setLoadingPosts(false);
 
-        const postIds = sortedPosts.map((p) => p.id);
-        if (postIds.length > 0) {
-          const fetchedReactions = await pool.querySync(relays, {
-            '#e': postIds,
-            kinds: [7],
-            limit: 200,
-          } as any);
+        if (sortedPosts.length > 0) {
+          setOldestPostCreatedAt(sortedPosts[sortedPosts.length - 1].created_at);
+          setHasMorePosts(authoredEvents.length >= POST_FETCH_LIMIT);
+        } else {
+          setHasMorePosts(false);
+        }
 
-          if (!isMounted) return;
-
-          const rxMap: Record<string, NostrEvent[]> = {};
-          const initialMine: Record<string, string> = {};
-
-          for (const id of postIds) {
-            rxMap[id] = [];
-            try {
-              const saved = localStorage.getItem(`hinotr_reaction_${id}`);
-              if (saved) initialMine[id] = saved;
-            } catch {}
-          }
-
-          for (const r of fetchedReactions) {
-            const eTags = r.tags?.filter((t) => t[0] === 'e' && t[1]) || [];
-            const targetId = eTags.length > 0 ? eTags[eTags.length - 1][1] : undefined;
-            if (targetId && rxMap[targetId]) {
-              if (!rxMap[targetId].some((ex) => ex.id === r.id)) {
-                rxMap[targetId].push(r);
-              }
-              if (auth?.pubkey && r.pubkey === auth.pubkey) {
-                const emoji = '🎸🎤';
-                initialMine[targetId] = emoji;
-                try {
-                  localStorage.setItem(`hinotr_reaction_${targetId}`, emoji);
-                } catch {}
-              }
-            }
-          }
-
-          setReactionsByPost(rxMap);
-          setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+        if (sortedPosts.length > 0) {
+          await hydrateReactionsForPosts(sortedPosts, relays, (rxMap, initialMine) => {
+            if (!isMounted) return;
+            setReactionsByPost(rxMap);
+            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+          });
         }
       } catch (e) {
         console.error('プロフィール・投稿取得失敗:', e);
@@ -400,6 +434,58 @@ export function ProfileModal({
       isMounted = false;
     };
   }, [isOpen, pubkey, auth?.pubkey]);
+
+  const handleLoadMorePosts = async () => {
+    if (!pubkey || isLoadingMore || oldestPostCreatedAt === null) return;
+
+    setIsLoadingMore(true);
+    const relays = getReadTargetRelays();
+    const untilTs = oldestPostCreatedAt - 1;
+
+    try {
+      const olderEvents = await pool.querySync(relays, {
+        kinds: [1, 1111],
+        authors: [pubkey],
+        until: untilTs,
+        limit: POST_FETCH_LIMIT,
+      } as any);
+
+      const mergedMap = new Map<string, NostrEvent>();
+      for (const ev of userPosts) {
+        if (ev?.id) mergedMap.set(ev.id, ev);
+      }
+
+      const newlyAdded: NostrEvent[] = [];
+      for (const ev of olderEvents) {
+        if (ev?.id && !mergedMap.has(ev.id)) {
+          mergedMap.set(ev.id, ev);
+          newlyAdded.push(ev);
+        }
+      }
+
+      const sortedAll = Array.from(mergedMap.values()).sort(
+        (a, b) => b.created_at - a.created_at
+      );
+      setUserPosts(sortedAll);
+
+      if (sortedAll.length > 0) {
+        setOldestPostCreatedAt(sortedAll[sortedAll.length - 1].created_at);
+      }
+      setHasMorePosts(olderEvents.length >= POST_FETCH_LIMIT && newlyAdded.length > 0);
+
+      if (newlyAdded.length > 0) {
+        await hydrateReactionsForPosts(newlyAdded, relays, (rxMap, initialMine) => {
+          setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+          setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+        });
+      }
+    } catch (e) {
+      console.error('過去投稿の追加取得失敗:', e);
+      alert('過去投稿の読み込みに失敗しました。');
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
 
   if (!isOpen || !pubkey) return null;
 
@@ -1212,7 +1298,35 @@ export function ProfileModal({
               ) : userPosts.length === 0 ? (
                 <div className="p-8 text-center text-xs opacity-50">投稿はまだありません</div>
               ) : (
-                userPosts.map(renderUserPostItem)
+                <>
+                  {userPosts.map(renderUserPostItem)}
+                  {hasMorePosts && (
+                    <div className="p-4 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={handleLoadMorePosts}
+                        disabled={isLoadingMore}
+                        className={`flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold border transition disabled:opacity-50 ${
+                          isDark
+                            ? 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                            : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800'
+                        }`}
+                      >
+                        {isLoadingMore ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" />
+                            <span>読み込み中...</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown size={14} />
+                            <span>もっと読み込む</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
