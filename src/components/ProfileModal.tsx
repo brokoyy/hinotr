@@ -15,6 +15,8 @@ import {
   Smile,
   ImagePlus,
   Loader2,
+  UserPlus,
+  UserCheck,
 } from 'lucide-react';
 import type { AppMode } from '../types/nostr';
 import {
@@ -215,6 +217,10 @@ export function ProfileModal({
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [isTogglingFollow, setIsTogglingFollow] = useState(false);
+  const [latestContactEvent, setLatestContactEvent] = useState<NostrEvent | null>(null);
+
   const [userPosts, setUserPosts] = useState<NostrEvent[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
@@ -258,6 +264,8 @@ export function ProfileModal({
     setLoadingPosts(true);
     setMetadata(initialProfile ?? null);
     setUserPosts([]);
+    setIsFollowing(false);
+    setLatestContactEvent(null);
 
     const relays = Array.from(
       new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
@@ -265,7 +273,7 @@ export function ProfileModal({
 
     const fetchProfileAndPosts = async () => {
       try {
-        const [profileEvents, authoredEvents] = await Promise.all([
+        const queries: Promise<NostrEvent[]>[] = [
           pool.querySync(relays, {
             kinds: [0],
             authors: [pubkey],
@@ -276,9 +284,33 @@ export function ProfileModal({
             authors: [pubkey],
             limit: 50,
           } as any),
-        ]);
+        ];
+
+        if (auth?.pubkey && auth.pubkey !== pubkey) {
+          queries.push(
+            pool.querySync(relays, {
+              kinds: [3],
+              authors: [auth.pubkey],
+              limit: 5,
+            } as any)
+          );
+        }
+
+        const results = await Promise.all(queries);
+        const profileEvents = results[0] || [];
+        const authoredEvents = results[1] || [];
+        const contactEvents = results[2] || [];
 
         if (!isMounted) return;
+
+        if (contactEvents.length > 0) {
+          const latestContact = contactEvents.sort((a, b) => b.created_at - a.created_at)[0];
+          setLatestContactEvent(latestContact);
+          const followed = Array.isArray(latestContact.tags)
+            ? latestContact.tags.some((t) => t[0] === 'p' && t[1] === pubkey)
+            : false;
+          setIsFollowing(followed);
+        }
 
         if (profileEvents.length > 0) {
           const latest = profileEvents.sort((a, b) => b.created_at - a.created_at)[0];
@@ -399,6 +431,51 @@ export function ProfileModal({
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {}
+  };
+
+  const handleToggleFollow = async () => {
+    if (
+      mode === 'HINOTORI' ||
+      !auth?.pubkey ||
+      !pubkey ||
+      isOwnProfile ||
+      isTogglingFollow
+    ) {
+      return;
+    }
+
+    setIsTogglingFollow(true);
+    const nextFollowing = !isFollowing;
+    const prevTags = Array.isArray(latestContactEvent?.tags) ? latestContactEvent.tags : [];
+
+    try {
+      const nextTags = nextFollowing
+        ? prevTags.some((t) => t[0] === 'p' && t[1] === pubkey)
+          ? prevTags
+          : [...prevTags, ['p', pubkey]]
+        : prevTags.filter((t) => !(t[0] === 'p' && t[1] === pubkey));
+
+      const template = {
+        kind: 3,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: nextTags,
+        content: latestContactEvent?.content ?? '',
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('フォローリストイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setLatestContactEvent(signedEvent);
+      setIsFollowing(nextFollowing);
+    } catch (err) {
+      console.error('フォロー更新エラー:', err);
+      alert('フォロー状態の更新に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsTogglingFollow(false);
+    }
   };
 
   const startEditing = () => {
@@ -858,17 +935,6 @@ export function ProfileModal({
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            {isOwnProfile && !isEditing && (
-              <button
-                type="button"
-                onClick={startEditing}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-slate-700 hover:border-slate-500 transition"
-              >
-                <SquarePen size={14} strokeWidth={1.8} />
-                <span>プロフィール編集</span>
-              </button>
-            )}
-
             {isOwnProfile && (
               <button
                 type="button"
@@ -1046,14 +1112,53 @@ export function ProfileModal({
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleCopyNpub}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition"
-                >
-                  {copied ? <Check size={12} /> : <Copy size={12} />}
-                  <span>{copied ? 'コピー済' : 'npub'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyNpub}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition"
+                  >
+                    {copied ? <Check size={12} /> : <Copy size={12} />}
+                    <span>{copied ? 'コピー済' : 'npub'}</span>
+                  </button>
+
+                  {isOwnProfile ? (
+                    <button
+                      type="button"
+                      onClick={startEditing}
+                      className="flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border border-slate-700 hover:border-slate-500 transition"
+                    >
+                      <SquarePen size={12} strokeWidth={1.8} />
+                      <span>プロフィールを編集</span>
+                    </button>
+                  ) : (
+                    mode === 'PHANTOM' &&
+                    auth?.pubkey && (
+                      <button
+                        type="button"
+                        onClick={handleToggleFollow}
+                        disabled={isTogglingFollow}
+                        className={`flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border transition disabled:opacity-50 ${
+                          isFollowing
+                            ? 'border-blue-500 bg-blue-600/20 text-blue-300 hover:border-red-500 hover:bg-red-500/15 hover:text-red-300'
+                            : 'border-blue-500 bg-blue-600 text-white hover:bg-blue-500'
+                        }`}
+                      >
+                        {isFollowing ? (
+                          <>
+                            <UserCheck size={12} strokeWidth={2} />
+                            <span>フォロー中</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus size={12} strokeWidth={2} />
+                            <span>フォロー</span>
+                          </>
+                        )}
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
 
               {loadingProfile && !metadata ? (
