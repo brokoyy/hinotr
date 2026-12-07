@@ -89,6 +89,12 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEY_THEME, theme);
     } catch (e) {}
+
+    if (theme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
   }, [theme]);
 
   const { posts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
