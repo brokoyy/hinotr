@@ -70,6 +70,13 @@ interface Kind0Metadata {
   website?: string;
 }
 
+interface QuotedPostPreview {
+  event: NostrEvent;
+  authorName: string;
+  authorHandle: string;
+  authorPicture?: string;
+}
+
 type ComposerMode = 'reply' | 'quote' | null;
 
 const POST_FETCH_LIMIT = 178;
@@ -78,6 +85,7 @@ const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
 const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
+const NOSTR_QUOTE_TOKEN_REGEX = /(?:nostr:)?((?:note1|nevent1)[023456789acdefghjklmnpqrstuvwxyz]+)/gi;
 
 function getPublishTargetRelays(): string[] {
   const writeRelays = getWriteRelays();
@@ -92,23 +100,65 @@ function getReadTargetRelays(): string[] {
   );
 }
 
+function extractQuoteTargetIds(ev: NostrEvent): string[] {
+  const ids = new Set<string>();
+
+  for (const tag of ev.tags || []) {
+    if (tag[0] === 'q' && tag[1]) {
+      ids.add(tag[1]);
+    }
+  }
+
+  const matches = ev.content.matchAll(NOSTR_QUOTE_TOKEN_REGEX);
+  for (const match of matches) {
+    const bech32 = match[1];
+    if (!bech32) continue;
+    try {
+      const decoded = nip19.decode(bech32);
+      if (decoded.type === 'note' && typeof decoded.data === 'string') {
+        ids.add(decoded.data);
+      } else if (decoded.type === 'nevent' && decoded.data?.id) {
+        ids.add(decoded.data.id);
+      }
+    } catch {}
+  }
+
+  return Array.from(ids);
+}
+
+function stripQuoteTokensFromLine(line: string): string {
+  return line.replace(NOSTR_QUOTE_TOKEN_REGEX, '').trim();
+}
+
 function ProfilePostBody({
   content,
   tags,
+  quotedPreviews,
   onSelectHashtag,
+  onOpenThread,
+  isDark,
 }: {
   content: string;
   tags: string[][];
+  quotedPreviews: Record<string, QuotedPostPreview>;
   onSelectHashtag?: (tag: string) => void;
+  onOpenThread?: (post: NostrEvent) => void;
+  isDark: boolean;
 }) {
   const lines = content.split(/\r?\n/);
+  const previews = Object.values(quotedPreviews);
 
   return (
     <div className="min-w-0 max-w-full overflow-hidden space-y-1">
       {lines.map((line, lineIndex) => {
-        const trimmed = line.trim();
+        const cleanedLine = stripQuoteTokensFromLine(line);
+        const trimmed = cleanedLine.trim();
+
         if (!trimmed) {
-          return <div key={`br-${lineIndex}`} className="h-2.5" />;
+          if (!line.trim()) {
+            return <div key={`br-${lineIndex}`} className="h-2.5" />;
+          }
+          return null;
         }
 
         if (IMAGE_URL_REGEX.test(trimmed)) {
@@ -151,7 +201,7 @@ function ProfilePostBody({
           );
         }
 
-        const parts = line.split(INLINE_IMAGE_REGEX);
+        const parts = cleanedLine.split(INLINE_IMAGE_REGEX);
         const hasInlineImage = parts.some((part) => IMAGE_URL_REGEX.test(part.trim()));
 
         if (!hasInlineImage) {
@@ -161,7 +211,7 @@ function ProfilePostBody({
               className="text-sm leading-relaxed whitespace-pre-wrap break-words min-w-0"
             >
               <HashtagClickableText
-                text={line}
+                text={cleanedLine}
                 tags={tags}
                 onSelectHashtag={onSelectHashtag}
               />
@@ -203,6 +253,40 @@ function ProfilePostBody({
           </div>
         );
       })}
+
+      {previews.map((q) => (
+        <div
+          key={q.event.id}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenThread?.(q.event);
+          }}
+          className={`mt-2 p-3 rounded-xl border transition-colors cursor-pointer ${
+            isDark
+              ? 'bg-slate-900/90 border-slate-700/80 hover:bg-slate-800/80'
+              : 'bg-orange-50/70 border-orange-200/90 hover:bg-orange-100/70'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0 mb-1">
+            {q.authorPicture ? (
+              <img
+                src={q.authorPicture}
+                alt={q.authorName}
+                className="w-4 h-4 rounded-full object-cover flex-shrink-0"
+              />
+            ) : (
+              <div className="w-4 h-4 rounded-full bg-slate-600 text-white text-[9px] font-bold flex items-center justify-center flex-shrink-0">
+                {q.authorName.slice(0, 1).toUpperCase()}
+              </div>
+            )}
+            <span className="text-xs font-bold truncate">{q.authorName}</span>
+            <span className="text-[11px] opacity-60 truncate">{q.authorHandle}</span>
+          </div>
+          <p className="text-xs leading-relaxed whitespace-pre-wrap break-words opacity-90 line-clamp-4">
+            {q.event.content}
+          </p>
+        </div>
+      ))}
     </div>
   );
 }
@@ -234,6 +318,7 @@ export function ProfileModal({
   const [latestContactEvent, setLatestContactEvent] = useState<NostrEvent | null>(null);
 
   const [userPosts, setUserPosts] = useState<NostrEvent[]>([]);
+  const [quotedPostsMap, setQuotedPostsMap] = useState<Record<string, QuotedPostPreview>>({});
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMorePosts, setHasMorePosts] = useState(false);
@@ -317,6 +402,76 @@ export function ProfileModal({
     onDone?.(rxMap, initialMine);
   };
 
+  const hydrateQuotedPosts = async (
+    targetPosts: NostrEvent[],
+    relays: string[],
+    onDone?: (map: Record<string, QuotedPostPreview>) => void
+  ) => {
+    const quoteIds = Array.from(
+      new Set(targetPosts.flatMap((ev) => extractQuoteTargetIds(ev)))
+    );
+    if (quoteIds.length === 0) return;
+
+    const quotedEvents = await pool.querySync(relays, {
+      ids: quoteIds,
+      kinds: [1, 1111],
+      limit: Math.max(50, quoteIds.length * 2),
+    } as any);
+
+    const eventById = new Map<string, NostrEvent>();
+    for (const qEv of quotedEvents) {
+      if (qEv?.id && !eventById.has(qEv.id)) {
+        eventById.set(qEv.id, qEv);
+      }
+    }
+
+    const authorPubkeys = Array.from(
+      new Set(Array.from(eventById.values()).map((ev) => ev.pubkey))
+    );
+
+    const profileByPubkey = new Map<string, Kind0Metadata>();
+    if (authorPubkeys.length > 0) {
+      const profileEvents = await pool.querySync(relays, {
+        kinds: [0],
+        authors: authorPubkeys,
+        limit: Math.max(50, authorPubkeys.length * 3),
+      } as any);
+
+      const sortedProfiles = profileEvents.sort((a, b) => b.created_at - a.created_at);
+      for (const pEv of sortedProfiles) {
+        if (!profileByPubkey.has(pEv.pubkey)) {
+          try {
+            profileByPubkey.set(pEv.pubkey, JSON.parse(pEv.content));
+          } catch {}
+        }
+      }
+    }
+
+    const nextMap: Record<string, QuotedPostPreview> = {};
+    for (const qId of quoteIds) {
+      const qEv = eventById.get(qId);
+      if (!qEv) continue;
+      const prof = profileByPubkey.get(qEv.pubkey);
+      const qNpub = (() => {
+        try {
+          return nip19.npubEncode(qEv.pubkey);
+        } catch {
+          return qEv.pubkey;
+        }
+      })();
+      nextMap[qId] = {
+        event: qEv,
+        authorName: prof?.display_name || prof?.name || `${qNpub.slice(0, 12)}...`,
+        authorHandle: prof?.name
+          ? `@${prof.name}`
+          : `@${qNpub.slice(0, 10)}...${qNpub.slice(-4)}`,
+        authorPicture: prof?.picture,
+      };
+    }
+
+    onDone?.(nextMap);
+  };
+
   useEffect(() => {
     if (!isOpen || !pubkey) {
       setIsEditing(false);
@@ -337,6 +492,7 @@ export function ProfileModal({
     setOldestPostCreatedAt(null);
     setMetadata(initialProfile ?? null);
     setUserPosts([]);
+    setQuotedPostsMap({});
     setIsFollowing(false);
     setLatestContactEvent(null);
 
@@ -422,11 +578,17 @@ export function ProfileModal({
         }
 
         if (sortedPosts.length > 0) {
-          await hydrateReactionsForPosts(sortedPosts, relays, (rxMap, initialMine) => {
-            if (!isMounted) return;
-            setReactionsByPost(rxMap);
-            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
-          });
+          await Promise.all([
+            hydrateReactionsForPosts(sortedPosts, relays, (rxMap, initialMine) => {
+              if (!isMounted) return;
+              setReactionsByPost(rxMap);
+              setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+            }),
+            hydrateQuotedPosts(sortedPosts, relays, (qMap) => {
+              if (!isMounted) return;
+              setQuotedPostsMap((prev) => ({ ...prev, ...qMap }));
+            }),
+          ]);
         }
       } catch (e) {
         console.error('プロフィール・投稿取得失敗:', e);
@@ -493,10 +655,15 @@ export function ProfileModal({
       setHasMorePosts(olderEvents.length >= POST_FETCH_LIMIT && newlyAdded.length > 0);
 
       if (newlyAdded.length > 0) {
-        await hydrateReactionsForPosts(newlyAdded, relays, (rxMap, initialMine) => {
-          setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
-          setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
-        });
+        await Promise.all([
+          hydrateReactionsForPosts(newlyAdded, relays, (rxMap, initialMine) => {
+            setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+          }),
+          hydrateQuotedPosts(newlyAdded, relays, (qMap) => {
+            setQuotedPostsMap((prev) => ({ ...prev, ...qMap }));
+          }),
+        ]);
       }
     } catch (e) {
       console.error('過去投稿の追加取得失敗:', e);
@@ -857,8 +1024,8 @@ export function ProfileModal({
         tags.push(['e', composerTargetEvent.id, '', 'reply']);
         tags.push(['p', composerTargetEvent.pubkey]);
       } else if (composerMode === 'quote') {
+        // 引用リポストは返信ではないため 'e' (reply) タグは付与せず 'q' のみ設定する
         tags.push(['q', composerTargetEvent.id]);
-        tags.push(['p', composerTargetEvent.pubkey]);
         const noteId = nip19.noteEncode(composerTargetEvent.id);
         const beacon = `nostr:${noteId}`;
         if (!finalContent.includes(noteId)) {
@@ -900,6 +1067,14 @@ export function ProfileModal({
     const hasReposted = Boolean(repostedMap[ev.id]);
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
 
+    const quoteIds = extractQuoteTargetIds(ev);
+    const postQuotePreviews: Record<string, QuotedPostPreview> = {};
+    for (const qId of quoteIds) {
+      if (quotedPostsMap[qId]) {
+        postQuotePreviews[qId] = quotedPostsMap[qId];
+      }
+    }
+
     return (
       <article
         key={ev.id}
@@ -911,7 +1086,7 @@ export function ProfileModal({
         className={`p-4 border-b transition-colors cursor-pointer min-w-0 ${
           isDark
             ? 'border-slate-800/80 hover:bg-white/[0.04]'
-            : 'border-slate-200/80 hover:bg-slate-50/70'
+            : 'border-orange-200/70 hover:bg-orange-100/40'
         }`}
       >
         <div className="flex items-start gap-3 min-w-0">
@@ -942,7 +1117,10 @@ export function ProfileModal({
               <ProfilePostBody
                 content={ev.content}
                 tags={ev.tags}
+                quotedPreviews={postQuotePreviews}
                 onSelectHashtag={onSelectHashtag}
+                onOpenThread={onOpenThread}
+                isDark={isDark}
               />
             </div>
 
@@ -1012,19 +1190,21 @@ export function ProfileModal({
       ref={modalScrollRef}
       onScroll={handleModalScroll}
       className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
-        isDark ? 'bg-black/95 text-white' : 'bg-white text-slate-900'
+        isDark ? 'bg-[#090d16] text-white' : 'bg-orange-50 text-slate-900'
       }`}
     >
       <div
         className={`w-full max-w-xl min-h-screen flex flex-col border-x ${
-          isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
+          isDark
+            ? 'border-slate-800/90 bg-[#0b1120]'
+            : 'border-orange-200/80 bg-orange-50'
         }`}
       >
         <div
           className={`sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b backdrop-blur-md ${
             isDark
-              ? 'bg-slate-950/90 border-slate-800 text-white'
-              : 'bg-white/90 border-slate-200 text-slate-900'
+              ? 'bg-[#0b1120]/90 border-slate-800 text-white'
+              : 'bg-orange-50/90 border-orange-200 text-slate-900'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -1072,7 +1252,7 @@ export function ProfileModal({
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
                     ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-white border-orange-200 text-slate-900'
                 }`}
               />
             </div>
@@ -1086,7 +1266,7 @@ export function ProfileModal({
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
                     ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-white border-orange-200 text-slate-900'
                 }`}
               />
             </div>
@@ -1100,7 +1280,7 @@ export function ProfileModal({
                 className={`w-full px-3 py-2 rounded-xl border resize-none ${
                   isDark
                     ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-white border-orange-200 text-slate-900'
                 }`}
               />
             </div>
@@ -1115,7 +1295,7 @@ export function ProfileModal({
                 className={`w-full px-3 py-2 rounded-xl border font-mono ${
                   isDark
                     ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-white border-orange-200 text-slate-900'
                 }`}
               />
             </div>
@@ -1130,7 +1310,7 @@ export function ProfileModal({
                 className={`w-full px-3 py-2 rounded-xl border font-mono ${
                   isDark
                     ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-white border-orange-200 text-slate-900'
                 }`}
               />
             </div>
@@ -1145,7 +1325,7 @@ export function ProfileModal({
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
                     ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-white border-orange-200 text-slate-900'
                 }`}
               />
             </div>
@@ -1160,7 +1340,7 @@ export function ProfileModal({
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
                     ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-white border-orange-200 text-slate-900'
                 }`}
               />
             </div>
@@ -1198,7 +1378,7 @@ export function ProfileModal({
 
             <div
               className={`relative z-10 px-4 pb-4 border-b ${
-                isDark ? 'border-slate-800' : 'border-slate-200'
+                isDark ? 'border-slate-800' : 'border-orange-200/80'
               }`}
             >
               <div className="-mt-10 mb-3 flex items-end justify-between gap-2">
@@ -1207,13 +1387,13 @@ export function ProfileModal({
                     src={metadata.picture}
                     alt={displayName}
                     className={`relative z-10 w-20 h-20 rounded-full object-cover flex-shrink-0 border-4 bg-slate-800 ${
-                      isDark ? 'border-slate-950' : 'border-white'
+                      isDark ? 'border-[#0b1120]' : 'border-orange-50'
                     }`}
                   />
                 ) : (
                   <div
                     className={`relative z-10 w-20 h-20 rounded-full flex-shrink-0 border-4 bg-slate-700 text-white flex items-center justify-center text-lg font-bold ${
-                      isDark ? 'border-slate-950' : 'border-white'
+                      isDark ? 'border-[#0b1120]' : 'border-orange-50'
                     }`}
                   >
                     {displayName.slice(0, 2).toUpperCase()}
@@ -1309,7 +1489,9 @@ export function ProfileModal({
             <div>
               <div
                 className={`px-4 py-2.5 text-xs font-bold opacity-75 border-b ${
-                  isDark ? 'border-slate-800/80 bg-slate-900/40' : 'border-slate-200/80 bg-slate-50'
+                  isDark
+                    ? 'border-slate-800/80 bg-slate-900/40'
+                    : 'border-orange-200/80 bg-orange-100/50'
                 }`}
               >
                 投稿一覧
@@ -1331,7 +1513,7 @@ export function ProfileModal({
                         className={`flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold border transition disabled:opacity-50 ${
                           isDark
                             ? 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
-                            : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800'
+                            : 'border-orange-200 bg-white hover:bg-orange-100/70 text-slate-800'
                         }`}
                       >
                         {isLoadingMore ? (
