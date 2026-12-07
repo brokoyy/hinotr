@@ -1,5 +1,3 @@
-import React from 'react';
-
 interface BzIconProps {
   size?: number;
   className?: string;
