@@ -335,7 +335,6 @@ export function ProfileModal({
   const [reactingId, setReactingId] = useState<string | null>(null);
   const [repostingId, setRepostingId] = useState<string | null>(null);
 
-  // Zap モーダル用ステート
   const [zapTargetEvent, setZapTargetEvent] = useState<NostrEvent | null>(null);
   const [zapPreset, setZapPreset] = useState<number | null>(178);
   const [zapAmountInput, setZapAmountInput] = useState<string>('178');
@@ -1596,6 +1595,12 @@ export function ProfileModal({
                     {metadata?.nip05 && (
                       <div className="text-xs text-blue-400 mt-0.5">{metadata.nip05}</div>
                     )}
+                    {metadata?.lud16 && (
+                      <div className="inline-flex items-center gap-1 text-xs text-amber-400 font-mono break-all mt-0.5">
+                        <Zap size={12} strokeWidth={2.2} className="flex-shrink-0" />
+                        <span>{metadata.lud16}</span>
+                      </div>
+                    )}
                   </div>
 
                   {metadata?.about && (
@@ -1614,13 +1619,6 @@ export function ProfileModal({
                       <span>{metadata.website}</span>
                       <ExternalLink size={12} />
                     </a>
-                  )}
-
-                  {metadata?.lud16 && (
-                    <div className="inline-flex items-center gap-1 text-xs text-amber-400 font-mono break-all">
-                      <Zap size={12} strokeWidth={2.2} className="flex-shrink-0" />
-                      <span>{metadata.lud16}</span>
-                    </div>
                   )}
 
                   <div className="pt-1 text-[11px] font-mono opacity-50 break-all">
