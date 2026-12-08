@@ -88,10 +88,11 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-2">
-        {/* 通知ボタン（未読時は animate-pulse で炎が点滅） */}
+        {/* 通知ボタン */}
         <button
           onClick={onOpenNotifications}
-          className={`p-2 text-sm rounded-xl transition border relative ${
+          aria-label="通知"
+          className={`p-1.5 text-sm rounded-xl transition border relative flex items-center justify-center ${
             hasUnread
               ? isDark
                 ? 'bg-orange-500/20 border-orange-500/50 text-orange-400 animate-pulse'
@@ -102,7 +103,11 @@ export const Header: React.FC<HeaderProps> = ({
           }`}
           title="通知"
         >
-          <span className="inline-block">🔥</span>
+          <img
+            src="/phantom.png"
+            alt=""
+            className="w-6 h-6 object-contain rounded-full pointer-events-none select-none"
+          />
           {hasUnread && (
             <span className="absolute top-1 right-1 w-2 h-2 bg-orange-500 rounded-full animate-ping" />
           )}
