@@ -10,6 +10,8 @@ import {
   Loader2,
   Quote,
   CornerUpLeft,
+  Zap,
+  X,
 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
@@ -22,6 +24,7 @@ import {
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
+import { PRESET_ZAP_AMOUNTS, sendZap } from '../lib/zap';
 import { EmojiPicker } from './EmojiPicker';
 import { HashtagClickableText } from './HashtagModal';
 import {
@@ -47,6 +50,7 @@ interface Profile {
   banner?: string;
   nip05?: string;
   website?: string;
+  lud16?: string;
 }
 
 interface PostCardProps {
@@ -322,6 +326,7 @@ function EmbeddedNoteCard({
               banner: data.banner,
               nip05: data.nip05,
               website: data.website,
+              lud16: data.lud16,
             });
           }
         }
@@ -578,6 +583,15 @@ export function PostCard({
   const [isReposting, setIsReposting] = useState(false);
   const [isRepostModalOpen, setIsRepostModalOpen] = useState(false);
 
+  const [isZapModalOpen, setIsZapModalOpen] = useState(false);
+  const [zapPreset, setZapPreset] = useState<number | null>(178);
+  const [zapAmountInput, setZapAmountInput] = useState<string>('178');
+  const [zapComment, setZapComment] = useState<string>('');
+  const [isZapping, setIsZapping] = useState<boolean>(false);
+  const [zapError, setZapError] = useState<string | null>(null);
+  const [zapStatus, setZapStatus] = useState<string | null>(null);
+  const [zappedSatsTotal, setZappedSatsTotal] = useState<number>(0);
+
   const [isExpanded, setIsExpanded] = useState(false);
 
   const [isReplyModalOpen, setIsReplyModalOpen] = useState(false);
@@ -637,6 +651,7 @@ export function PostCard({
               banner: parsed.banner,
               nip05: parsed.nip05,
               website: parsed.website,
+              lud16: parsed.lud16,
             });
           } catch {}
         }
@@ -857,6 +872,81 @@ export function PostCard({
   const handleUserClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     onSelectUser?.(post.pubkey, profile);
+  };
+
+  const handleOpenZapModal = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setZapPreset(178);
+    setZapAmountInput('178');
+    setZapComment('');
+    setZapError(null);
+    setZapStatus(null);
+    setIsZapModalOpen(true);
+  };
+
+  const handleCloseZapModal = () => {
+    if (isZapping) return;
+    setIsZapModalOpen(false);
+    setZapError(null);
+    setZapStatus(null);
+  };
+
+  const handleZapAmountInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    setZapAmountInput(raw);
+    const num = Number(raw);
+    if ((PRESET_ZAP_AMOUNTS as readonly number[]).includes(num)) {
+      setZapPreset(num);
+    } else {
+      setZapPreset(null);
+    }
+    setZapError(null);
+  };
+
+  const handleZapSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isZapping) return;
+
+    setZapError(null);
+    setZapStatus(null);
+
+    const lud16 = profile?.lud16?.trim() || '';
+    if (!lud16) {
+      setZapError('このユーザーのプロフィールに Lightning アドレス（lud16）が設定されていません。');
+      return;
+    }
+
+    const amountSats = Number(zapAmountInput);
+    if (!Number.isFinite(amountSats) || amountSats <= 0) {
+      setZapError('1以上の Zap 額（sats）を入力してください。');
+      return;
+    }
+
+    setIsZapping(true);
+    try {
+      const res = await sendZap({
+        amountSats,
+        comment: zapComment,
+        recipientPubkey: post.pubkey,
+        recipientLud16: lud16,
+        targetEvent: post,
+        auth,
+      });
+
+      setZappedSatsTotal((prev) => prev + amountSats);
+      if (res.paidViaWebLn) {
+        setZapStatus(`${amountSats.toLocaleString()} sats の Zap を送信しました！`);
+        setTimeout(() => {
+          handleCloseZapModal();
+        }, 900);
+      } else {
+        setZapStatus('ウォレットを起動しました。インボイスを確認して支払ってください。');
+      }
+    } catch (err: any) {
+      setZapError(err?.message || 'Zap の送信に失敗しました。');
+    } finally {
+      setIsZapping(false);
+    }
   };
 
   const handleReactionClick = async (e: React.MouseEvent) => {
@@ -1345,6 +1435,7 @@ export function PostCard({
   const hasReplyCount = replyCount > 0;
   const hasRepostCount = repostCount > 0;
   const hasReactionBadge = Boolean(myReaction) || finalDisplayCount > 0;
+  const effectiveZapAmount = Number(zapAmountInput);
 
   const handleCardClick = () => {
     const selection = window.getSelection?.();
@@ -1471,6 +1562,25 @@ export function PostCard({
                     <span className="text-xs font-bold leading-none">{finalDisplayCount}</span>
                   )}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenZapModal}
+                  aria-label="Zap"
+                  title={profile?.lud16 ? `Zap (${profile.lud16})` : 'Zap'}
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                    zappedSatsTotal > 0
+                      ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
+                      : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                  }`}
+                >
+                  <Zap size={14} strokeWidth={1.9} />
+                  {zappedSatsTotal > 0 && (
+                    <span className="text-[11px] font-mono font-bold leading-none">
+                      {zappedSatsTotal.toLocaleString()}
+                    </span>
+                  )}
+                </button>
               </div>
 
               {clientName && (
@@ -1482,6 +1592,140 @@ export function PostCard({
           )}
         </div>
       </div>
+
+      {isZapModalOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+        >
+          <div className="bg-slate-900 border border-white/10 p-5 rounded-2xl w-full max-w-sm shadow-2xl text-white space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="p-1.5 rounded-full bg-amber-400/15 text-amber-400 flex-shrink-0">
+                  <Zap size={16} strokeWidth={2.2} />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold truncate">Zap を送る</h3>
+                  <p className="text-[11px] text-slate-400 truncate">{displayName}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseZapModal}
+                aria-label="閉じる"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white transition"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="text-[11px] font-mono text-slate-400 truncate">
+              LN: {profile?.lud16?.trim() || '未設定'}
+            </div>
+
+            <form onSubmit={handleZapSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">
+                  金額を選択（sats）
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {PRESET_ZAP_AMOUNTS.map((amt) => {
+                    const isActive = zapPreset === amt && Number(zapAmountInput) === amt;
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => {
+                          setZapPreset(amt);
+                          setZapAmountInput(String(amt));
+                          setZapError(null);
+                        }}
+                        className={`py-2 px-2.5 rounded-xl text-xs font-mono font-bold border transition flex items-center justify-center gap-1 ${
+                          isActive
+                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                            : 'bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-100'
+                        }`}
+                      >
+                        <Zap size={12} strokeWidth={2.2} className="flex-shrink-0" />
+                        <span>{amt.toLocaleString()}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">
+                  手動入力（sats）
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  inputMode="numeric"
+                  value={zapAmountInput}
+                  onChange={handleZapAmountInputChange}
+                  placeholder="任意の sats を入力"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/15 text-sm font-mono text-white focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">
+                  メッセージ（任意）
+                </label>
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={zapComment}
+                  onChange={(e) => setZapComment(e.target.value)}
+                  placeholder="応援コメントなど..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              {zapError && (
+                <p className="text-xs text-red-400 font-medium break-words">{zapError}</p>
+              )}
+              {zapStatus && (
+                <p className="text-xs text-emerald-400 font-medium break-words">{zapStatus}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCloseZapModal}
+                  disabled={isZapping}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  disabled={isZapping || !profile?.lud16?.trim() || !(effectiveZapAmount > 0)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 transition flex items-center gap-1.5"
+                >
+                  {isZapping ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>準備中...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap size={14} strokeWidth={2.3} />
+                      <span>
+                        {effectiveZapAmount > 0
+                          ? `${effectiveZapAmount.toLocaleString()} sats Zap`
+                          : 'Zap を送る'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {isRepostModalOpen && (
         <div
