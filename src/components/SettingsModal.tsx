@@ -1,5 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { nip19 } from 'nostr-tools';
+import {
+  Settings,
+  Sun,
+  Moon,
+  Check,
+  CheckCircle2,
+  Square,
+  X,
+  Wrench,
+  AlertTriangle,
+  AlertCircle,
+} from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import {
   HINOTR_CLIENT_NAME,
@@ -66,7 +78,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [handlerPicture, setHandlerPicture] = useState(DEFAULT_HINOTR_PICTURE_URL);
   const [isPublishingHandler, setIsPublishingHandler] = useState(false);
-  const [handlerResultMessage, setHandlerResultMessage] = useState<string | null>(null);
+  const [handlerResult, setHandlerResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     if (compressionSettings) {
@@ -85,7 +100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConfirmNsecLogout(false);
       setShowNsecValue(false);
       setCopied(false);
-      setHandlerResultMessage(null);
+      setHandlerResult(null);
       setNewRelayUrl('');
       setRelayError(null);
       setRelayStatusMessage(null);
@@ -200,7 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     try {
       const signed = await publishNip65Relays(relayConfigs, auth);
-      setRelayStatusMessage(`✅ Nostr（kind: 10002）に保存しました (${signed.id.slice(0, 10)}...)`);
+      setRelayStatusMessage(`Nostr（kind: 10002）に保存しました (${signed.id.slice(0, 10)}...)`);
     } catch (e: any) {
       setRelayError(e?.message || 'リレー設定の保存に失敗しました。');
     } finally {
@@ -240,7 +255,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!auth || !isCreator || isPublishingHandler) return;
 
     setIsPublishingHandler(true);
-    setHandlerResultMessage(null);
+    setHandlerResult(null);
     try {
       const signed = await publishHinotrHandlerEvent(auth, {
         name: handlerName,
@@ -249,10 +264,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         picture: handlerPicture,
         targetRelays: relayConfigs.filter((r) => r.write).map((r) => r.url),
       });
-      setHandlerResultMessage(`✅ 発行完了 (event id: ${signed.id.slice(0, 12)}...)`);
+      setHandlerResult({
+        ok: true,
+        text: `発行完了 (event id: ${signed.id.slice(0, 12)}...)`,
+      });
     } catch (e: any) {
       console.error('kind: 31990 発行エラー:', e);
-      setHandlerResultMessage(`❌ 発行失敗: ${e?.message || '不明なエラー'}`);
+      setHandlerResult({
+        ok: false,
+        text: `発行失敗: ${e?.message || '不明なエラー'}`,
+      });
     } finally {
       setIsPublishingHandler(false);
     }
@@ -262,7 +283,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 max-w-md w-full shadow-xl text-gray-900 dark:text-gray-100 space-y-6 my-auto max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center border-b border-gray-200 dark:border-gray-700 pb-3">
-          <h2 className="text-xl font-bold">⚙️ 設定</h2>
+          <h2 className="text-xl font-bold flex items-center gap-2">
+            <Settings size={20} strokeWidth={2} />
+            <span>設定</span>
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -285,7 +309,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="w-full py-2.5 px-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 hover:bg-gray-100 dark:hover:bg-gray-700 text-xs font-bold flex items-center justify-between transition"
           >
             <span>表示モード</span>
-            <span>{theme === 'light' ? '☀️ Light' : '🌙 Dark'}</span>
+            <span className="inline-flex items-center gap-1.5">
+              {theme === 'light' ? (
+                <>
+                  <Sun size={15} strokeWidth={2} className="text-amber-500" />
+                  <span>Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon size={15} strokeWidth={2} className="text-amber-300" />
+                  <span>Dark</span>
+                </>
+              )}
+            </span>
           </button>
         </div>
 
@@ -310,8 +346,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : '圧縮なし（オリジナルサイズ）'}
                 </div>
               </div>
-              <span className="font-bold">
-                {currentCompression.compressImage ? '✅ あり' : '⬜ なし'}
+              <span className="font-bold inline-flex items-center gap-1">
+                {currentCompression.compressImage ? (
+                  <>
+                    <Check size={15} strokeWidth={2.4} className="text-emerald-500" />
+                    <span>あり</span>
+                  </>
+                ) : (
+                  <>
+                    <Square size={15} strokeWidth={2} className="opacity-60" />
+                    <span>なし</span>
+                  </>
+                )}
               </span>
             </button>
 
@@ -330,8 +376,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : '圧縮なし（オリジナルサイズ）'}
                 </div>
               </div>
-              <span className="font-bold">
-                {currentCompression.compressVideo ? '✅ あり' : '⬜ なし'}
+              <span className="font-bold inline-flex items-center gap-1">
+                {currentCompression.compressVideo ? (
+                  <>
+                    <Check size={15} strokeWidth={2.4} className="text-emerald-500" />
+                    <span>あり</span>
+                  </>
+                ) : (
+                  <>
+                    <Square size={15} strokeWidth={2} className="opacity-60" />
+                    <span>なし</span>
+                  </>
+                )}
               </span>
             </button>
           </div>
@@ -411,10 +467,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => handleRemoveRelay(relay.url)}
-                    className="ml-1 px-1.5 py-0.5 rounded text-[11px] text-red-500 hover:bg-red-500/10 font-bold transition"
+                    className="ml-1 p-1 rounded text-red-500 hover:bg-red-500/10 transition flex items-center justify-center"
                     title="削除"
+                    aria-label="削除"
                   >
-                    ✕
+                    <X size={13} strokeWidth={2.2} />
                   </button>
                 </div>
               </div>
@@ -440,11 +497,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {relayError && (
-            <p className="text-[11px] text-red-500 font-medium break-words">{relayError}</p>
+            <p className="text-[11px] text-red-500 font-medium break-words flex items-center gap-1">
+              <AlertCircle size={13} strokeWidth={2} className="flex-shrink-0" />
+              <span>{relayError}</span>
+            </p>
           )}
           {relayStatusMessage && (
-            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono break-all">
-              {relayStatusMessage}
+            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono break-all flex items-center gap-1">
+              <CheckCircle2 size={13} strokeWidth={2} className="flex-shrink-0" />
+              <span>{relayStatusMessage}</span>
             </p>
           )}
         </div>
@@ -452,8 +513,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* 作成者アカウントでログイン中のみ表示される NIP-89 (kind: 31990) 発行セクション */}
         {isCreator && (
           <div className="space-y-3 rounded-xl border border-blue-400/40 bg-blue-50/60 dark:bg-blue-950/30 p-3.5">
-            <h3 className="font-bold text-xs text-blue-700 dark:text-blue-300">
-              🛠️ NIP-89 アプリ情報（kind: 31990）発行
+            <h3 className="font-bold text-xs text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
+              <Wrench size={14} strokeWidth={2} />
+              <span>NIP-89 アプリ情報（kind: 31990）発行</span>
             </h3>
             <div className="space-y-2 text-xs">
               <div>
@@ -502,8 +564,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 {isPublishingHandler ? 'リレーへ送信中...' : 'kind: 31990 をリレーに発行する'}
               </button>
-              {handlerResultMessage && (
-                <p className="text-[11px] font-mono break-all pt-1">{handlerResultMessage}</p>
+              {handlerResult && (
+                <p
+                  className={`text-[11px] font-mono break-all pt-1 flex items-center gap-1 ${
+                    handlerResult.ok
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-500'
+                  }`}
+                >
+                  {handlerResult.ok ? (
+                    <CheckCircle2 size={13} strokeWidth={2} className="flex-shrink-0" />
+                  ) : (
+                    <AlertCircle size={13} strokeWidth={2} className="flex-shrink-0" />
+                  )}
+                  <span>{handlerResult.text}</span>
+                </p>
               )}
             </div>
           </div>
@@ -520,8 +595,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           ) : (
             <div className="rounded-xl border border-amber-400/60 bg-amber-50 dark:bg-amber-950/50 p-3.5 space-y-3 text-xs">
-              <div className="font-bold text-amber-800 dark:text-amber-300">
-                ⚠️ 秘密鍵の回収忘れにご注意ください
+              <div className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                <AlertTriangle size={15} strokeWidth={2} className="flex-shrink-0" />
+                <span>秘密鍵の回収忘れにご注意ください</span>
               </div>
               <p className="text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
                 秘密鍵ログイン中のため、ログアウトするとこの端末に保存されている秘密鍵が削除されます。再ログイン用に秘密鍵を控えているか必ずご確認ください。
