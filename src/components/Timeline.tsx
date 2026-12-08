@@ -27,6 +27,8 @@ interface TimelineProps {
 }
 
 const TOP_THRESHOLD = 24;
+const PHANTOM_FADE_START_SECONDS = 25 * 60; // 25分（1500秒）経過後から薄くなり始める
+const PHANTOM_TTL_SECONDS = 30 * 60;        // 30分（1800秒）で消える
 
 function getPageScrollTop(): number {
   return Math.max(
@@ -34,6 +36,25 @@ function getPageScrollTop(): number {
     document.documentElement?.scrollTop || 0,
     document.body?.scrollTop || 0
   );
+}
+
+function getPhantomPostOpacity(post: TimelinePost, nowSec: number): number {
+  const extended = post as TimelinePost & {
+    repostedBy?: { created_at: number };
+    sortTimestamp?: number;
+  };
+  const baseTimestamp =
+    extended.repostedBy?.created_at ?? extended.sortTimestamp ?? post.created_at;
+  const elapsed = Math.max(0, nowSec - baseTimestamp);
+
+  if (elapsed < PHANTOM_FADE_START_SECONDS) {
+    return 1;
+  }
+
+  const fadeDuration = PHANTOM_TTL_SECONDS - PHANTOM_FADE_START_SECONDS; // 5分（300秒）
+  const progress = Math.min(1, (elapsed - PHANTOM_FADE_START_SECONDS) / fadeDuration);
+  // 25分時点で 1.0 → 30分直前で 0.15 まで徐々に薄くなる
+  return Math.max(0.15, Number((1 - progress * 0.85).toFixed(3)));
 }
 
 export function Timeline({
@@ -49,6 +70,7 @@ export function Timeline({
   auth,
 }: TimelineProps) {
   const [isAtTop, setIsAtTop] = useState(true);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const onAtTopChangeRef = useRef(onAtTopChange);
   onAtTopChangeRef.current = onAtTopChange;
 
@@ -73,6 +95,17 @@ export function Timeline({
       document.removeEventListener('scroll', updateScrollPosition, { capture: true });
     };
   }, [updateScrollPosition, mode]);
+
+  useEffect(() => {
+    if (mode !== 'PHANTOM') return;
+
+    setNowSec(Math.floor(Date.now() / 1000));
+    const timer = setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [mode]);
 
   const handleBannerClick = () => {
     onLoadNew();
@@ -101,17 +134,27 @@ export function Timeline({
       )}
 
       <div>
-        {posts.map((post) => (
-          <PostCard
-            key={(post as any).timelineKey || post.id}
-            post={post as PostCardPost}
-            mode={mode}
-            auth={auth}
-            onOpenThread={onOpenThread}
-            onSelectHashtag={onSelectHashtag}
-            onSelectUser={onSelectUser}
-          />
-        ))}
+        {posts.map((post) => {
+          const opacity =
+            mode === 'PHANTOM' ? getPhantomPostOpacity(post, nowSec) : 1;
+
+          return (
+            <div
+              key={(post as any).timelineKey || post.id}
+              style={opacity < 1 ? { opacity } : undefined}
+              className="transition-opacity duration-1000"
+            >
+              <PostCard
+                post={post as PostCardPost}
+                mode={mode}
+                auth={auth}
+                onOpenThread={onOpenThread}
+                onSelectHashtag={onSelectHashtag}
+                onSelectUser={onSelectUser}
+              />
+            </div>
+          );
+        })}
       </div>
 
       {(!isAtTop || (mode === 'PHANTOM' && Boolean(auth?.pubkey) && onOpenComposer)) && (
