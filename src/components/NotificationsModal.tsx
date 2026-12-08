@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageCircle, Repeat2, Star } from 'lucide-react';
+import { MessageCircle, Repeat2, Star, Sparkles } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import type { NotificationItem } from '../hooks/useNostrNotifications';
 import { nip19 } from 'nostr-tools';
@@ -55,7 +55,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           color: 'text-amber-400 bg-amber-400/10',
         };
       default:
-        return { icon: '✨', label: '通知', color: 'text-orange-500 bg-orange-500/10' };
+        return {
+          icon: <Sparkles size={14} strokeWidth={1.8} />,
+          label: '通知',
+          color: 'text-orange-500 bg-orange-500/10',
+        };
     }
   };
 
@@ -68,7 +72,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       >
         <div className="flex justify-between items-center border-b border-gray-200 dark:border-gray-700 pb-3">
           <h2 className="text-xl font-bold flex items-center gap-2">
-            <span>🔥</span> 通知
+            <img
+              src="/phantom.png"
+              alt=""
+              className="w-6 h-6 object-contain rounded-full pointer-events-none select-none"
+            />
+            <span>通知</span>
           </h2>
           <button
             type="button"
