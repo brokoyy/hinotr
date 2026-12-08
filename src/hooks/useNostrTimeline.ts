@@ -36,6 +36,7 @@ const STORAGE_KEY_POSTS_HINOTORI = 'hinotr_posts_hinotori';
 const STORAGE_KEY_PROFILE = 'hinotr_user_profile';
 const STORAGE_KEY_FOLLOWS = 'hinotr_user_follows';
 
+const PHANTOM_TTL_SECONDS = 30 * 60; // 30分（1800秒）
 const QUERY_TIMEOUT_MS = 2500;
 const TAB_RETURN_COOLDOWN_MS = 3000;
 const AUTHORS_CHUNK_SIZE = 100;
@@ -232,7 +233,7 @@ export function useNostrTimeline(
       if (!saved) return [];
       const parsed = JSON.parse(saved) as ExtendedTimelinePost[];
       const now = Math.floor(Date.now() / 1000);
-      return parsed.filter((p) => now - getPostSortTime(p) < 600);
+      return parsed.filter((p) => now - getPostSortTime(p) < PHANTOM_TTL_SECONDS);
     } catch {
       return [];
     }
@@ -277,14 +278,16 @@ export function useNostrTimeline(
     const currentPending = pendingPostsRef.current;
     if (currentPending.length === 0) return;
 
+    const now = Math.floor(Date.now() / 1000);
+
     setPhantomPosts((prev) => {
       const prevKeys = new Set(prev.map(getPostUniqueKey));
       const uniquePending = currentPending.filter(
         (p) => !prevKeys.has(getPostUniqueKey(p))
       );
-      const updated = [...uniquePending, ...prev].sort(
-        (a, b) => getPostSortTime(b) - getPostSortTime(a)
-      );
+      const updated = [...uniquePending, ...prev]
+        .filter((p) => now - getPostSortTime(p) < PHANTOM_TTL_SECONDS)
+        .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
       try {
         localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
       } catch {}
@@ -412,8 +415,8 @@ export function useNostrTimeline(
             targetAuthors,
             {
               kinds: [1, 6],
-              since: now - 600,
-              limit: 60,
+              since: now - PHANTOM_TTL_SECONDS,
+              limit: 100,
             }
           );
 
@@ -423,7 +426,7 @@ export function useNostrTimeline(
             userRelays,
             rawEvents,
             allowedAuthorsRef.current,
-            (ts) => now - ts < 600
+            (ts) => now - ts < PHANTOM_TTL_SECONDS
           );
 
           if (!isMounted) return;
@@ -437,7 +440,7 @@ export function useNostrTimeline(
               .filter((p) => {
                 const actorPubkey = p.repostedBy?.pubkey ?? p.pubkey;
                 return (
-                  now - getPostSortTime(p) < 600 &&
+                  now - getPostSortTime(p) < PHANTOM_TTL_SECONDS &&
                   allowedAuthorsRef.current.has(actorPubkey)
                 );
               })
@@ -513,28 +516,45 @@ export function useNostrTimeline(
         isPolling = true;
 
         try {
+          const currentTime = Math.floor(Date.now() / 1000);
+
+          // 画面が一番上にある間は、30分経過した投稿を自然消滅させる
+          if (isAtTopRef.current) {
+            setPhantomPosts((prev) => {
+              const filtered = prev.filter(
+                (p) => currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS
+              );
+              if (filtered.length !== prev.length) {
+                try {
+                  localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(filtered));
+                } catch {}
+                return filtered;
+              }
+              return prev;
+            });
+          }
+
           const targetAuthors = Array.from(allowedAuthorsRef.current);
           if (targetAuthors.length === 0) return;
 
-          const latestQueryTime = Math.floor(Date.now() / 1000) - 600;
+          const latestQueryTime = currentTime - PHANTOM_TTL_SECONDS;
           const newRawEvents = await queryPostsByAuthorsChunked(
             activeRelays,
             targetAuthors,
             {
               kinds: [1, 6],
               since: latestQueryTime,
-              limit: 40,
+              limit: 60,
             }
           );
 
           if (!isMounted || newRawEvents.length === 0) return;
 
-          const currentTime = Math.floor(Date.now() / 1000);
           const resolvedNew = await resolveTimelineEvents(
             activeRelays,
             newRawEvents,
             allowedAuthorsRef.current,
-            (ts) => currentTime - ts < 600
+            (ts) => currentTime - ts < PHANTOM_TTL_SECONDS
           );
 
           if (!isMounted || resolvedNew.length === 0) return;
@@ -559,7 +579,10 @@ export function useNostrTimeline(
                 const updated = [...uniqueNew, ...prev]
                   .filter((p) => {
                     const actorPubkey = p.repostedBy?.pubkey ?? p.pubkey;
-                    return allowedAuthorsRef.current.has(actorPubkey);
+                    return (
+                      currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS &&
+                      allowedAuthorsRef.current.has(actorPubkey)
+                    );
                   })
                   .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
                 try {
@@ -574,9 +597,9 @@ export function useNostrTimeline(
                   (p) => !prevKeys.has(getPostUniqueKey(p))
                 );
                 if (uniqueNew.length === 0) return prev;
-                return [...uniqueNew, ...prev].sort(
-                  (a, b) => getPostSortTime(b) - getPostSortTime(a)
-                );
+                return [...uniqueNew, ...prev]
+                  .filter((p) => currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS)
+                  .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
               });
             }
           }
