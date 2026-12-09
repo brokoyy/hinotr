@@ -19,6 +19,13 @@ import {
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
+import {
+  pickRandomCustomReaction,
+  parseStoredReaction,
+  serializeStoredReaction,
+  resolveReactionImageUrl,
+  type StoredReactionInfo,
+} from '../lib/customReactions';
 import { useBackButton } from '../hooks/useBackButton';
 import { PostContent } from './post/PostContent';
 import { RepostChoiceModal } from './post/RepostChoiceModal';
@@ -122,7 +129,7 @@ export function ThreadModal({
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
   const [loading, setLoading] = useState(false);
 
-  const [myReactionsMap, setMyReactionsMap] = useState<Record<string, string>>({});
+  const [myReactionsMap, setMyReactionsMap] = useState<Record<string, StoredReactionInfo>>({});
   const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
   const [reactingId, setReactingId] = useState<string | null>(null);
   const [repostingId, setRepostingId] = useState<string | null>(null);
@@ -246,19 +253,25 @@ export function ThreadModal({
 
         const focusedReactions = reactionsByTarget[focusedPost.id] || [];
 
-        const initialMyReactions: Record<string, string> = {};
+        const initialMyReactions: Record<string, StoredReactionInfo> = {};
         for (const evId of allEventIds) {
           try {
-            const saved = localStorage.getItem(`hinotr_reaction_${evId}`);
+            const saved = parseStoredReaction(localStorage.getItem(`hinotr_reaction_${evId}`));
             if (saved) initialMyReactions[evId] = saved;
           } catch {}
           if (auth?.pubkey) {
             const mine = (reactionsByTarget[evId] || []).find((r) => r.pubkey === auth.pubkey);
             if (mine) {
-              const emoji = '🎸🎤';
-              initialMyReactions[evId] = emoji;
+              const emojiTag = mine.tags?.find((t) => t[0] === 'emoji' && t[1] && t[2]);
+              const restored: StoredReactionInfo = {
+                shortcode: emojiTag?.[1],
+                content: mine.content,
+                url: emojiTag?.[2] || resolveReactionImageUrl(mine.content, mine.tags),
+                localFallbackUrl: resolveReactionImageUrl(mine.content, mine.tags, true),
+              };
+              initialMyReactions[evId] = restored;
               try {
-                localStorage.setItem(`hinotr_reaction_${evId}`, emoji);
+                localStorage.setItem(`hinotr_reaction_${evId}`, serializeStoredReaction(restored));
               } catch {}
             }
           }
@@ -357,13 +370,19 @@ export function ThreadModal({
   const handleReactionClick = async (targetEv: NostrEvent) => {
     if (mode === 'HINOTORI' || reactingId === targetEv.id) return;
 
-    const nextEmoji = '🎸🎤';
+    const picked = pickRandomCustomReaction();
+    const nextReaction: StoredReactionInfo = {
+      shortcode: picked.shortcode,
+      content: picked.content,
+      url: picked.url,
+      localFallbackUrl: picked.localFallbackUrl,
+    };
     const prevReaction = myReactionsMap[targetEv.id];
 
     setReactingId(targetEv.id);
-    setMyReactionsMap((prev) => ({ ...prev, [targetEv.id]: nextEmoji }));
+    setMyReactionsMap((prev) => ({ ...prev, [targetEv.id]: nextReaction }));
     try {
-      localStorage.setItem(`hinotr_reaction_${targetEv.id}`, nextEmoji);
+      localStorage.setItem(`hinotr_reaction_${targetEv.id}`, serializeStoredReaction(nextReaction));
     } catch {}
 
     try {
@@ -373,9 +392,10 @@ export function ThreadModal({
         tags: [
           ['e', targetEv.id],
           ['p', targetEv.pubkey],
+          ['emoji', picked.shortcode, picked.url],
           buildClientTag(),
         ],
-        content: nextEmoji,
+        content: picked.content,
       };
       const signedEvent = await signNostrEvent(template, auth);
       if (!signedEvent) {
@@ -403,7 +423,7 @@ export function ThreadModal({
       });
       try {
         if (prevReaction) {
-          localStorage.setItem(`hinotr_reaction_${targetEv.id}`, prevReaction);
+          localStorage.setItem(`hinotr_reaction_${targetEv.id}`, serializeStoredReaction(prevReaction));
         } else {
           localStorage.removeItem(`hinotr_reaction_${targetEv.id}`);
         }
@@ -459,14 +479,23 @@ export function ThreadModal({
   };
 
   const groupedReactions = (() => {
-    const map = new Map<string, { label: string; events: NostrEvent[] }>();
+    const map = new Map<
+      string,
+      { label: string; emojiUrl?: string; fallbackUrl?: string; events: NostrEvent[] }
+    >();
     for (const r of reactions) {
       const label = normalizeReactionContent(r.content);
+      const emojiUrl = label !== '__HEART__' ? resolveReactionImageUrl(r.content, r.tags) : undefined;
+      const fallbackUrl =
+        label !== '__HEART__' ? resolveReactionImageUrl(r.content, r.tags, true) : undefined;
+
       const current = map.get(label);
       if (current) {
         current.events.push(r);
+        if (!current.emojiUrl && emojiUrl) current.emojiUrl = emojiUrl;
+        if (!current.fallbackUrl && fallbackUrl) current.fallbackUrl = fallbackUrl;
       } else {
-        map.set(label, { label, events: [r] });
+        map.set(label, { label, emojiUrl, fallbackUrl, events: [r] });
       }
     }
     return Array.from(map.values());
@@ -610,7 +639,24 @@ export function ThreadModal({
                     }`}
                   >
                     {myReaction ? (
-                      <span className="leading-none">{myReaction}</span>
+                      myReaction.url || myReaction.localFallbackUrl ? (
+                        <img
+                          src={myReaction.url || myReaction.localFallbackUrl}
+                          alt={myReaction.content}
+                          className="w-4 h-4 object-contain"
+                          onError={(e) => {
+                            if (
+                              myReaction.localFallbackUrl &&
+                              e.currentTarget.src !==
+                                window.location.origin + myReaction.localFallbackUrl
+                            ) {
+                              e.currentTarget.src = myReaction.localFallbackUrl;
+                            }
+                          }}
+                        />
+                      ) : (
+                        <span className="leading-none">{myReaction.content}</span>
+                      )
                     ) : (
                       <Star size={14} strokeWidth={1.8} />
                     )}
@@ -760,6 +806,22 @@ export function ThreadModal({
                   <span className="font-bold flex-shrink-0 flex items-center text-pink-500">
                     {group.label === '__HEART__' ? (
                       <Heart size={14} strokeWidth={1.8} className="fill-current" />
+                    ) : group.emojiUrl || group.fallbackUrl ? (
+                      <img
+                        src={group.emojiUrl || group.fallbackUrl}
+                        alt={group.label}
+                        title={group.label}
+                        className="w-4 h-4 object-contain"
+                        onError={(e) => {
+                          if (
+                            group.fallbackUrl &&
+                            e.currentTarget.src !==
+                              window.location.origin + group.fallbackUrl
+                          ) {
+                            e.currentTarget.src = group.fallbackUrl;
+                          }
+                        }}
+                      />
                     ) : (
                       group.label
                     )}
