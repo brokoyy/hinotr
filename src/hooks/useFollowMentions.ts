@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { nip19 } from 'nostr-tools';
 import { pool, DEFAULT_RELAYS } from '../lib/nostr';
 
