@@ -542,12 +542,16 @@ export function ThreadModal({
         key={ev.id}
         onClick={() => handleSelectPost(ev)}
         className={`p-4 border-b transition ${
-          !isMain ? 'cursor-pointer hover:bg-white/[0.03]' : ''
+          !isMain
+            ? isDark
+              ? 'cursor-pointer hover:bg-white/[0.03]'
+              : 'cursor-pointer hover:bg-black/[0.02]'
+            : ''
         } ${
           isMain
             ? isDark
-              ? 'bg-slate-900/70 border-slate-800'
-              : 'bg-slate-50 border-slate-200'
+              ? 'bg-white/[0.03] border-slate-800'
+              : 'bg-black/[0.02] border-slate-200'
             : isDark
               ? 'border-slate-800/80'
               : 'border-slate-200/80'
@@ -708,25 +712,27 @@ export function ThreadModal({
   return (
     <div
       className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
-        isDark ? 'bg-black/95 text-white' : 'bg-white text-slate-900'
+        isDark ? 'bg-black text-white' : 'bg-white text-slate-900'
       }`}
     >
       <div
         className={`w-full max-w-xl min-h-screen flex flex-col border-x ${
-          isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
+          isDark ? 'border-slate-800 bg-black' : 'border-slate-200 bg-white'
         }`}
       >
         <div
           className={`sticky top-0 z-20 flex items-center gap-3 px-4 py-3 border-b backdrop-blur-md ${
             isDark
-              ? 'bg-slate-950/90 border-slate-800 text-white'
+              ? 'bg-black/90 border-slate-800 text-white'
               : 'bg-white/90 border-slate-200 text-slate-900'
           }`}
         >
           <button
             type="button"
             onClick={closeFromUi}
-            className="p-1.5 rounded-full hover:bg-slate-800/40 transition flex items-center justify-center"
+            className={`p-1.5 rounded-full transition flex items-center justify-center ${
+              isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'
+            }`}
             title="タイムラインに戻る"
             aria-label="戻る"
           >
@@ -757,7 +763,7 @@ export function ThreadModal({
           <div className="p-3 space-y-2">
             <div
               className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-3 min-w-0 ${
-                isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
+                isDark ? 'border-slate-800 bg-transparent' : 'border-slate-200 bg-transparent'
               }`}
             >
               <Repeat2 size={14} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
@@ -777,7 +783,9 @@ export function ThreadModal({
                   ) : (
                     <span
                       key={repostEv.id}
-                      className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 flex-shrink-0"
+                      className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 ${
+                        isDark ? 'bg-white/10 text-slate-200' : 'bg-black/5 text-slate-800'
+                      }`}
                     >
                       {rName}
                     </span>
@@ -789,7 +797,7 @@ export function ThreadModal({
             {groupedReactions.length === 0 ? (
               <div
                 className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-2 opacity-60 ${
-                  isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
+                  isDark ? 'border-slate-800 bg-transparent' : 'border-slate-200 bg-transparent'
                 }`}
               >
                 <Star size={14} strokeWidth={1.8} />
@@ -800,7 +808,7 @@ export function ThreadModal({
                 <div
                   key={group.label}
                   className={`px-4 py-2.5 rounded-xl border text-sm flex items-center gap-3 min-w-0 ${
-                    isDark ? 'border-slate-800 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
+                    isDark ? 'border-slate-800 bg-transparent' : 'border-slate-200 bg-transparent'
                   }`}
                 >
                   <span className="font-bold flex-shrink-0 flex items-center text-pink-500">
@@ -842,7 +850,9 @@ export function ThreadModal({
                       ) : (
                         <span
                           key={r.id}
-                          className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 flex-shrink-0"
+                          className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 ${
+                            isDark ? 'bg-white/10 text-slate-200' : 'bg-black/5 text-slate-800'
+                          }`}
                         >
                           {rName}
                         </span>
