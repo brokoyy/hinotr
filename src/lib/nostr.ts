@@ -325,12 +325,9 @@ export async function publishHinotrHandlerEvent(
 
   const tags: string[][] = [
     ['d', HINOTR_NIP89_D_TAG],
-    ['k', '0'],
     ['k', '1'],
     ['k', '6'],
-    ['k', '7'],
-    ['k', '1111'],
-    ['k', '10002'],
+    ['k', '7']
     ['web', `${baseUrl}/<bech32>`, 'nevent', relayHint],
     ['web', baseUrl],
     ...relaysToPublish.map((url) => ['r', url]),
