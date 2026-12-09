@@ -32,6 +32,9 @@ const GRAINBOW_ICON_SRC =
   GRAINBOW_DEF?.url || GRAINBOW_DEF?.localFallbackUrl || '/emojis/GDrainbow.png';
 const GRAINBOW_FALLBACK_SRC = GRAINBOW_DEF?.localFallbackUrl || '/emojis/GDrainbow.png';
 
+// emojibase 公式グループ番号に合わせたマッピング:
+// 0: Smileys & Emotion, 1: People & Body, 3: Animals & Nature,
+// 4: Food & Drink, 5: Travel & Places, 6: Activities, 7: Objects, 8: Symbols, 9: Flags
 const CATEGORY_DEFS: Category[] = [
   { name: 'よく使う', icon: '🕒', isFrequent: true },
   {
@@ -52,11 +55,11 @@ const CATEGORY_DEFS: Category[] = [
   },
   { name: '顔・感情', icon: '😀', groups: [0] },
   { name: '人物・身体', icon: '👋', groups: [1] },
-  { name: '動物・自然', icon: '🐶', groups: [3, 4] },
-  { name: '食べ物・飲み物', icon: '🍎', groups: [5] },
-  { name: 'アクティビティ', icon: '⚽', groups: [7] },
-  { name: '旅行・乗り物', icon: '🚗', groups: [2, 6] },
-  { name: 'オブジェクト・記号', icon: '💡', groups: [8, 9] },
+  { name: '動物・自然', icon: '🐶', groups: [3] },
+  { name: '食べ物・飲み物', icon: '🍎', groups: [4] },
+  { name: '旅行・乗り物', icon: '🚗', groups: [5] },
+  { name: 'アクティビティ', icon: '⚽', groups: [6] },
+  { name: 'オブジェクト・記号', icon: '💡', groups: [7, 8, 9] },
 ];
 
 const STORAGE_KEY_PREFIX = 'hinotr_frequent_emojis_';
@@ -73,6 +76,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const categoryRefs = useRef<(HTMLDivElement | null)[]>([]);
   const isInternalScrolling = useRef(false);
+  const scrollTimerRef = useRef<number | null>(null);
 
   const isDark = theme === 'dark';
   const storageKey = `${STORAGE_KEY_PREFIX}${pubkey || 'default'}`;
@@ -104,6 +108,14 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
     setFrequentEmojis(DEFAULT_FREQUENT);
   }, [storageKey]);
 
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSelectValue = (valueToInsert: string) => {
     onSelect(valueToInsert);
     setFrequentEmojis((prev) => {
@@ -119,12 +131,21 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
   const handleTabClick = (idx: number) => {
     setActiveTab(idx);
     const targetEl = categoryRefs.current[idx];
-    if (targetEl && scrollContainerRef.current) {
+    const container = scrollContainerRef.current;
+    if (targetEl && container) {
       isInternalScrolling.current = true;
-      targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setTimeout(() => {
+      const targetTop = targetEl.offsetTop - container.offsetTop;
+      container.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: 'smooth',
+      });
+
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+      scrollTimerRef.current = window.setTimeout(() => {
         isInternalScrolling.current = false;
-      }, 300);
+      }, 450);
     }
   };
 
@@ -133,17 +154,17 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
     const container = scrollContainerRef.current;
     if (!container) return;
 
-    const containerTop = container.getBoundingClientRect().top;
-
+    const currentScrollTop = container.scrollTop;
     let currentIdx = 0;
+
     categoryRefs.current.forEach((el, idx) => {
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        if (rect.top - containerTop <= 40) {
-          currentIdx = idx;
-        }
+      if (!el) return;
+      const elTop = el.offsetTop - container.offsetTop;
+      if (elTop <= currentScrollTop + 24) {
+        currentIdx = idx;
       }
     });
+
     setActiveTab(currentIdx);
   };
 
