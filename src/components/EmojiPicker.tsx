@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import compactEmojis from 'emojibase-data/en/compact.json';
 import type { Theme } from '../types/nostr';
-import { CUSTOM_REACTION_EMOJIS } from '../lib/customReactions';
+import {
+  CUSTOM_REACTION_EMOJIS,
+  findCustomReactionByContent,
+} from '../lib/customReactions';
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void;
@@ -25,7 +28,8 @@ interface Category {
 }
 
 const GRAINBOW_DEF = CUSTOM_REACTION_EMOJIS.find((e) => e.shortcode === 'GDrainbow');
-const GRAINBOW_ICON_SRC = GRAINBOW_DEF?.url || GRAINBOW_DEF?.localFallbackUrl || '/emojis/GDrainbow.png';
+const GRAINBOW_ICON_SRC =
+  GRAINBOW_DEF?.url || GRAINBOW_DEF?.localFallbackUrl || '/emojis/GDrainbow.png';
 const GRAINBOW_FALLBACK_SRC = GRAINBOW_DEF?.localFallbackUrl || '/emojis/GDrainbow.png';
 
 const CATEGORY_DEFS: Category[] = [
@@ -143,6 +147,29 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
     setActiveTab(currentIdx);
   };
 
+  const renderEmojiButtonContent = (item: string) => {
+    const custom = findCustomReactionByContent(item);
+    if (custom) {
+      const imgSrc = custom.url || custom.localFallbackUrl;
+      return (
+        <img
+          src={imgSrc}
+          alt={custom.content}
+          className="w-5 h-5 object-contain"
+          onError={(e) => {
+            if (
+              custom.localFallbackUrl &&
+              e.currentTarget.src !== window.location.origin + custom.localFallbackUrl
+            ) {
+              e.currentTarget.src = custom.localFallbackUrl;
+            }
+          }}
+        />
+      );
+    }
+    return item;
+  };
+
   return (
     <div
       className={`absolute bottom-12 left-0 w-80 rounded-2xl shadow-2xl border flex flex-col z-50 overflow-hidden ${
@@ -181,6 +208,12 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
         className="p-3 h-60 overflow-y-auto space-y-4 scroll-smooth"
       >
         {CATEGORY_DEFS.map((cat, idx) => {
+          const itemsToDisplay = cat.isCustom
+            ? CUSTOM_REACTION_EMOJIS.map((c) => c.content)
+            : cat.isFrequent
+              ? frequentEmojis
+              : groupedEmojisByIndex[idx] || [];
+
           return (
             <div
               key={cat.name}
@@ -192,56 +225,24 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
                 {cat.name}
               </div>
 
-              {cat.isCustom ? (
-                <div className="grid grid-cols-4 gap-2">
-                  {CUSTOM_REACTION_EMOJIS.map((custom) => {
-                    const imgSrc = custom.url || custom.localFallbackUrl;
-                    return (
-                      <button
-                        key={custom.shortcode}
-                        type="button"
-                        onClick={() => handleSelectValue(custom.content)}
-                        title={custom.content}
-                        className={`h-11 flex items-center justify-center rounded-lg transition ${
-                          isDark ? 'hover:bg-gray-700' : 'hover:bg-gray-100'
-                        }`}
-                      >
-                        <img
-                          src={imgSrc}
-                          alt={custom.content}
-                          className="w-7 h-7 object-contain"
-                          onError={(e) => {
-                            if (
-                              custom.localFallbackUrl &&
-                              e.currentTarget.src !==
-                                window.location.origin + custom.localFallbackUrl
-                            ) {
-                              e.currentTarget.src = custom.localFallbackUrl;
-                            }
-                          }}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="grid grid-cols-7 gap-1">
-                  {(cat.isFrequent ? frequentEmojis : groupedEmojisByIndex[idx] || []).map(
-                    (emoji, eIdx) => (
-                      <button
-                        key={`${cat.name}-${eIdx}-${emoji}`}
-                        type="button"
-                        onClick={() => handleSelectValue(emoji)}
-                        className={`h-8 w-8 flex items-center justify-center text-lg rounded-lg transition ${
-                          isDark ? 'hover:bg-gray-700' : 'hover:bg-gray-100'
-                        }`}
-                      >
-                        {emoji}
-                      </button>
-                    )
-                  )}
-                </div>
-              )}
+              <div className="grid grid-cols-7 gap-1">
+                {itemsToDisplay.map((item, eIdx) => {
+                  const custom = findCustomReactionByContent(item);
+                  return (
+                    <button
+                      key={`${cat.name}-${eIdx}-${item}`}
+                      type="button"
+                      onClick={() => handleSelectValue(item)}
+                      title={custom ? custom.content : item}
+                      className={`h-8 w-8 flex items-center justify-center text-lg rounded-lg transition ${
+                        isDark ? 'hover:bg-gray-700' : 'hover:bg-gray-100'
+                      }`}
+                    >
+                      {renderEmojiButtonContent(item)}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           );
         })}
