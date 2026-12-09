@@ -11,6 +11,7 @@ interface NotificationsModalProps {
   theme: Theme;
   notifications: NotificationItem[];
   loading: boolean;
+  onSelectNotification?: (item: NotificationItem) => void;
 }
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
@@ -19,6 +20,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   theme,
   notifications,
   loading,
+  onSelectNotification,
 }) => {
   if (!isOpen) return null;
 
@@ -61,6 +63,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           color: 'text-orange-500 bg-orange-500/10',
         };
     }
+  };
+
+  const handleCardActivate = (item: NotificationItem) => {
+    onSelectNotification?.(item);
+    onClose();
   };
 
   return (
@@ -119,7 +126,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             return (
               <div
                 key={item.id}
-                className={`p-3.5 rounded-xl border transition space-y-2.5 min-w-0 ${
+                role="button"
+                tabIndex={0}
+                onClick={() => handleCardActivate(item)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleCardActivate(item);
+                  }
+                }}
+                className={`p-3.5 rounded-xl border transition space-y-2.5 min-w-0 cursor-pointer text-left ${
                   isDark
                     ? 'bg-gray-700/40 border-gray-700 hover:bg-gray-700/70'
                     : 'bg-gray-50 border-gray-200 hover:bg-gray-100/80'
