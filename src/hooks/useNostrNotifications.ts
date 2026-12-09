@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import type { Event as NostrEvent, Filter } from 'nostr-tools';
 import { DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl, pool } from '../lib/nostr';
 
@@ -14,6 +14,7 @@ export interface NotificationItem extends NostrEvent {
 }
 
 const STORAGE_KEY_NOTIFICATIONS = 'hinotr_notifications_v1';
+const REALTIME_WATCH_INTERVAL_MS = 1000;
 
 function getTargetEventId(event: NostrEvent): string | undefined {
   const eTags = event.tags.filter((tag) => tag[0] === 'e' && tag[1]);
@@ -68,6 +69,8 @@ export function useNostrNotifications(pubkey: string | null) {
   const [loading, setLoading] = useState<boolean>(false);
   const [relayVersion, setRelayVersion] = useState(0);
 
+  const latestCreatedAtRef = useRef<number>(0);
+
   useEffect(() => {
     const handleRelaysUpdated = () => setRelayVersion((v) => v + 1);
     window.addEventListener('hinotr:relays-updated', handleRelaysUpdated);
@@ -76,6 +79,7 @@ export function useNostrNotifications(pubkey: string | null) {
 
   useEffect(() => {
     if (!pubkey) {
+      latestCreatedAtRef.current = 0;
       setRawEvents([]);
       setTargetEvents({});
       setProfiles({});
@@ -89,9 +93,11 @@ export function useNostrNotifications(pubkey: string | null) {
     try {
       const saved = localStorage.getItem(cacheKey);
       if (saved) {
-        const parsed = JSON.parse(saved);
+        const parsed = JSON.parse(saved) as NostrEvent[];
         if (Array.isArray(parsed) && parsed.length > 0 && isMounted) {
           setRawEvents(parsed);
+          const maxTs = parsed.reduce((acc, ev) => Math.max(acc, ev.created_at || 0), 0);
+          latestCreatedAtRef.current = maxTs;
         }
       }
     } catch {}
@@ -122,7 +128,7 @@ export function useNostrNotifications(pubkey: string | null) {
           () => stopTarget()
         );
         metaCleanups.push(stopTarget);
-        metaTimers.push(setTimeout(stopTarget, 3000));
+        metaTimers.push(setTimeout(stopTarget, 5000));
       }
 
       if (!requestedProfilePubkeys.has(event.pubkey)) {
@@ -142,13 +148,17 @@ export function useNostrNotifications(pubkey: string | null) {
           () => stopProfile()
         );
         metaCleanups.push(stopProfile);
-        metaTimers.push(setTimeout(stopProfile, 3000));
+        metaTimers.push(setTimeout(stopProfile, 5000));
       }
     };
 
     const handleEvent = (event: NostrEvent) => {
       if (!isMounted || !event?.id || !event?.pubkey || event.pubkey === pubkey) return;
       ensureMeta(event);
+
+      if ((event.created_at || 0) > latestCreatedAtRef.current) {
+        latestCreatedAtRef.current = event.created_at;
+      }
 
       setRawEvents((prev) => {
         if (prev.some((item) => item.id === event.id)) return prev;
@@ -172,35 +182,71 @@ export function useNostrNotifications(pubkey: string | null) {
       }
     } catch {}
 
-    const pFilter: Filter = {
-      '#p': [pubkey],
-      kinds: [1, 6, 7, 1111],
-      limit: 50,
+    const startSubscriptions = (sinceTs?: number) => {
+      const pFilter: Filter = {
+        '#p': [pubkey],
+        kinds: [1, 6, 7, 1111],
+        ...(sinceTs && sinceTs > 0 ? { since: sinceTs } : { limit: 50 }),
+      };
+
+      const upperPFilter: Filter = {
+        '#P': [pubkey],
+        kinds: [1111],
+        ...(sinceTs && sinceTs > 0 ? { since: sinceTs } : { limit: 30 }),
+      };
+
+      const stopP = subscribeFilterSafe(relayTargets, pFilter, handleEvent, () => {
+        if (isMounted) setLoading(false);
+      });
+      const stopUpperP = subscribeFilterSafe(relayTargets, upperPFilter, handleEvent);
+
+      return () => {
+        stopP();
+        stopUpperP();
+      };
     };
 
-    const upperPFilter: Filter = {
-      '#P': [pubkey],
-      kinds: [1111],
-      limit: 30,
-    };
-
-    const stopP = subscribeFilterSafe(relayTargets, pFilter, handleEvent, () => {
-      if (isMounted) setLoading(false);
-    });
-
-    const stopUpperP = subscribeFilterSafe(relayTargets, upperPFilter, handleEvent);
+    let stopCurrentSubs = startSubscriptions();
 
     const loadingTimer = setTimeout(() => {
       if (isMounted) setLoading(false);
     }, 3500);
 
+    const watchTimer = setInterval(() => {
+      if (!isMounted) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      stopCurrentSubs();
+      const since =
+        latestCreatedAtRef.current > 0
+          ? Math.max(0, latestCreatedAtRef.current - 5)
+          : undefined;
+      stopCurrentSubs = startSubscriptions(since);
+    }, REALTIME_WATCH_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (!isMounted || document.visibilityState !== 'visible') return;
+      stopCurrentSubs();
+      const since =
+        latestCreatedAtRef.current > 0
+          ? Math.max(0, latestCreatedAtRef.current - 10)
+          : undefined;
+      stopCurrentSubs = startSubscriptions(since);
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     return () => {
       isMounted = false;
       clearTimeout(loadingTimer);
+      clearInterval(watchTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       for (const t of metaTimers) clearTimeout(t);
       for (const fn of metaCleanups) fn();
-      stopP();
-      stopUpperP();
+      stopCurrentSubs();
     };
   }, [pubkey, relayVersion]);
 
