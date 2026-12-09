@@ -19,9 +19,16 @@ import {
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
+import {
+  pickRandomCustomReaction,
+  parseStoredReaction,
+  serializeStoredReaction,
+  resolveReactionImageUrl,
+  type StoredReactionInfo,
+} from '../lib/customReactions';
 import { PostContent } from './post/PostContent';
 import { RepostChoiceModal } from './post/RepostChoiceModal';
-import { PostComposerModal } from './post/PostComposerModal';
+import { PostComposerModal, type ComposerMode } from './post/PostComposerModal';
 import { ZapModal } from './ZapModal';
 
 export interface PostCardPost extends TimelinePost {
@@ -116,9 +123,9 @@ export function PostCard({
 
   const fetchedReactions: NostrEvent[] = (post as any).reactions || [];
   const [fetchedExtraReactions, setFetchedExtraReactions] = useState<NostrEvent[]>([]);
-  const [myReaction, setMyReaction] = useState<string | null>(() => {
+  const [myReaction, setMyReaction] = useState<StoredReactionInfo | null>(() => {
     try {
-      return localStorage.getItem(`hinotr_reaction_${post.id}`) || null;
+      return parseStoredReaction(localStorage.getItem(`hinotr_reaction_${post.id}`));
     } catch {
       return null;
     }
@@ -127,8 +134,7 @@ export function PostCard({
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(`hinotr_reaction_${post.id}`) || null;
-      setMyReaction(saved);
+      setMyReaction(parseStoredReaction(localStorage.getItem(`hinotr_reaction_${post.id}`)));
     } catch {
       setMyReaction(null);
     }
@@ -142,7 +148,7 @@ export function PostCard({
   const [isZapModalOpen, setIsZapModalOpen] = useState(false);
   const [zappedSatsTotal, setZappedSatsTotal] = useState<number>(0);
 
-  const [isReplyModalOpen, setIsReplyModalOpen] = useState(false);
+  const [composerMode, setComposerMode] = useState<ComposerMode>(null);
 
   const activePubkey = auth?.pubkey ?? resolvedPubkey;
 
@@ -290,10 +296,16 @@ export function PostCard({
         if (activePubkey) {
           const mine = allRx.find((r) => r.pubkey === activePubkey);
           if (mine) {
-            const emoji = '🎸🎤';
-            setMyReaction(emoji);
+            const emojiTag = mine.tags?.find((t) => t[0] === 'emoji' && t[1] && t[2]);
+            const restored: StoredReactionInfo = {
+              shortcode: emojiTag?.[1],
+              content: mine.content,
+              url: emojiTag?.[2] || resolveReactionImageUrl(mine.content, mine.tags),
+              localFallbackUrl: resolveReactionImageUrl(mine.content, mine.tags, true),
+            };
+            setMyReaction(restored);
             try {
-              localStorage.setItem(`hinotr_reaction_${post.id}`, emoji);
+              localStorage.setItem(`hinotr_reaction_${post.id}`, serializeStoredReaction(restored));
             } catch {}
           }
         }
@@ -348,13 +360,19 @@ export function PostCard({
     e.stopPropagation();
     if (mode === 'HINOTORI' || isReacting) return;
 
-    const nextEmoji = '🎸🎤';
+    const picked = pickRandomCustomReaction();
+    const nextReaction: StoredReactionInfo = {
+      shortcode: picked.shortcode,
+      content: picked.content,
+      url: picked.url,
+      localFallbackUrl: picked.localFallbackUrl,
+    };
     const prevReaction = myReaction;
 
     setIsReacting(true);
-    setMyReaction(nextEmoji);
+    setMyReaction(nextReaction);
     try {
-      localStorage.setItem(`hinotr_reaction_${post.id}`, nextEmoji);
+      localStorage.setItem(`hinotr_reaction_${post.id}`, serializeStoredReaction(nextReaction));
     } catch {}
 
     try {
@@ -364,9 +382,10 @@ export function PostCard({
         tags: [
           ['e', post.id],
           ['p', post.pubkey],
+          ['emoji', picked.shortcode, picked.url],
           buildClientTag(),
         ],
-        content: nextEmoji,
+        content: picked.content,
       };
 
       const signedEvent = await signNostrEvent(template, auth);
@@ -381,7 +400,7 @@ export function PostCard({
       setMyReaction(prevReaction);
       try {
         if (prevReaction) {
-          localStorage.setItem(`hinotr_reaction_${post.id}`, prevReaction);
+          localStorage.setItem(`hinotr_reaction_${post.id}`, serializeStoredReaction(prevReaction));
         } else {
           localStorage.removeItem(`hinotr_reaction_${post.id}`);
         }
@@ -528,7 +547,7 @@ export function PostCard({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setIsReplyModalOpen(true);
+                    setComposerMode('reply');
                   }}
                   aria-label="返信"
                   title="返信"
@@ -578,7 +597,24 @@ export function PostCard({
                   }`}
                 >
                   {myReaction ? (
-                    <span className="leading-none">{myReaction}</span>
+                    myReaction.url || myReaction.localFallbackUrl ? (
+                      <img
+                        src={myReaction.url || myReaction.localFallbackUrl}
+                        alt={myReaction.content}
+                        className="w-4 h-4 object-contain"
+                        onError={(e) => {
+                          if (
+                            myReaction.localFallbackUrl &&
+                            e.currentTarget.src !==
+                              window.location.origin + myReaction.localFallbackUrl
+                          ) {
+                            e.currentTarget.src = myReaction.localFallbackUrl;
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="leading-none">{myReaction.content}</span>
+                    )
                   ) : (
                     <Star size={14} strokeWidth={1.8} />
                   )}
@@ -636,19 +672,24 @@ export function PostCard({
         onClose={() => setIsRepostModalOpen(false)}
         onDirectRepost={executeDirectRepost}
         onQuoteRepost={() => {
-          setIsReplyModalOpen(true);
+          setComposerMode('quote');
         }}
       />
 
       <PostComposerModal
-        composerMode={isReplyModalOpen ? 'reply' : null}
-        targetEvent={isReplyModalOpen ? post : null}
+        composerMode={composerMode}
+        targetEvent={composerMode ? post : null}
         targetDisplayName={displayName}
         mode={mode}
         auth={auth}
-        onClose={() => setIsReplyModalOpen(false)}
-        onPublished={() => {
-          setReplyCount((prev) => prev + 1);
+        onClose={() => setComposerMode(null)}
+        onPublished={({ composerMode: sentMode }) => {
+          if (sentMode === 'reply') {
+            setReplyCount((prev) => prev + 1);
+          } else if (sentMode === 'quote') {
+            setHasReposted(true);
+            setRepostCount((prev) => prev + 1);
+          }
         }}
       />
     </article>
