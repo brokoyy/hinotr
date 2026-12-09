@@ -327,7 +327,7 @@ export async function publishHinotrHandlerEvent(
     ['d', HINOTR_NIP89_D_TAG],
     ['k', '1'],
     ['k', '6'],
-    ['k', '7']
+    ['k', '7'],
     ['web', `${baseUrl}/<bech32>`, 'nevent', relayHint],
     ['web', baseUrl],
     ...relaysToPublish.map((url) => ['r', url]),
