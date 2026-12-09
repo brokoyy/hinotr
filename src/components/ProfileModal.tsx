@@ -32,6 +32,13 @@ import {
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
+import {
+  pickRandomCustomReaction,
+  parseStoredReaction,
+  serializeStoredReaction,
+  resolveReactionImageUrl,
+  type StoredReactionInfo,
+} from '../lib/customReactions';
 import { PRESET_ZAP_AMOUNTS, sendZap } from '../lib/zap';
 import { useBackButton } from '../hooks/useBackButton';
 import { EmojiPicker } from './EmojiPicker';
@@ -268,8 +275,8 @@ function ProfilePostBody({
           }}
           className={`mt-2 p-3 rounded-xl border transition-colors cursor-pointer ${
             isDark
-              ? 'bg-slate-900/90 border-slate-700/80 hover:bg-slate-800/80'
-              : 'bg-orange-50/70 border-orange-200/90 hover:bg-orange-100/70'
+              ? 'bg-white/[0.03] border-slate-800 hover:bg-white/[0.06]'
+              : 'bg-black/[0.02] border-slate-200 hover:bg-black/[0.04]'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0 mb-1">
@@ -280,7 +287,7 @@ function ProfilePostBody({
                 className="w-4 h-4 rounded-full object-cover flex-shrink-0"
               />
             ) : (
-              <div className="w-4 h-4 rounded-full bg-slate-600 text-white text-[9px] font-bold flex items-center justify-center flex-shrink-0">
+              <div className="w-4 h-4 rounded-full bg-slate-700 text-white text-[9px] font-bold flex items-center justify-center flex-shrink-0">
                 {q.authorName.slice(0, 1).toUpperCase()}
               </div>
             )}
@@ -330,7 +337,7 @@ export function ProfileModal({
   const [oldestPostCreatedAt, setOldestPostCreatedAt] = useState<number | null>(null);
 
   const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
-  const [myReactionsMap, setMyReactionsMap] = useState<Record<string, string>>({});
+  const [myReactionsMap, setMyReactionsMap] = useState<Record<string, StoredReactionInfo>>({});
   const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
   const [reactingId, setReactingId] = useState<string | null>(null);
   const [repostingId, setRepostingId] = useState<string | null>(null);
@@ -374,7 +381,7 @@ export function ProfileModal({
     relays: string[],
     onDone?: (
       rxMap: Record<string, NostrEvent[]>,
-      mineMap: Record<string, string>
+      mineMap: Record<string, StoredReactionInfo>
     ) => void
   ) => {
     const postIds = targetPosts.map((p) => p.id);
@@ -387,12 +394,12 @@ export function ProfileModal({
     } as any);
 
     const rxMap: Record<string, NostrEvent[]> = {};
-    const initialMine: Record<string, string> = {};
+    const initialMine: Record<string, StoredReactionInfo> = {};
 
     for (const id of postIds) {
       rxMap[id] = [];
       try {
-        const saved = localStorage.getItem(`hinotr_reaction_${id}`);
+        const saved = parseStoredReaction(localStorage.getItem(`hinotr_reaction_${id}`));
         if (saved) initialMine[id] = saved;
       } catch {}
     }
@@ -405,10 +412,16 @@ export function ProfileModal({
           rxMap[targetId].push(r);
         }
         if (auth?.pubkey && r.pubkey === auth.pubkey) {
-          const emoji = '🎸🎤';
-          initialMine[targetId] = emoji;
+          const emojiTag = r.tags?.find((t) => t[0] === 'emoji' && t[1] && t[2]);
+          const restored: StoredReactionInfo = {
+            shortcode: emojiTag?.[1],
+            content: r.content,
+            url: emojiTag?.[2] || resolveReactionImageUrl(r.content, r.tags),
+            localFallbackUrl: resolveReactionImageUrl(r.content, r.tags, true),
+          };
+          initialMine[targetId] = restored;
           try {
-            localStorage.setItem(`hinotr_reaction_${targetId}`, emoji);
+            localStorage.setItem(`hinotr_reaction_${targetId}`, serializeStoredReaction(restored));
           } catch {}
         }
       }
@@ -916,13 +929,19 @@ export function ProfileModal({
   const handleReactionClick = async (targetEv: NostrEvent) => {
     if (mode === 'HINOTORI' || reactingId === targetEv.id) return;
 
-    const nextEmoji = '🎸🎤';
+    const picked = pickRandomCustomReaction();
+    const nextReaction: StoredReactionInfo = {
+      shortcode: picked.shortcode,
+      content: picked.content,
+      url: picked.url,
+      localFallbackUrl: picked.localFallbackUrl,
+    };
     const prevReaction = myReactionsMap[targetEv.id];
 
     setReactingId(targetEv.id);
-    setMyReactionsMap((prev) => ({ ...prev, [targetEv.id]: nextEmoji }));
+    setMyReactionsMap((prev) => ({ ...prev, [targetEv.id]: nextReaction }));
     try {
-      localStorage.setItem(`hinotr_reaction_${targetEv.id}`, nextEmoji);
+      localStorage.setItem(`hinotr_reaction_${targetEv.id}`, serializeStoredReaction(nextReaction));
     } catch {}
 
     try {
@@ -932,9 +951,10 @@ export function ProfileModal({
         tags: [
           ['e', targetEv.id],
           ['p', targetEv.pubkey],
+          ['emoji', picked.shortcode, picked.url],
           buildClientTag(),
         ],
-        content: nextEmoji,
+        content: picked.content,
       };
 
       const signedEvent = await signNostrEvent(template, auth);
@@ -960,7 +980,7 @@ export function ProfileModal({
       });
       try {
         if (prevReaction) {
-          localStorage.setItem(`hinotr_reaction_${targetEv.id}`, prevReaction);
+          localStorage.setItem(`hinotr_reaction_${targetEv.id}`, serializeStoredReaction(prevReaction));
         } else {
           localStorage.removeItem(`hinotr_reaction_${targetEv.id}`);
         }
@@ -1184,7 +1204,7 @@ export function ProfileModal({
         className={`p-4 border-b transition-colors cursor-pointer min-w-0 ${
           isDark
             ? 'border-slate-800/80 hover:bg-white/[0.04]'
-            : 'border-orange-200/70 hover:bg-orange-100/40'
+            : 'border-slate-200/80 hover:bg-black/[0.02]'
         }`}
       >
         <div className="flex items-start gap-3 min-w-0">
@@ -1267,7 +1287,24 @@ export function ProfileModal({
                   }`}
                 >
                   {myReaction ? (
-                    <span className="leading-none">{myReaction}</span>
+                    myReaction.url || myReaction.localFallbackUrl ? (
+                      <img
+                        src={myReaction.url || myReaction.localFallbackUrl}
+                        alt={myReaction.content}
+                        className="w-4 h-4 object-contain"
+                        onError={(e) => {
+                          if (
+                            myReaction.localFallbackUrl &&
+                            e.currentTarget.src !==
+                              window.location.origin + myReaction.localFallbackUrl
+                          ) {
+                            e.currentTarget.src = myReaction.localFallbackUrl;
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="leading-none">{myReaction.content}</span>
+                    )
                   ) : (
                     <Star size={14} strokeWidth={1.8} />
                   )}
@@ -1309,21 +1346,19 @@ export function ProfileModal({
       ref={modalScrollRef}
       onScroll={handleModalScroll}
       className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
-        isDark ? 'bg-[#090d16] text-white' : 'bg-orange-50 text-slate-900'
+        isDark ? 'bg-black text-white' : 'bg-white text-slate-900'
       }`}
     >
       <div
         className={`w-full max-w-xl min-h-screen flex flex-col border-x ${
-          isDark
-            ? 'border-slate-800/90 bg-[#0b1120]'
-            : 'border-orange-200/80 bg-orange-50'
+          isDark ? 'border-slate-800 bg-black' : 'border-slate-200 bg-white'
         }`}
       >
         <div
           className={`sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b backdrop-blur-md ${
             isDark
-              ? 'bg-[#0b1120]/90 border-slate-800 text-white'
-              : 'bg-orange-50/90 border-orange-200 text-slate-900'
+              ? 'bg-black/90 border-slate-800 text-white'
+              : 'bg-white/90 border-slate-200 text-slate-900'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -1332,7 +1367,9 @@ export function ProfileModal({
               onClick={closeFromUi}
               aria-label="戻る"
               title="戻る"
-              className="p-1.5 rounded-full hover:bg-slate-800/40 transition flex items-center justify-center flex-shrink-0"
+              className={`p-1.5 rounded-full transition flex items-center justify-center flex-shrink-0 ${
+                isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'
+              }`}
             >
               <ArrowLeft size={18} strokeWidth={2} />
             </button>
@@ -1370,8 +1407,8 @@ export function ProfileModal({
                 onChange={(e) => setEditForm({ ...editForm, display_name: e.target.value })}
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1384,8 +1421,8 @@ export function ProfileModal({
                 onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1398,8 +1435,8 @@ export function ProfileModal({
                 onChange={(e) => setEditForm({ ...editForm, about: e.target.value })}
                 className={`w-full px-3 py-2 rounded-xl border resize-none ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1413,8 +1450,8 @@ export function ProfileModal({
                 placeholder="https://..."
                 className={`w-full px-3 py-2 rounded-xl border font-mono ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1428,8 +1465,8 @@ export function ProfileModal({
                 placeholder="https://..."
                 className={`w-full px-3 py-2 rounded-xl border font-mono ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1443,8 +1480,8 @@ export function ProfileModal({
                 placeholder="name@example.com"
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1458,8 +1495,8 @@ export function ProfileModal({
                 placeholder="https://..."
                 className={`w-full px-3 py-2 rounded-xl border ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1475,8 +1512,8 @@ export function ProfileModal({
                 placeholder="name@wallet.example"
                 className={`w-full px-3 py-2 rounded-xl border font-mono ${
                   isDark
-                    ? 'bg-slate-900 border-slate-700 text-white'
-                    : 'bg-white border-orange-200 text-slate-900'
+                    ? 'bg-black border-slate-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-900'
                 }`}
               />
             </div>
@@ -1501,7 +1538,7 @@ export function ProfileModal({
           </form>
         ) : (
           <div className="flex-1">
-            <div className="relative z-0 h-32 bg-slate-800 overflow-hidden">
+            <div className={`relative z-0 h-32 overflow-hidden ${isDark ? 'bg-white/[0.04]' : 'bg-black/[0.04]'}`}>
               {metadata?.banner && (
                 <img
                   src={metadata.banner}
@@ -1514,7 +1551,7 @@ export function ProfileModal({
 
             <div
               className={`relative z-10 px-4 pb-4 border-b ${
-                isDark ? 'border-slate-800' : 'border-orange-200/80'
+                isDark ? 'border-slate-800' : 'border-slate-200'
               }`}
             >
               <div className="-mt-10 mb-3 flex items-end justify-between gap-2">
@@ -1522,14 +1559,14 @@ export function ProfileModal({
                   <img
                     src={metadata.picture}
                     alt={displayName}
-                    className={`relative z-10 w-20 h-20 rounded-full object-cover flex-shrink-0 border-4 bg-slate-800 ${
-                      isDark ? 'border-[#0b1120]' : 'border-orange-50'
+                    className={`relative z-10 w-20 h-20 rounded-full object-cover flex-shrink-0 border-4 bg-slate-700 ${
+                      isDark ? 'border-black' : 'border-white'
                     }`}
                   />
                 ) : (
                   <div
                     className={`relative z-10 w-20 h-20 rounded-full flex-shrink-0 border-4 bg-slate-700 text-white flex items-center justify-center text-lg font-bold ${
-                      isDark ? 'border-[#0b1120]' : 'border-orange-50'
+                      isDark ? 'border-black' : 'border-white'
                     }`}
                   >
                     {displayName.slice(0, 2).toUpperCase()}
@@ -1632,8 +1669,8 @@ export function ProfileModal({
               <div
                 className={`px-4 py-2.5 text-xs font-bold opacity-75 border-b ${
                   isDark
-                    ? 'border-slate-800/80 bg-slate-900/40'
-                    : 'border-orange-200/80 bg-orange-100/50'
+                    ? 'border-slate-800/80 bg-white/[0.02]'
+                    : 'border-slate-200 bg-black/[0.02]'
                 }`}
               >
                 投稿一覧
@@ -1654,8 +1691,8 @@ export function ProfileModal({
                         disabled={isLoadingMore}
                         className={`flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold border transition disabled:opacity-50 ${
                           isDark
-                            ? 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
-                            : 'border-orange-200 bg-white hover:bg-orange-100/70 text-slate-800'
+                            ? 'border-slate-700 bg-transparent hover:bg-white/[0.04] text-slate-200'
+                            : 'border-slate-300 bg-transparent hover:bg-black/[0.02] text-slate-800'
                         }`}
                       >
                         {isLoadingMore ? (
@@ -1703,8 +1740,8 @@ export function ProfileModal({
           <div
             className={`w-full max-w-sm rounded-2xl p-5 border shadow-2xl space-y-4 ${
               isDark
-                ? 'bg-slate-900 border-white/10 text-white'
-                : 'bg-white border-orange-200 text-slate-900'
+                ? 'bg-black border-slate-800 text-white'
+                : 'bg-white border-slate-200 text-slate-900'
             }`}
           >
             <div className="flex items-center justify-between border-b border-slate-700/40 pb-3">
@@ -1752,8 +1789,8 @@ export function ProfileModal({
                           isActive
                             ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
                             : isDark
-                              ? 'bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-100'
-                              : 'bg-orange-50 hover:bg-orange-100 border-orange-200 text-slate-800'
+                              ? 'bg-white/[0.04] hover:bg-white/[0.08] border-slate-800 text-slate-100'
+                              : 'bg-black/[0.02] hover:bg-black/[0.05] border-slate-200 text-slate-800'
                         }`}
                       >
                         <Zap size={12} strokeWidth={2.2} className="flex-shrink-0" />
@@ -1778,8 +1815,8 @@ export function ProfileModal({
                   placeholder="任意の sats を入力"
                   className={`w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none focus:border-amber-400 ${
                     isDark
-                      ? 'bg-slate-800 border-white/15 text-white'
-                      : 'bg-orange-50/50 border-orange-200 text-slate-900'
+                      ? 'bg-black border-slate-700 text-white'
+                      : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 />
               </div>
@@ -1796,8 +1833,8 @@ export function ProfileModal({
                   placeholder="応援コメントなど..."
                   className={`w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-amber-400 ${
                     isDark
-                      ? 'bg-slate-800 border-white/15 text-white'
-                      : 'bg-orange-50/50 border-orange-200 text-slate-900'
+                      ? 'bg-black border-slate-700 text-white'
+                      : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 />
               </div>
@@ -1850,7 +1887,13 @@ export function ProfileModal({
           onClick={(e) => e.stopPropagation()}
           className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
         >
-          <div className="bg-slate-900 border border-white/10 p-5 rounded-2xl w-full max-w-xs shadow-2xl text-white space-y-4">
+          <div
+            className={`border p-5 rounded-2xl w-full max-w-xs shadow-2xl space-y-4 ${
+              isDark
+                ? 'bg-black border-slate-800 text-white'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
             <h3 className="text-base font-bold text-center">リポストしますか？</h3>
             <div className="flex flex-col gap-2">
               <button
@@ -1880,7 +1923,11 @@ export function ProfileModal({
               <button
                 type="button"
                 onClick={() => setRepostTargetEvent(null)}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-gray-300 transition"
+                className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition ${
+                  isDark
+                    ? 'bg-white/[0.05] hover:bg-white/[0.1] text-slate-200'
+                    : 'bg-black/[0.04] hover:bg-black/[0.08] text-slate-800'
+                }`}
               >
                 キャンセル
               </button>
@@ -1894,13 +1941,25 @@ export function ProfileModal({
           onClick={(e) => e.stopPropagation()}
           className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
         >
-          <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative space-y-3">
+          <div
+            className={`border p-4 rounded-2xl w-full max-w-lg shadow-2xl relative space-y-3 ${
+              isDark
+                ? 'bg-black border-slate-800 text-white'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
             <h2 className="text-lg font-bold">
               {composerMode === 'reply' ? '返信' : '引用リポスト'}
             </h2>
 
-            <div className="p-3 rounded-xl bg-slate-800/80 border border-white/10 text-xs space-y-1.5 max-h-36 overflow-y-auto">
-              <p className="whitespace-pre-wrap break-words text-slate-200 line-clamp-4">
+            <div
+              className={`p-3 rounded-xl border text-xs space-y-1.5 max-h-36 overflow-y-auto ${
+                isDark
+                  ? 'bg-white/[0.03] border-slate-800 text-slate-200'
+                  : 'bg-black/[0.02] border-slate-200 text-slate-800'
+              }`}
+            >
+              <p className="whitespace-pre-wrap break-words line-clamp-4">
                 {composerTargetEvent.content}
               </p>
             </div>
@@ -1919,7 +1978,11 @@ export function ProfileModal({
                         : '引用コメントを入力...'
                   }
                   disabled={isUploading}
-                  className="w-full h-28 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
+                  className={`w-full h-28 border rounded-xl p-3 text-sm focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50 ${
+                    isDark
+                      ? 'bg-black border-slate-700 text-white'
+                      : 'bg-white border-slate-300 text-slate-900'
+                  }`}
                 />
               </div>
 
@@ -1928,7 +1991,11 @@ export function ProfileModal({
                   <button
                     type="button"
                     onClick={() => setShowEmojiPicker((prev) => !prev)}
-                    className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition flex items-center justify-center"
+                    className={`p-2 rounded-xl transition flex items-center justify-center ${
+                      isDark
+                        ? 'hover:bg-white/[0.06] text-gray-300'
+                        : 'hover:bg-black/[0.04] text-slate-700'
+                    }`}
                     title="絵文字を挿入"
                     aria-label="絵文字を挿入"
                   >
@@ -1939,7 +2006,11 @@ export function ProfileModal({
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isUploading}
-                    className="p-2 rounded-xl hover:bg-slate-800 text-gray-300 transition disabled:opacity-50 flex items-center justify-center"
+                    className={`p-2 rounded-xl transition disabled:opacity-50 flex items-center justify-center ${
+                      isDark
+                        ? 'hover:bg-white/[0.06] text-gray-300'
+                        : 'hover:bg-black/[0.04] text-slate-700'
+                    }`}
                     title="画像・動画を添付"
                     aria-label="画像・動画を添付"
                   >
@@ -1963,7 +2034,7 @@ export function ProfileModal({
 
                   {showEmojiPicker && (
                     <EmojiPicker
-                      theme="dark"
+                      theme={isDark ? 'dark' : 'light'}
                       pubkey={pubkey}
                       onSelect={handleSelectEmoji}
                       onClose={() => setShowEmojiPicker(false)}
@@ -1975,7 +2046,7 @@ export function ProfileModal({
                   <button
                     type="button"
                     onClick={closeComposer}
-                    className="px-4 py-2 text-xs font-bold text-gray-400 hover:text-white"
+                    className="px-4 py-2 text-xs font-bold opacity-70 hover:opacity-100"
                   >
                     キャンセル
                   </button>
