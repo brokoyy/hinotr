@@ -1,4 +1,3 @@
-import React from 'react';
 import { Repeat2, Quote } from 'lucide-react';
 
 interface RepostChoiceModalProps {
