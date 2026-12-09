@@ -14,6 +14,14 @@ interface NotificationsModalProps {
   onSelectNotification?: (item: NotificationItem) => void;
 }
 
+const IMAGE_URL_REGEX = /(https?:\/\/[^\s]+\.(?:png|jpe?g|gif|webp|avif)(?:\?[^\s]*)?)/i;
+
+function extractImageUrl(text?: string): string | null {
+  if (!text) return null;
+  const match = text.trim().match(IMAGE_URL_REGEX);
+  return match ? match[1] : null;
+}
+
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   isOpen,
   onClose,
@@ -178,23 +186,44 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   </p>
                 )}
 
-                {item.targetEvent && (
-                  <div
-                    className={`mt-1 p-2.5 rounded-lg border text-xs space-y-1 min-w-0 ${
-                      isDark
-                        ? 'bg-black/30 border-white/10 text-gray-300'
-                        : 'bg-white border-gray-200 text-gray-700 shadow-2xs'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 opacity-50 text-[10px] font-mono min-w-0">
-                      <span className="flex-shrink-0">対象の投稿</span>
-                      <span className="truncate">{formatPubkey(item.targetEvent.pubkey)}</span>
+                {item.targetEvent && (() => {
+                  const targetImgUrl = extractImageUrl(item.targetEvent.content);
+                  const isOnlyImageUrl =
+                    Boolean(targetImgUrl) && item.targetEvent.content.trim() === targetImgUrl;
+
+                  return (
+                    <div
+                      className={`mt-1 p-2.5 rounded-lg border text-xs space-y-1.5 min-w-0 ${
+                        isDark
+                          ? 'bg-black/30 border-white/10 text-gray-300'
+                          : 'bg-white border-gray-200 text-gray-700 shadow-2xs'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 opacity-50 text-[10px] font-mono min-w-0">
+                        <span className="flex-shrink-0">対象の投稿</span>
+                        <span className="truncate">{formatPubkey(item.targetEvent.pubkey)}</span>
+                      </div>
+
+                      {!isOnlyImageUrl && item.targetEvent.content && (
+                        <div className="line-clamp-2 opacity-90 break-words">
+                          <ParsedContent
+                            content={item.targetEvent.content}
+                            tags={item.targetEvent.tags}
+                          />
+                        </div>
+                      )}
+
+                      {targetImgUrl && (
+                        <img
+                          src={targetImgUrl}
+                          alt="対象の投稿画像"
+                          loading="lazy"
+                          className="max-h-36 w-auto rounded-md object-contain bg-black/10"
+                        />
+                      )}
                     </div>
-                    <div className="line-clamp-2 opacity-90 break-words">
-                      <ParsedContent content={item.targetEvent.content} tags={item.targetEvent.tags} />
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <div className="text-[10px] opacity-40 text-right pt-1 font-mono">
                   {new Date(item.created_at * 1000).toLocaleString()}
