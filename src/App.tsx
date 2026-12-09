@@ -1,8 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
+import { nip19 } from 'nostr-tools';
 import type { AppMode, Theme } from './types/nostr';
-import { loginWithNip07, type StoredAuth } from './lib/nostr';
+import {
+  loginWithNip07,
+  pool,
+  getReadRelays,
+  DEFAULT_RELAYS,
+  normalizeRelayUrl,
+  type StoredAuth,
+} from './lib/nostr';
 import { useNostrTimeline } from './hooks/useNostrTimeline';
-import { useNostrNotifications } from './hooks/useNostrNotifications';
+import { useNostrNotifications, type NotificationItem } from './hooks/useNostrNotifications';
 import { Header } from './components/Header';
 import { Timeline } from './components/Timeline';
 import { PostForm } from './components/PostForm';
@@ -37,6 +45,50 @@ function loadInitialAuth(): StoredAuth | null {
     }
   } catch {}
 
+  return null;
+}
+
+function getNotificationTargetId(item: NotificationItem): string | undefined {
+  const eTags = (item.tags || []).filter((tag) => tag[0] === 'e' && tag[1]);
+  if (eTags.length > 0) {
+    const replyTag = eTags.find((tag) => tag[3] === 'reply');
+    return replyTag ? replyTag[1] : eTags[eTags.length - 1][1];
+  }
+  const upperETags = (item.tags || []).filter((tag) => tag[0] === 'E' && tag[1]);
+  if (upperETags.length > 0) {
+    return upperETags[upperETags.length - 1][1];
+  }
+  return undefined;
+}
+
+function extractBech32FromUrl(): string | null {
+  const candidates: string[] = [];
+
+  const pathParts = window.location.pathname.split('/').filter(Boolean);
+  if (pathParts.length > 0) {
+    candidates.push(pathParts[pathParts.length - 1]);
+  }
+
+  if (window.location.hash) {
+    const rawHash = window.location.hash.replace(/^#\/?/, '');
+    const hashParts = rawHash.split('/').filter(Boolean);
+    if (hashParts.length > 0) {
+      candidates.push(hashParts[hashParts.length - 1]);
+    }
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  for (const key of ['q', 'id', 'bech32', 'naddr', 'npub', 'nprofile', 'nevent', 'note']) {
+    const val = params.get(key);
+    if (val) candidates.push(val);
+  }
+
+  for (const raw of candidates) {
+    const cleaned = decodeURIComponent(raw).replace(/^nostr:/i, '').trim();
+    if (/^(npub1|nprofile1|naddr1|nevent1|note1)[0-9a-z]+$/i.test(cleaned)) {
+      return cleaned;
+    }
+  }
   return null;
 }
 
@@ -110,6 +162,77 @@ export default function App() {
     }
   }, [theme]);
 
+  // URL上の npub / nprofile / naddr / nevent / note を読み取って画面を開く
+  useEffect(() => {
+    const targetBech32 = extractBech32FromUrl();
+    if (!targetBech32) return;
+
+    let decoded: ReturnType<typeof nip19.decode> | null = null;
+    try {
+      decoded = nip19.decode(targetBech32);
+    } catch {
+      return;
+    }
+    if (!decoded) return;
+
+    if (decoded.type === 'npub') {
+      setProfileTarget({ pubkey: decoded.data });
+      return;
+    }
+
+    if (decoded.type === 'nprofile') {
+      setProfileTarget({ pubkey: decoded.data.pubkey });
+      return;
+    }
+
+    const baseRelays = Array.from(
+      new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+    );
+
+    if (decoded.type === 'note' || decoded.type === 'nevent') {
+      const eventId = decoded.type === 'note' ? decoded.data : decoded.data.id;
+      const extraRelays =
+        decoded.type === 'nevent' && Array.isArray(decoded.data.relays)
+          ? decoded.data.relays.map(normalizeRelayUrl).filter(Boolean)
+          : [];
+      const queryRelays = Array.from(new Set([...extraRelays, ...baseRelays]));
+
+      pool
+        .querySync(queryRelays, { ids: [eventId], limit: 1 } as any)
+        .then((events) => {
+          if (events && events[0]) {
+            setSelectedThreadPost(events[0] as unknown as PostCardPost);
+          }
+        })
+        .catch((err) => console.error('URLビーコン（note/nevent）取得失敗:', err));
+      return;
+    }
+
+    if (decoded.type === 'naddr') {
+      const { kind, pubkey: addrPubkey, identifier, relays: addrRelays } = decoded.data;
+      const extraRelays = Array.isArray(addrRelays)
+        ? addrRelays.map(normalizeRelayUrl).filter(Boolean)
+        : [];
+      const queryRelays = Array.from(new Set([...extraRelays, ...baseRelays]));
+
+      pool
+        .querySync(queryRelays, {
+          kinds: [kind],
+          authors: [addrPubkey],
+          ...(identifier ? { '#d': [identifier] } : {}),
+          limit: 1,
+        } as any)
+        .then((events) => {
+          if (events && events[0]) {
+            setSelectedThreadPost(events[0] as unknown as PostCardPost);
+          } else {
+            setProfileTarget({ pubkey: addrPubkey });
+          }
+        })
+        .catch((err) => console.error('URLビーコン（naddr）取得失敗:', err));
+    }
+  }, []);
+
   const { posts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
     pubkey,
     mode,
@@ -133,6 +256,30 @@ export default function App() {
       try {
         localStorage.setItem(STORAGE_KEY_LAST_READ, String(latestTime));
       } catch {}
+    }
+  };
+
+  const handleSelectNotification = (item: NotificationItem) => {
+    const isDirectPost = item.kind === 1 || item.kind === 1111;
+    if (isDirectPost) {
+      setSelectedThreadPost(item as unknown as PostCardPost);
+      return;
+    }
+    if (item.targetEvent) {
+      setSelectedThreadPost(item.targetEvent as unknown as PostCardPost);
+      return;
+    }
+    const targetId = getNotificationTargetId(item);
+    if (targetId) {
+      setSelectedThreadPost({
+        id: targetId,
+        pubkey: '',
+        created_at: 0,
+        kind: 1,
+        tags: [],
+        content: '',
+        sig: '',
+      } as unknown as PostCardPost);
     }
   };
 
@@ -310,6 +457,7 @@ export default function App() {
           theme={theme}
           notifications={notifications}
           loading={notificationsLoading}
+          onSelectNotification={handleSelectNotification}
         />
       </div>
     </div>
