@@ -542,7 +542,7 @@ export function PostCard({
               onClick={(e) => e.stopPropagation()}
               className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
             >
-              <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-3 flex-shrink-0">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -622,13 +622,15 @@ export function PostCard({
                     <span className="text-xs font-bold leading-none">{finalDisplayCount}</span>
                   )}
                 </button>
+              </div>
 
+              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   onClick={handleOpenZapModal}
                   aria-label="Zap"
                   title={profile?.lud16 ? `Zap (${profile.lud16})` : 'Zap'}
-                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
                     zappedSatsTotal > 0
                       ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
                       : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
@@ -641,13 +643,13 @@ export function PostCard({
                     </span>
                   )}
                 </button>
-              </div>
 
-              {clientName && (
-                <span className="opacity-60 text-[11px] truncate max-w-[120px]">
-                  via <span className="font-semibold">{clientName}</span>
-                </span>
-              )}
+                {clientName && (
+                  <span className="opacity-60 text-[11px] truncate max-w-[120px]">
+                    via <span className="font-semibold">{clientName}</span>
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
