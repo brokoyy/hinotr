@@ -108,6 +108,7 @@ export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
   const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
+  const [postDraftContent, setPostDraftContent] = useState<string>('');
   const [profileTarget, setProfileTarget] = useState<{
     pubkey: string;
     initialProfile?: {
@@ -340,6 +341,10 @@ export default function App() {
           }}
           onOpenNotifications={handleOpenNotifications}
           hasUnread={hasUnread}
+          onPostToForm={(draftText) => {
+            setPostDraftContent(draftText);
+            setIsPostFormOpen(true);
+          }}
         />
 
         <main className="flex-1 flex flex-col min-w-0">
@@ -420,9 +425,13 @@ export default function App() {
 
         <PostForm
           isOpen={isPostFormOpen}
-          onClose={() => setIsPostFormOpen(false)}
+          onClose={() => {
+            setIsPostFormOpen(false);
+            setPostDraftContent('');
+          }}
           pubkey={pubkey}
           auth={auth}
+          initialContent={postDraftContent}
         />
 
         <ProfileModal
