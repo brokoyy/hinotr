@@ -602,13 +602,13 @@ export function ThreadModal({
                 onClick={(e) => e.stopPropagation()}
                 className="flex items-center justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
               >
-                <div className="flex items-center gap-3 flex-shrink-0">
+                <div className="flex items-center gap-8 min-w-0">
                   <button
                     type="button"
                     onClick={() => openComposer('reply', ev)}
                     aria-label="返信"
                     title="返信"
-                    className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                    className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0"
                   >
                     <MessageCircle size={14} strokeWidth={1.8} />
                   </button>
@@ -619,7 +619,7 @@ export function ThreadModal({
                     disabled={repostingId === ev.id}
                     aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
                     title={hasReposted ? 'リポスト済' : 'リポスト'}
-                    className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors ${
+                    className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors flex-shrink-0 ${
                       hasReposted
                         ? 'border-green-500 text-green-500 bg-green-500/10'
                         : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
@@ -634,7 +634,7 @@ export function ThreadModal({
                     disabled={reactingId === ev.id}
                     aria-label="リアクション"
                     title="リアクション"
-                    className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
                       hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
                     } ${
                       myReaction
@@ -668,10 +668,8 @@ export function ThreadModal({
                       <span className="text-xs font-bold leading-none">{reactionCount}</span>
                     )}
                   </button>
-                </div>
 
-                {!isMain && (
-                  <div className="flex items-center gap-2 min-w-0">
+                  {!isMain && (
                     <button
                       type="button"
                       onClick={() => setZapTargetEvent(ev)}
@@ -690,13 +688,13 @@ export function ThreadModal({
                         </span>
                       )}
                     </button>
+                  )}
+                </div>
 
-                    {clientName && (
-                      <span className="opacity-60 text-[11px] truncate max-w-[120px]">
-                        via <span className="font-semibold">{clientName}</span>
-                      </span>
-                    )}
-                  </div>
+                {!isMain && clientName && (
+                  <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
+                    via <span className="font-semibold">{clientName}</span>
+                  </span>
                 )}
               </div>
             )}
