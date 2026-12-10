@@ -340,7 +340,7 @@ export async function publishHinotrHandlerEvent(
     display_name: appName,
     about:
       params.about?.trim() ||
-      "B'zファンに刺さるNostrクライアント",
+      "A Nostr client by B'z fans, for B'z fans.",
     picture: pictureUrl,
   };
 
