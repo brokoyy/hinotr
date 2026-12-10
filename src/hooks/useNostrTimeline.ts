@@ -41,6 +41,40 @@ const QUERY_TIMEOUT_MS = 2500;
 const TAB_RETURN_COOLDOWN_MS = 3000;
 const AUTHORS_CHUNK_SIZE = 100;
 
+export function getDefaultHinotoriDateString(): string {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - 1);
+  const yyyy = String(d.getFullYear());
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getHinotoriTargetTimestamp(hinotoriDate?: string): number {
+  const now = new Date();
+  if (hinotoriDate && /^\d{4}-\d{2}-\d{2}$/.test(hinotoriDate)) {
+    const [yStr, mStr, dStr] = hinotoriDate.split('-');
+    const year = Number(yStr);
+    const month = Number(mStr);
+    const day = Number(dStr);
+    if (year >= 1970 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const target = new Date(
+        year,
+        month - 1,
+        day,
+        now.getHours(),
+        now.getMinutes(),
+        now.getSeconds(),
+        0
+      );
+      if (!Number.isNaN(target.getTime())) {
+        return Math.floor(target.getTime() / 1000);
+      }
+    }
+  }
+  return Math.floor(now.getTime() / 1000) - 365 * 86400;
+}
+
 async function queryWithTimeout<T>(
   relayList: string[],
   filter: Record<string, unknown>,
@@ -225,7 +259,8 @@ async function resolveTimelineEvents(
 export function useNostrTimeline(
   pubkey: string | null,
   mode: AppMode,
-  isAtTop: boolean = true
+  isAtTop: boolean = true,
+  hinotoriDate?: string
 ) {
   const [phantomPosts, setPhantomPosts] = useState<ExtendedTimelinePost[]>(() => {
     try {
@@ -451,10 +486,10 @@ export function useNostrTimeline(
             return merged;
           });
         } else {
-          const oneYearAgo = now - 365 * 86400;
+          const targetTimestamp = getHinotoriTargetTimestamp(hinotoriDate);
           const sixHoursSeconds = 6 * 3600;
-          const sinceTime = oneYearAgo - sixHoursSeconds;
-          const untilTime = oneYearAgo;
+          const sinceTime = targetTimestamp - sixHoursSeconds;
+          const untilTime = targetTimestamp;
 
           const rawEvents = await queryPostsByAuthorsChunked(
             userRelays,
@@ -518,7 +553,6 @@ export function useNostrTimeline(
         try {
           const currentTime = Math.floor(Date.now() / 1000);
 
-          // 画面が一番上にある間は、30分経過した投稿を自然消滅させる
           if (isAtTopRef.current) {
             setPhantomPosts((prev) => {
               const filtered = prev.filter(
@@ -618,7 +652,7 @@ export function useNostrTimeline(
       if (intervalId) clearInterval(intervalId);
       pool.close(activeRelays);
     };
-  }, [pubkey, mode]);
+  }, [pubkey, mode, hinotoriDate]);
 
   const posts = mode === 'PHANTOM' ? phantomPosts : hinotoriPosts;
 
