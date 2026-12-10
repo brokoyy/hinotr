@@ -374,8 +374,14 @@ export function PostForm({ isOpen, onClose, pubkey, auth, initialContent }: Post
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-      <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 bg-black/70 flex items-start justify-center pt-[22vh] sm:items-center sm:pt-4 p-4 z-50 overflow-y-auto"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative"
+      >
         <h2 className="text-lg font-bold mb-3">投稿</h2>
 
         <form onSubmit={handleSubmit}>
@@ -388,7 +394,7 @@ export function PostForm({ isOpen, onClose, pubkey, auth, initialContent }: Post
               onPaste={handlePaste}
               placeholder={isUploading ? 'アップロード中...' : '今なにしてる？ (@でメンション)'}
               disabled={isUploading}
-              className="w-full h-32 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
+              className="w-full h-24 sm:h-32 bg-slate-800 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
             />
 
             {mentionQuery !== null && filteredFollows.length > 0 && (
