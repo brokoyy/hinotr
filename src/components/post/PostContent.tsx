@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Play, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
@@ -9,9 +10,99 @@ const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
 const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
+const ANY_URL_REGEX = /(https?:\/\/[^\s]+)/gi;
 const NOSTR_BEACON_REGEX =
   /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
+
+interface YouTubeInfo {
+  id: string;
+  url: string;
+}
+
+function extractYouTubeInfo(rawUrl: string): YouTubeInfo | null {
+  const cleaned = rawUrl.trim().replace(/[),.!?;:'"\]>]+$/, '');
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    let videoId: string | null = null;
+
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.split('/').filter(Boolean)[0] || null;
+    } else if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'music.youtube.com'
+    ) {
+      if (parsed.pathname === '/watch') {
+        videoId = parsed.searchParams.get('v');
+      } else {
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        if (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') {
+          videoId = parts[1] || null;
+        }
+      }
+    }
+
+    if (!videoId || !/^[a-zA-Z0-9_-]{6,}$/.test(videoId)) {
+      return null;
+    }
+
+    return { id: videoId, url: cleaned };
+  } catch {
+    return null;
+  }
+}
+
+function findYouTubeInText(text: string): YouTubeInfo | null {
+  for (const match of text.matchAll(ANY_URL_REGEX)) {
+    const info = extractYouTubeInfo(match[0]);
+    if (info) return info;
+  }
+  return null;
+}
+
+function YouTubeLinkCard({ info }: { info: YouTubeInfo }) {
+  const [thumbError, setThumbError] = useState(false);
+  const thumbnailUrl = `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`;
+
+  return (
+    <a
+      href={info.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      className="my-2 block rounded-xl overflow-hidden border border-slate-700/80 bg-slate-900/90 hover:border-red-500/60 transition group max-w-md"
+    >
+      <div className="relative aspect-video w-full bg-black overflow-hidden">
+        {!thumbError ? (
+          <img
+            src={thumbnailUrl}
+            alt="YouTube thumbnail"
+            onError={() => setThumbError(true)}
+            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center bg-slate-900 text-xs text-slate-400">
+            YouTube
+          </div>
+        )}
+        <div className="absolute inset-0 bg-black/25 group-hover:bg-black/15 transition-colors flex items-center justify-center">
+          <div className="w-12 h-12 rounded-full bg-red-600/95 text-white flex items-center justify-center shadow-lg">
+            <Play size={20} className="fill-current ml-0.5" />
+          </div>
+        </div>
+      </div>
+
+      <div className="px-3 py-2 flex items-center justify-between gap-2 text-xs text-slate-300 border-t border-slate-800">
+        <span className="truncate font-mono text-[11px] opacity-85">{info.url}</span>
+        <ExternalLink size={13} className="flex-shrink-0 opacity-70" />
+      </div>
+    </a>
+  );
+}
 
 interface PostContentProps {
   content: string;
@@ -98,7 +189,11 @@ export function PostContent({
       );
     }
 
+    const ytFromLine = findYouTubeInText(trimmed);
     if (GENERAL_URL_REGEX.test(trimmed)) {
+      if (ytFromLine) {
+        return <YouTubeLinkCard key={`yt-${lineIndex}`} info={ytFromLine} />;
+      }
       return <LinkCard key={`url-${lineIndex}`} url={trimmed} />;
     }
 
@@ -107,14 +202,16 @@ export function PostContent({
 
     if (!hasInlineImage) {
       return (
-        <p
-          key={`line-${lineIndex}`}
-          className={`whitespace-pre-wrap break-words min-w-0 ${
-            isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
-          }`}
-        >
-          {renderTextBody(line)}
-        </p>
+        <div key={`line-${lineIndex}`} className="min-w-0">
+          <p
+            className={`whitespace-pre-wrap break-words min-w-0 ${
+              isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+            }`}
+          >
+            {renderTextBody(line)}
+          </p>
+          {ytFromLine && <YouTubeLinkCard info={ytFromLine} />}
+        </div>
       );
     }
 
@@ -136,15 +233,18 @@ export function PostContent({
             );
           }
           if (!trimmedPart) return null;
+          const ytInPart = findYouTubeInText(part);
           return (
-            <p
-              key={`inline-txt-${lineIndex}-${partIndex}`}
-              className={`whitespace-pre-wrap break-words min-w-0 ${
-                isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
-              }`}
-            >
-              {renderTextBody(part)}
-            </p>
+            <div key={`inline-txt-${lineIndex}-${partIndex}`} className="min-w-0">
+              <p
+                className={`whitespace-pre-wrap break-words min-w-0 ${
+                  isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+                }`}
+              >
+                {renderTextBody(part)}
+              </p>
+              {ytInPart && <YouTubeLinkCard info={ytInPart} />}
+            </div>
           );
         })}
       </div>
