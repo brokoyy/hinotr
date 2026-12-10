@@ -15,13 +15,66 @@ const NOSTR_BEACON_REGEX =
   /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 
+function cleanUrl(rawUrl: string): string {
+  return rawUrl.trim().replace(/[),.!?;:'"\]>]+$/, '');
+}
+
+function isHinotrUrl(rawUrl: string): boolean {
+  const cleaned = cleanUrl(rawUrl);
+  try {
+    const parsed = new URL(cleaned);
+    return parsed.hostname.toLowerCase() === 'hinotr.vercel.app';
+  } catch {
+    return false;
+  }
+}
+
+function findHinotrUrlInText(text: string): string | null {
+  for (const match of text.matchAll(ANY_URL_REGEX)) {
+    const cleaned = cleanUrl(match[0]);
+    if (isHinotrUrl(cleaned)) return cleaned;
+  }
+  return null;
+}
+
+function HinotrLinkCard({ url }: { url: string }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      className="my-2 block rounded-xl overflow-hidden border border-slate-700/80 bg-slate-900/90 hover:border-blue-500/60 transition group max-w-md"
+    >
+      <div className="w-full bg-slate-950 flex items-center justify-center py-6 px-4 border-b border-slate-800">
+        <img
+          src="/phantom.png"
+          alt="hinotr"
+          className="w-24 h-24 object-contain rounded-2xl group-hover:scale-105 transition-transform duration-200"
+        />
+      </div>
+
+      <div className="px-3.5 py-2.5 space-y-1">
+        <div className="text-sm font-bold text-white">hinotr</div>
+        <div className="text-xs text-slate-300 leading-snug">
+          A Nostr client by B&apos;z fans, for B&apos;z fans.
+        </div>
+        <div className="pt-1 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+          <span className="truncate">{url}</span>
+          <ExternalLink size={12} className="flex-shrink-0 opacity-75" />
+        </div>
+      </div>
+    </a>
+  );
+}
+
 interface YouTubeInfo {
   id: string;
   url: string;
 }
 
 function extractYouTubeInfo(rawUrl: string): YouTubeInfo | null {
-  const cleaned = rawUrl.trim().replace(/[),.!?;:'"\]>]+$/, '');
+  const cleaned = cleanUrl(rawUrl);
   try {
     const parsed = new URL(cleaned);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
@@ -190,7 +243,12 @@ export function PostContent({
     }
 
     const ytFromLine = findYouTubeInText(trimmed);
+    const hinotrFromLine = findHinotrUrlInText(trimmed);
+
     if (GENERAL_URL_REGEX.test(trimmed)) {
+      if (hinotrFromLine) {
+        return <HinotrLinkCard key={`hinotr-${lineIndex}`} url={hinotrFromLine} />;
+      }
       if (ytFromLine) {
         return <YouTubeLinkCard key={`yt-${lineIndex}`} info={ytFromLine} />;
       }
@@ -210,6 +268,7 @@ export function PostContent({
           >
             {renderTextBody(line)}
           </p>
+          {hinotrFromLine && <HinotrLinkCard url={hinotrFromLine} />}
           {ytFromLine && <YouTubeLinkCard info={ytFromLine} />}
         </div>
       );
@@ -234,6 +293,7 @@ export function PostContent({
           }
           if (!trimmedPart) return null;
           const ytInPart = findYouTubeInText(part);
+          const hinotrInPart = findHinotrUrlInText(part);
           return (
             <div key={`inline-txt-${lineIndex}-${partIndex}`} className="min-w-0">
               <p
@@ -243,6 +303,7 @@ export function PostContent({
               >
                 {renderTextBody(part)}
               </p>
+              {hinotrInPart && <HinotrLinkCard url={hinotrInPart} />}
               {ytInPart && <YouTubeLinkCard info={ytInPart} />}
             </div>
           );
