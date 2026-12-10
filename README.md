@@ -1,11 +1,6 @@
-# **hinotr**
+# hinotr
 
-### **Nostr client**
+A Nostr client by B'z fans, for B'z fans.
 
----
-
-* **PHANTOM**  
-  An ephemeral communication space where posts **disappear after 10 minutes**.
-  
-* **HINOTORI**  
-  A feature that brings a new perspective and a time-travel-like experience to the timeline, such as looking back at posts from 1 year ago.
+- **PHANTOM** — Posts disappear after **30 minutes**.
+- **HINOTORI** — Trace back to any point in the timeline.
