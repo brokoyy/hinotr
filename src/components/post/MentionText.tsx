@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { nip19 } from 'nostr-tools';
 import { pool, DEFAULT_RELAYS } from '../../lib/nostr';
 import { HashtagClickableText } from '../HashtagModal';
+import { ParsedContent } from '../EmojiParser';
 
 const NPUB_REGEX = /(nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
@@ -62,6 +63,22 @@ export function MentionText({ text, tags, onSelectHashtag }: MentionTextProps) {
     };
   }, [text]);
 
+  const hasEmojiTag = tags.some((t) => t[0] === 'emoji' && t[1] && t[2]);
+
+  const renderSegment = (segment: string, key: string) => {
+    if (hasEmojiTag) {
+      return <ParsedContent key={key} content={segment} tags={tags} />;
+    }
+    return (
+      <HashtagClickableText
+        key={key}
+        text={segment}
+        tags={tags}
+        onSelectHashtag={onSelectHashtag}
+      />
+    );
+  };
+
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   const regex = new RegExp(NPUB_REGEX);
@@ -73,14 +90,7 @@ export function MentionText({ text, tags, onSelectHashtag }: MentionTextProps) {
     const startIndex = match.index;
 
     if (startIndex > lastIndex) {
-      parts.push(
-        <HashtagClickableText
-          key={`text-${lastIndex}`}
-          text={text.slice(lastIndex, startIndex)}
-          tags={tags}
-          onSelectHashtag={onSelectHashtag}
-        />
-      );
+      parts.push(renderSegment(text.slice(lastIndex, startIndex), `text-${lastIndex}`));
     }
 
     const displayName = resolvedNames[npub] || `@${npub.slice(0, 8)}...`;
@@ -97,23 +107,8 @@ export function MentionText({ text, tags, onSelectHashtag }: MentionTextProps) {
   }
 
   if (lastIndex < text.length) {
-    parts.push(
-      <HashtagClickableText
-        key={`text-${lastIndex}`}
-        text={text.slice(lastIndex)}
-        tags={tags}
-        onSelectHashtag={onSelectHashtag}
-      />
-    );
+    parts.push(renderSegment(text.slice(lastIndex), `text-${lastIndex}`));
   }
 
-  return (
-    <>
-      {parts.length > 0 ? (
-        parts
-      ) : (
-        <HashtagClickableText text={text} tags={tags} onSelectHashtag={onSelectHashtag} />
-      )}
-    </>
-  );
+  return <>{parts.length > 0 ? parts : renderSegment(text, 'text-full')}</>;
 }
