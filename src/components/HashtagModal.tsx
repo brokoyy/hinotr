@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
 import type { AppMode, Theme, TimelinePost } from '../types/nostr';
@@ -23,6 +23,44 @@ interface Profile {
 
 const IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_REGEX = /(https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?)/gi;
+
+function getHashtagModalColors(mode: AppMode, theme: Theme) {
+  const isDark = theme === 'dark';
+
+  if (mode === 'HINOTORI') {
+    return isDark
+      ? {
+          outerClass: 'bg-black/95 text-amber-50',
+          panelClass: 'border-amber-900/50 bg-stone-950',
+          headerClass: 'bg-stone-950/90 border-amber-900/50 text-amber-50',
+          dividerClass: 'border-amber-900/40',
+          hoverClass: 'hover:bg-white/[0.03]',
+        }
+      : {
+          outerClass: 'bg-amber-50/95 text-stone-900',
+          panelClass: 'border-amber-200 bg-amber-50',
+          headerClass: 'bg-amber-50/90 border-amber-200 text-stone-900',
+          dividerClass: 'border-amber-200/80',
+          hoverClass: 'hover:bg-black/[0.03]',
+        };
+  }
+
+  return isDark
+    ? {
+        outerClass: 'bg-black/95 text-white',
+        panelClass: 'border-slate-800 bg-slate-950',
+        headerClass: 'bg-slate-950/90 border-slate-800 text-white',
+        dividerClass: 'border-slate-800/80',
+        hoverClass: 'hover:bg-white/[0.03]',
+      }
+    : {
+        outerClass: 'bg-black/40 text-slate-900',
+        panelClass: 'border-slate-200 bg-white',
+        headerClass: 'bg-white/90 border-slate-200 text-slate-900',
+        dividerClass: 'border-slate-200/80',
+        hoverClass: 'hover:bg-black/[0.03]',
+      };
+}
 
 export function HashtagModal({
   hashtag,
@@ -131,7 +169,7 @@ export function HashtagModal({
 
   if (!normalizedTag) return null;
 
-  const isDark = theme === 'dark';
+  const colors = getHashtagModalColors(mode, theme);
 
   const getDisplayName = (pk: string) => {
     const p = profiles[pk];
@@ -164,22 +202,14 @@ export function HashtagModal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
-        isDark ? 'bg-black/95 text-white' : 'bg-white text-slate-900'
-      }`}
+      className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${colors.outerClass}`}
     >
       <div
-        className={`w-full max-w-xl min-h-screen flex flex-col border-x ${
-          isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
-        }`}
+        className={`w-full max-w-xl min-h-screen flex flex-col border-x ${colors.panelClass}`}
       >
         {/* 上部ヘッダー（「← #タグ名」で戻る） */}
         <div
-          className={`sticky top-0 z-20 flex items-center gap-3 px-4 py-3 border-b backdrop-blur-md ${
-            isDark
-              ? 'bg-slate-950/90 border-slate-800 text-white'
-              : 'bg-white/90 border-slate-200 text-slate-900'
-          }`}
+          className={`sticky top-0 z-20 flex items-center gap-3 px-4 py-3 border-b backdrop-blur-md ${colors.headerClass}`}
         >
           <button
             type="button"
@@ -219,13 +249,13 @@ export function HashtagModal({
                   onClick={() => {
                     if (onOpenThread) {
                       onOpenThread({
-                      ...(ev as TimelinePost), 
-                    });
+                        ...(ev as TimelinePost),
+                      });
                     }
                   }}
                   className={`p-4 border-b transition ${
-                    onOpenThread ? 'cursor-pointer hover:bg-white/[0.03]' : ''
-                  } ${isDark ? 'border-slate-800/80' : 'border-slate-200/80'}`}
+                    onOpenThread ? `cursor-pointer ${colors.hoverClass}` : ''
+                  } ${colors.dividerClass}`}
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     {p?.picture ? (
