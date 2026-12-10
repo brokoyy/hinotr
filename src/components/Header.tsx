@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { nip19 } from 'nostr-tools';
-import { Disc3, X } from 'lucide-react';
+import { Disc3, Calendar, X } from 'lucide-react';
 import type { AppMode, Theme } from '../types/nostr';
 import type { UserProfile } from '../hooks/useNostrTimeline';
 import { BZ_RELEASES, type BzReleaseItem } from '../data/bzReleases';
@@ -17,6 +17,8 @@ interface HeaderProps {
   onOpenNotifications?: () => void;
   hasUnread?: boolean;
   onPostToForm?: (text: string) => void;
+  hinotoriDate?: string;
+  onChangeHinotoriDate?: (dateStr: string) => void;
 }
 
 function getTodayMmDd(): string {
@@ -24,6 +26,14 @@ function getTodayMmDd(): string {
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
   return `${mm}-${dd}`;
+}
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const yyyy = String(now.getFullYear());
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function formatReleaseLine(item: BzReleaseItem): string {
@@ -48,6 +58,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenNotifications,
   hasUnread = false,
   onPostToForm,
+  hinotoriDate,
+  onChangeHinotoriDate,
 }) => {
   const isDark = theme === 'dark';
 
@@ -77,6 +89,8 @@ export const Header: React.FC<HeaderProps> = ({
     onPostToForm(buildSinglePostDraft(item));
     setIsModalOpen(false);
   };
+
+  const todayIso = getTodayIsoDate();
 
   return (
     <>
@@ -210,42 +224,74 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* 今日のB'zは…（左ラベル固定・右側のみ電光掲示板・1行全体タップで詳細ウィンドウ） */}
-        <button
-          type="button"
-          onClick={() => setIsModalOpen(true)}
-          className={`hinotr-bz-row w-full flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border min-w-0 text-left transition cursor-pointer select-none ${
-            isDark
-              ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-gray-200'
-              : 'bg-gray-50 hover:bg-gray-100 border-gray-200/80 text-gray-700'
-          }`}
-          title="タップして詳細を表示"
-        >
-          <Disc3
-            size={13}
-            strokeWidth={2}
-            className={`flex-shrink-0 ${
-              mode === 'PHANTOM' ? 'text-blue-400' : 'text-orange-500'
+        {/* PHANTOMモード：今日のB'zは… */}
+        {mode === 'PHANTOM' ? (
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            className={`hinotr-bz-row w-full flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border min-w-0 text-left transition cursor-pointer select-none ${
+              isDark
+                ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-gray-200'
+                : 'bg-gray-50 hover:bg-gray-100 border-gray-200/80 text-gray-700'
             }`}
-          />
-          <span className="font-bold flex-shrink-0 whitespace-nowrap opacity-85">
-            今日のB'zは…
-          </span>
+            title="タップして詳細を表示"
+          >
+            <Disc3
+              size={13}
+              strokeWidth={2}
+              className="flex-shrink-0 text-blue-400"
+            />
+            <span className="font-bold flex-shrink-0 whitespace-nowrap opacity-85">
+              今日のB'zは…
+            </span>
 
-          {/* 右側スクロール枠 */}
-          <div className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">
-            {todayReleases.length > 0 ? (
-              <div className="hinotr-bz-ticker-track">
-                <span className="pr-10">{scrollText}</span>
-                <span className="pr-10" aria-hidden="true">
-                  {scrollText}
-                </span>
-              </div>
-            ) : (
-              <span className="opacity-60">リリース作品なし</span>
-            )}
+            <div className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">
+              {todayReleases.length > 0 ? (
+                <div className="hinotr-bz-ticker-track">
+                  <span className="pr-10">{scrollText}</span>
+                  <span className="pr-10" aria-hidden="true">
+                    {scrollText}
+                  </span>
+                </div>
+              ) : (
+                <span className="opacity-60">リリース作品なし</span>
+              )}
+            </div>
+          </button>
+        ) : (
+          /* HINOTORIモード：指定年月日に戻れるカレンダー選択UI（現在時刻基準） */
+          <div
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg text-[11px] border ${
+              isDark
+                ? 'bg-white/[0.04] border-white/10 text-gray-200'
+                : 'bg-gray-50 border-gray-200/80 text-gray-700'
+            }`}
+          >
+            <label
+              htmlFor="hinotori-date-input"
+              className="flex items-center gap-1.5 font-bold whitespace-nowrap opacity-90 cursor-pointer"
+            >
+              <Calendar size={13} strokeWidth={2} className="flex-shrink-0 text-orange-400" />
+              <span>日付を指定：</span>
+            </label>
+            <input
+              id="hinotori-date-input"
+              type="date"
+              value={hinotoriDate || ''}
+              max={todayIso}
+              onChange={(e) => {
+                if (e.target.value) {
+                  onChangeHinotoriDate?.(e.target.value);
+                }
+              }}
+              className={`px-2 py-0.5 rounded border text-xs font-mono focus:outline-none focus:border-orange-400 ${
+                isDark
+                  ? 'bg-slate-900 border-white/15 text-white [color-scheme:dark]'
+                  : 'bg-white border-gray-300 text-gray-900 [color-scheme:light]'
+              }`}
+            />
           </div>
-        </button>
+        )}
       </header>
 
       {/* 「今日のB'zは…」詳細ウィンドウ */}
@@ -264,10 +310,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
-                <Disc3
-                  size={16}
-                  className={mode === 'PHANTOM' ? 'text-blue-400' : 'text-orange-500'}
-                />
+                <Disc3 size={16} className="text-blue-400" />
                 <h3 className="text-base font-bold">今日のB'zは…</h3>
               </div>
               <button
