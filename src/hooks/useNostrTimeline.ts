@@ -40,6 +40,14 @@ const PHANTOM_TTL_SECONDS = 30 * 60; // 30分（1800秒）
 const QUERY_TIMEOUT_MS = 2500;
 const TAB_RETURN_COOLDOWN_MS = 3000;
 const AUTHORS_CHUNK_SIZE = 100;
+const MIN_HINOTORI_DATE = '2020-01-01';
+
+function clampHinotoriDateString(dateStr?: string): string {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return MIN_HINOTORI_DATE;
+  }
+  return dateStr < MIN_HINOTORI_DATE ? MIN_HINOTORI_DATE : dateStr;
+}
 
 export function getDefaultHinotoriDateString(): string {
   const d = new Date();
@@ -47,30 +55,28 @@ export function getDefaultHinotoriDateString(): string {
   const yyyy = String(d.getFullYear());
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  return clampHinotoriDateString(`${yyyy}-${mm}-${dd}`);
 }
 
 function getHinotoriTargetTimestamp(hinotoriDate?: string): number {
+  const safeDateStr = clampHinotoriDateString(hinotoriDate);
   const now = new Date();
-  if (hinotoriDate && /^\d{4}-\d{2}-\d{2}$/.test(hinotoriDate)) {
-    const [yStr, mStr, dStr] = hinotoriDate.split('-');
-    const year = Number(yStr);
-    const month = Number(mStr);
-    const day = Number(dStr);
-    if (year >= 1970 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      const target = new Date(
-        year,
-        month - 1,
-        day,
-        now.getHours(),
-        now.getMinutes(),
-        now.getSeconds(),
-        0
-      );
-      if (!Number.isNaN(target.getTime())) {
-        return Math.floor(target.getTime() / 1000);
-      }
-    }
+  const [yStr, mStr, dStr] = safeDateStr.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+
+  const target = new Date(
+    year,
+    month - 1,
+    day,
+    now.getHours(),
+    now.getMinutes(),
+    now.getSeconds(),
+    0
+  );
+  if (!Number.isNaN(target.getTime())) {
+    return Math.floor(target.getTime() / 1000);
   }
   return Math.floor(now.getTime() / 1000) - 365 * 86400;
 }
