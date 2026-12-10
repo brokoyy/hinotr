@@ -945,6 +945,3 @@ export function ThreadModal({
     </div>
   );
 }
-```[cite: 5]
-
-`HashtagModal.tsx` や `ProfileModal.tsx` にも同じボタン行がある場合は、そちらも送ってもらえれば同じ配置に揃えますよ！
