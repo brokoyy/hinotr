@@ -21,6 +21,8 @@ interface HeaderProps {
   onChangeHinotoriDate?: (dateStr: string) => void;
 }
 
+const MIN_HINOTORI_DATE = '2020-01-01';
+
 function getTodayMmDd(): string {
   const now = new Date();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
@@ -259,7 +261,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </button>
         ) : (
-          /* HINOTORIモード：指定年月日に戻れるカレンダー選択UI（現在時刻基準） */
+          /* HINOTORIモード：2020/01/01以降の指定年月日に戻れるカレンダー選択UI（現在時刻基準） */
           <div
             className={`w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg text-[11px] border ${
               isDark
@@ -277,12 +279,14 @@ export const Header: React.FC<HeaderProps> = ({
             <input
               id="hinotori-date-input"
               type="date"
-              value={hinotoriDate || ''}
+              value={hinotoriDate || MIN_HINOTORI_DATE}
+              min={MIN_HINOTORI_DATE}
               max={todayIso}
               onChange={(e) => {
-                if (e.target.value) {
-                  onChangeHinotoriDate?.(e.target.value);
-                }
+                const val = e.target.value;
+                if (!val) return;
+                const clamped = val < MIN_HINOTORI_DATE ? MIN_HINOTORI_DATE : val;
+                onChangeHinotoriDate?.(clamped);
               }}
               className={`px-2 py-0.5 rounded border text-xs font-mono focus:outline-none focus:border-orange-400 ${
                 isDark
