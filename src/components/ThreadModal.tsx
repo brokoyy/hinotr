@@ -612,7 +612,7 @@ export function ThreadModal({
                 className="flex items-center justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
               >
                 <div className="flex items-center min-w-0">
-                  <div className="w-24 flex items-center flex-shrink-0">
+                  <div className="w-20 flex items-center flex-shrink-0">
                     <button
                       type="button"
                       onClick={() => openComposer('reply', ev)}
@@ -624,7 +624,7 @@ export function ThreadModal({
                     </button>
                   </div>
 
-                  <div className="w-24 flex items-center flex-shrink-0">
+                  <div className="w-20 flex items-center flex-shrink-0">
                     <button
                       type="button"
                       onClick={() => setRepostTargetEvent(ev)}
@@ -641,7 +641,7 @@ export function ThreadModal({
                     </button>
                   </div>
 
-                  <div className="w-24 flex items-center flex-shrink-0">
+                  <div className="w-20 flex items-center flex-shrink-0">
                     <button
                       type="button"
                       onClick={() => handleReactionClick(ev)}
@@ -685,7 +685,7 @@ export function ThreadModal({
                   </div>
 
                   {!isMain && (
-                    <div className="w-24 flex items-center flex-shrink-0">
+                    <div className="w-20 flex items-center flex-shrink-0">
                       <button
                         type="button"
                         onClick={() => setZapTargetEvent(ev)}
