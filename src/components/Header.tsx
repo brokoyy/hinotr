@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { nip19 } from 'nostr-tools';
-import { Disc3, Calendar, X } from 'lucide-react';
+import { Disc3, Calendar, ChevronDown, X } from 'lucide-react';
 import type { AppMode, Theme } from '../types/nostr';
 import type { UserProfile } from '../hooks/useNostrTimeline';
 import { BZ_RELEASES, type BzReleaseItem } from '../data/bzReleases';
+import { DatePickerModal } from './DatePickerModal';
 
 interface HeaderProps {
   mode: AppMode;
@@ -71,6 +72,7 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isDateModalOpen, setIsDateModalOpen] = useState(false);
 
   const formatNpub = (hexKey: string) => {
     try {
@@ -93,6 +95,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const todayIso = getTodayIsoDate();
+  const activeHinotoriDate = hinotoriDate || MIN_HINOTORI_DATE;
 
   return (
     <>
@@ -269,34 +272,43 @@ export const Header: React.FC<HeaderProps> = ({
                 : 'bg-gray-50 border-gray-200/80 text-gray-700'
             }`}
           >
-            <label
-              htmlFor="hinotori-date-input"
+            <button
+              type="button"
+              onClick={() => setIsDateModalOpen(true)}
               className="flex items-center gap-1.5 font-bold whitespace-nowrap opacity-90 cursor-pointer"
             >
               <Calendar size={13} strokeWidth={2} className="flex-shrink-0 text-orange-400" />
               <span>日付を指定：</span>
-            </label>
-            <input
-              id="hinotori-date-input"
-              type="date"
-              value={hinotoriDate || MIN_HINOTORI_DATE}
-              min={MIN_HINOTORI_DATE}
-              max={todayIso}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (!val) return;
-                const clamped = val < MIN_HINOTORI_DATE ? MIN_HINOTORI_DATE : val;
-                onChangeHinotoriDate?.(clamped);
-              }}
-              className={`px-2 py-0.5 rounded border text-xs font-mono focus:outline-none focus:border-orange-400 ${
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsDateModalOpen(true)}
+              className={`px-2.5 py-0.5 rounded border text-xs font-mono flex items-center gap-1.5 transition cursor-pointer focus:outline-none focus:border-orange-400 ${
                 isDark
-                  ? 'bg-slate-900 border-white/15 text-white [color-scheme:dark]'
-                  : 'bg-white border-gray-300 text-gray-900 [color-scheme:light]'
+                  ? 'bg-slate-900 hover:bg-slate-800 border-white/15 text-white'
+                  : 'bg-white hover:bg-gray-50 border-gray-300 text-gray-900'
               }`}
-            />
+            >
+              <span>{activeHinotoriDate.replace(/-/g, '/')}</span>
+              <ChevronDown size={13} className="opacity-65" />
+            </button>
           </div>
         )}
       </header>
+
+      {/* HINOTORI日付選択モーダル */}
+      <DatePickerModal
+        isOpen={isDateModalOpen}
+        value={activeHinotoriDate}
+        minDate={MIN_HINOTORI_DATE}
+        maxDate={todayIso}
+        onChange={(nextDate) => {
+          const clamped = nextDate < MIN_HINOTORI_DATE ? MIN_HINOTORI_DATE : nextDate;
+          onChangeHinotoriDate?.(clamped);
+        }}
+        onClose={() => setIsDateModalOpen(false)}
+        isDark={isDark}
+      />
 
       {/* 「今日のB'zは…」詳細ウィンドウ */}
       {isModalOpen && (
