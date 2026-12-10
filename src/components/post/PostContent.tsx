@@ -3,6 +3,7 @@ import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
 import { MentionText } from './MentionText';
+import { ParsedContent } from '../EmojiParser';
 
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
@@ -46,6 +47,15 @@ export function PostContent({
     (content.length > charLimit || lines.length > lineLimit || imageCount >= imageLimit);
   const shouldClamp = isLongPost && !isExpanded;
 
+  const hasEmojiTag = tags.some((t) => t[0] === 'emoji' && t[1] && t[2]);
+
+  const renderTextBody = (text: string) => {
+    if (hasEmojiTag) {
+      return <ParsedContent content={text} tags={tags} />;
+    }
+    return <MentionText text={text} tags={tags} onSelectHashtag={onSelectHashtag} />;
+  };
+
   const renderOrderedLine = (line: string, lineIndex: number) => {
     const trimmed = line.trim();
     if (!trimmed) {
@@ -58,6 +68,7 @@ export function PostContent({
           key={`beacon-${lineIndex}`}
           beacon={trimmed}
           onOpenThread={onOpenThread}
+          onSelectHashtag={onSelectHashtag}
         />
       );
     }
@@ -102,7 +113,7 @@ export function PostContent({
             isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
           }`}
         >
-          <MentionText text={line} tags={tags} onSelectHashtag={onSelectHashtag} />
+          {renderTextBody(line)}
         </p>
       );
     }
@@ -132,7 +143,7 @@ export function PostContent({
                 isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
               }`}
             >
-              <MentionText text={part} tags={tags} onSelectHashtag={onSelectHashtag} />
+              {renderTextBody(part)}
             </p>
           );
         })}
