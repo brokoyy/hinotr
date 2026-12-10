@@ -542,7 +542,7 @@ export function PostCard({
               onClick={(e) => e.stopPropagation()}
               className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
             >
-              <div className="flex items-center gap-3 flex-shrink-0">
+              <div className="flex items-center gap-8 min-w-0">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -551,7 +551,7 @@ export function PostCard({
                   }}
                   aria-label="返信"
                   title="返信"
-                  className={`flex items-center justify-center h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors ${
+                  className={`flex items-center justify-center h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0 ${
                     hasReplyCount ? 'gap-1.5 px-2.5' : 'w-8'
                   }`}
                 >
@@ -568,7 +568,7 @@ export function PostCard({
                   disabled={isReposting}
                   aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
                   title={hasReposted ? 'リポスト済' : 'リポスト'}
-                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
                     hasRepostCount ? 'gap-1.5 px-2.5' : 'w-8'
                   } ${
                     hasReposted
@@ -588,7 +588,7 @@ export function PostCard({
                   disabled={isReacting}
                   aria-label="リアクション"
                   title="リアクション"
-                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
                     hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
                   } ${
                     myReaction
@@ -622,9 +622,7 @@ export function PostCard({
                     <span className="text-xs font-bold leading-none">{finalDisplayCount}</span>
                   )}
                 </button>
-              </div>
 
-              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   onClick={handleOpenZapModal}
@@ -643,13 +641,13 @@ export function PostCard({
                     </span>
                   )}
                 </button>
-
-                {clientName && (
-                  <span className="opacity-60 text-[11px] truncate max-w-[120px]">
-                    via <span className="font-semibold">{clientName}</span>
-                  </span>
-                )}
               </div>
+
+              {clientName && (
+                <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
+                  via <span className="font-semibold">{clientName}</span>
+                </span>
+              )}
             </div>
           )}
         </div>
