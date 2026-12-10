@@ -266,7 +266,7 @@ export const Header: React.FC<HeaderProps> = ({
         ) : (
           /* HINOTORIモード：2020/01/01以降の指定年月日に戻れるカレンダー選択UI（現在時刻基準） */
           <div
-            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg text-[11px] border ${
+            className={`w-full flex items-center justify-start gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border ${
               isDark
                 ? 'bg-white/[0.04] border-white/10 text-gray-200'
                 : 'bg-gray-50 border-gray-200/80 text-gray-700'
