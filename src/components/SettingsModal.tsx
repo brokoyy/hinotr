@@ -72,7 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // NIP-89 (kind: 31990) 発行フォーム用ステート
   const [handlerName, setHandlerName] = useState(HINOTR_CLIENT_NAME);
-  const [handlerAbout, setHandlerAbout] = useState("B'zファンに刺さるNostrクライアント");
+  const [handlerAbout, setHandlerAbout] = useState("A Nostr client by B'z fans, for B'z fans.");
   const [handlerAppUrl, setHandlerAppUrl] = useState(() =>
     typeof window !== 'undefined' ? window.location.origin : ''
   );
