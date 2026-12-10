@@ -112,6 +112,12 @@ function getReadTargetRelays(): string[] {
   );
 }
 
+function getClientName(tags: string[][] | undefined): string | null {
+  if (!Array.isArray(tags)) return null;
+  const clientTag = tags.find((tag) => tag[0] === 'client');
+  return clientTag?.[1] || null;
+}
+
 function extractQuoteTargetIds(ev: NostrEvent): string[] {
   const ids = new Set<string>();
 
@@ -1184,6 +1190,7 @@ export function ProfileModal({
     const hasReposted = Boolean(repostedMap[ev.id]);
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
     const zappedSats = zappedCountByPost[ev.id] || 0;
+    const clientName = getClientName(ev.tags);
 
     const quoteIds = extractQuoteTargetIds(ev);
     const postQuotePreviews: Record<string, QuotedPostPreview> = {};
@@ -1245,92 +1252,102 @@ export function ProfileModal({
             {mode === 'PHANTOM' && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="flex items-center gap-3 mt-3 text-xs opacity-80"
+                className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
               >
-                <button
-                  type="button"
-                  onClick={() => openComposer('reply', ev)}
-                  aria-label="返信"
-                  title="返信"
-                  className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
-                >
-                  <MessageCircle size={14} strokeWidth={1.8} />
-                </button>
+                <div className="flex items-center gap-3 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openComposer('reply', ev)}
+                    aria-label="返信"
+                    title="返信"
+                    className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors"
+                  >
+                    <MessageCircle size={14} strokeWidth={1.8} />
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setRepostTargetEvent(ev)}
-                  disabled={repostingId === ev.id}
-                  aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
-                  title={hasReposted ? 'リポスト済' : 'リポスト'}
-                  className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors ${
-                    hasReposted
-                      ? 'border-green-500 text-green-500 bg-green-500/10'
-                      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
-                  }`}
-                >
-                  <Repeat2 size={14} strokeWidth={1.8} />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setRepostTargetEvent(ev)}
+                    disabled={repostingId === ev.id}
+                    aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+                    title={hasReposted ? 'リポスト済' : 'リポスト'}
+                    className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors ${
+                      hasReposted
+                        ? 'border-green-500 text-green-500 bg-green-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                    }`}
+                  >
+                    <Repeat2 size={14} strokeWidth={1.8} />
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleReactionClick(ev)}
-                  disabled={reactingId === ev.id}
-                  aria-label="リアクション"
-                  title="リアクション"
-                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
-                    hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
-                  } ${
-                    myReaction
-                      ? 'border-red-500 text-red-500 bg-red-500/10'
-                      : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-                  }`}
-                >
-                  {myReaction ? (
-                    myReaction.url || myReaction.localFallbackUrl ? (
-                      <img
-                        src={myReaction.url || myReaction.localFallbackUrl}
-                        alt={myReaction.content}
-                        className="w-4 h-4 object-contain"
-                        onError={(e) => {
-                          if (
-                            myReaction.localFallbackUrl &&
-                            e.currentTarget.src !==
-                              window.location.origin + myReaction.localFallbackUrl
-                          ) {
-                            e.currentTarget.src = myReaction.localFallbackUrl;
-                          }
-                        }}
-                      />
+                  <button
+                    type="button"
+                    onClick={() => handleReactionClick(ev)}
+                    disabled={reactingId === ev.id}
+                    aria-label="リアクション"
+                    title="リアクション"
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
+                      hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
+                    } ${
+                      myReaction
+                        ? 'border-red-500 text-red-500 bg-red-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                    }`}
+                  >
+                    {myReaction ? (
+                      myReaction.url || myReaction.localFallbackUrl ? (
+                        <img
+                          src={myReaction.url || myReaction.localFallbackUrl}
+                          alt={myReaction.content}
+                          className="w-4 h-4 object-contain"
+                          onError={(e) => {
+                            if (
+                              myReaction.localFallbackUrl &&
+                              e.currentTarget.src !==
+                                window.location.origin + myReaction.localFallbackUrl
+                            ) {
+                              e.currentTarget.src = myReaction.localFallbackUrl;
+                            }
+                          }}
+                        />
+                      ) : (
+                        <span className="leading-none">{myReaction.content}</span>
+                      )
                     ) : (
-                      <span className="leading-none">{myReaction.content}</span>
-                    )
-                  ) : (
-                    <Star size={14} strokeWidth={1.8} />
-                  )}
-                  {reactionCount > 0 && (
-                    <span className="text-xs font-bold leading-none">{reactionCount}</span>
-                  )}
-                </button>
+                      <Star size={14} strokeWidth={1.8} />
+                    )}
+                    {reactionCount > 0 && (
+                      <span className="text-xs font-bold leading-none">{reactionCount}</span>
+                    )}
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => openZapForPost(ev)}
-                  aria-label="Zap"
-                  title={metadata?.lud16 ? `Zap (${metadata.lud16})` : 'Zap'}
-                  className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
-                    zappedSats > 0
-                      ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
-                      : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
-                  }`}
-                >
-                  <Zap size={14} strokeWidth={1.9} />
-                  {zappedSats > 0 && (
-                    <span className="text-[11px] font-mono font-bold leading-none">
-                      {zappedSats.toLocaleString()}
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => openZapForPost(ev)}
+                    aria-label="Zap"
+                    title={metadata?.lud16 ? `Zap (${metadata.lud16})` : 'Zap'}
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                      zappedSats > 0
+                        ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
+                        : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                    }`}
+                  >
+                    <Zap size={14} strokeWidth={1.9} />
+                    {zappedSats > 0 && (
+                      <span className="text-[11px] font-mono font-bold leading-none">
+                        {zappedSats.toLocaleString()}
+                      </span>
+                    )}
+                  </button>
+
+                  {clientName && (
+                    <span className="opacity-60 text-[11px] truncate max-w-[120px]">
+                      via <span className="font-semibold">{clientName}</span>
                     </span>
                   )}
-                </button>
+                </div>
               </div>
             )}
           </div>
@@ -2072,3 +2089,4 @@ export function ProfileModal({
     </div>
   );
 }
+```[cite: 5]
