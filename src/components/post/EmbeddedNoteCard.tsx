@@ -3,6 +3,7 @@ import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
 import type { TimelinePost } from '../../types/nostr';
 import { pool, DEFAULT_RELAYS, normalizeRelayUrl } from '../../lib/nostr';
+import { PostContent } from './PostContent';
 
 interface EmbeddedProfile {
   name?: string;
@@ -13,10 +14,16 @@ interface EmbeddedProfile {
 interface EmbeddedNoteCardProps {
   beacon: string;
   onOpenThread?: (post: TimelinePost) => void;
+  onSelectHashtag?: (tag: string) => void;
 }
 
-export function EmbeddedNoteCard({ beacon, onOpenThread }: EmbeddedNoteCardProps) {
+export function EmbeddedNoteCard({
+  beacon,
+  onOpenThread,
+  onSelectHashtag,
+}: EmbeddedNoteCardProps) {
   const [targetEvent, setTargetEvent] = useState<NostrEvent | null>(null);
+  const [mergedTags, setMergedTags] = useState<string[][]>([]);
   const [profile, setProfile] = useState<EmbeddedProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -86,6 +93,29 @@ export function EmbeddedNoteCard({ beacon, onOpenThread }: EmbeddedNoteCardProps
 
         if (event && isMounted) {
           setTargetEvent(event);
+
+          // リアクション (kind: 7) の場合、自身に emoji タグが無ければ参照先イベントの emoji タグも補完
+          let tagsToUse = event.tags || [];
+          const hasEmojiTag = tagsToUse.some((t) => t[0] === 'emoji');
+          if (event.kind === 7 && !hasEmojiTag) {
+            const refEventId = [...tagsToUse]
+              .reverse()
+              .find((t) => t[0] === 'e' && t[1])?.[1];
+            if (refEventId) {
+              const parentEvent = await pool.get(queryRelays, { ids: [refEventId] });
+              if (parentEvent?.tags?.length) {
+                const parentEmojis = parentEvent.tags.filter((t) => t[0] === 'emoji');
+                if (parentEmojis.length > 0) {
+                  tagsToUse = [...tagsToUse, ...parentEmojis];
+                }
+              }
+            }
+          }
+
+          if (isMounted) {
+            setMergedTags(tagsToUse);
+          }
+
           const profileEvent = await pool.get(queryRelays, {
             kinds: [0],
             authors: [event.pubkey],
@@ -148,6 +178,8 @@ export function EmbeddedNoteCard({ beacon, onOpenThread }: EmbeddedNoteCardProps
 
   const displayName = profile?.display_name || profile?.name || targetEvent.pubkey.slice(0, 8);
   const addrTitle = targetEvent.tags?.find((t) => t[0] === 'title' && t[1])?.[1] || null;
+  const displayContent =
+    targetEvent.kind === 7 && targetEvent.content === '+' ? '♡' : targetEvent.content;
 
   return (
     <div
@@ -187,12 +219,14 @@ export function EmbeddedNoteCard({ beacon, onOpenThread }: EmbeddedNoteCardProps
           {addrTitle}
         </div>
       )}
-      <p
-        className="line-clamp-3 whitespace-pre-wrap break-words min-w-0"
-        style={{ color: '#e2e8f0' }}
-      >
-        {targetEvent.content}
-      </p>
+      <div className="min-w-0" style={{ color: '#e2e8f0' }}>
+        <PostContent
+          content={displayContent}
+          tags={mergedTags}
+          onSelectHashtag={onSelectHashtag}
+          onOpenThread={onOpenThread}
+        />
+      </div>
     </div>
   );
 }
