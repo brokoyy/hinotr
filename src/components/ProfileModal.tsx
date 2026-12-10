@@ -71,6 +71,62 @@ interface ProfileFeedItem {
 
 const POST_FETCH_LIMIT = 178;
 const SCROLL_TOP_THRESHOLD = 120;
+const URL_REGEX = /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])/gi;
+
+function normalizeHttpUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function renderTextWithLinks(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(URL_REGEX)) {
+    const matchedText = match[0];
+    const index = match.index ?? 0;
+
+    if (index > lastIndex) {
+      nodes.push(text.slice(lastIndex, index));
+    }
+
+    const safeHref = normalizeHttpUrl(matchedText);
+    if (safeHref) {
+      nodes.push(
+        <a
+          key={`url-${index}-${matchedText}`}
+          href={safeHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="text-blue-400 hover:underline break-all"
+        >
+          {matchedText}
+        </a>
+      );
+    } else {
+      nodes.push(matchedText);
+    }
+
+    lastIndex = index + matchedText.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+
+  return nodes.length > 0 ? nodes : [text];
+}
 
 function formatZapAmount(sats: number): string {
   if (sats >= 1000) {
@@ -1110,21 +1166,33 @@ export function ProfileModal({
 
                   {metadata?.about && (
                     <p className="text-sm leading-relaxed whitespace-pre-wrap break-words opacity-90">
-                      {metadata.about}
+                      {renderTextWithLinks(metadata.about)}
                     </p>
                   )}
 
-                  {metadata?.website && (
-                    <a
-                      href={metadata.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline break-all"
-                    >
-                      <span>{metadata.website}</span>
-                      <ExternalLink size={12} />
-                    </a>
-                  )}
+                  {metadata?.website &&
+                    (() => {
+                      const websiteHref = normalizeHttpUrl(metadata.website);
+                      if (!websiteHref) {
+                        return (
+                          <span className="inline-flex items-center gap-1 text-xs opacity-75 break-all">
+                            {metadata.website}
+                          </span>
+                        );
+                      }
+                      return (
+                        <a
+                          href={websiteHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline break-all"
+                        >
+                          <span>{metadata.website}</span>
+                          <ExternalLink size={12} />
+                        </a>
+                      );
+                    })()}
 
                   <div className="pt-1 text-[11px] font-mono opacity-50 break-all">
                     {npub}
