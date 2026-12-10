@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { nip19 } from 'nostr-tools';
-import { Disc3, X, Send } from 'lucide-react';
+import { Disc3, X } from 'lucide-react';
 import type { AppMode, Theme } from '../types/nostr';
 import type { UserProfile } from '../hooks/useNostrTimeline';
 import { BZ_RELEASES, type BzReleaseItem } from '../data/bzReleases';
@@ -31,15 +31,11 @@ function formatReleaseLine(item: BzReleaseItem): string {
   return `${item.year}年 ${artistPrefix}『${item.title}』 (${item.category})`;
 }
 
-function buildPostDraft(items: BzReleaseItem[]): string {
+function buildSinglePostDraft(item: BzReleaseItem): string {
   const now = new Date();
   const dateLabel = `${now.getMonth() + 1}/${now.getDate()}`;
-  return items
-    .map((item) => {
-      const artistPrefix = item.artist && item.artist !== "B'z" ? `[${item.artist}] ` : '';
-      return `今日のB'zは…（${dateLabel}） ${item.year}年 ${artistPrefix}『${item.title}』 (${item.category}) の発売日！`;
-    })
-    .join('\n');
+  const artistPrefix = item.artist && item.artist !== "B'z" ? `[${item.artist}] ` : '';
+  return `今日のB'zは…（${dateLabel}） ${item.year}年 ${artistPrefix}『${item.title}』 (${item.category}) の発売日！`;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -76,10 +72,9 @@ export const Header: React.FC<HeaderProps> = ({
       ? todayReleases.map(formatReleaseLine).join(' ／ ')
       : '今日のリリース作品はありません';
 
-  const handlePostClick = () => {
-    if (todayReleases.length === 0) return;
-    const draft = buildPostDraft(todayReleases);
-    onPostToForm?.(draft);
+  const handleSelectItemToPost = (item: BzReleaseItem) => {
+    if (!onPostToForm) return;
+    onPostToForm(buildSinglePostDraft(item));
     setIsModalOpen(false);
   };
 
@@ -286,12 +281,19 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             {todayReleases.length > 0 ? (
-              <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+              <div className="flex flex-col gap-2.5 max-h-80 overflow-y-auto pr-1">
                 {todayReleases.map((item, idx) => (
-                  <div
+                  <button
                     key={`${item.year}-${item.title}-${idx}`}
-                    className={`p-3 rounded-xl border space-y-1.5 ${
-                      isDark
+                    type="button"
+                    onClick={() => handleSelectItemToPost(item)}
+                    disabled={!onPostToForm}
+                    className={`w-full p-3 rounded-xl border space-y-1.5 text-left transition ${
+                      onPostToForm
+                        ? isDark
+                          ? 'bg-slate-950/80 hover:bg-slate-800/90 border-white/10 hover:border-blue-500/50 cursor-pointer'
+                          : 'bg-gray-50 hover:bg-blue-50/70 border-gray-200 hover:border-blue-300 cursor-pointer'
+                        : isDark
                         ? 'bg-slate-950/80 border-white/10'
                         : 'bg-gray-50 border-gray-200'
                     }`}
@@ -303,7 +305,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <div className="text-sm font-bold leading-snug">
                       『{item.title}』
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             ) : (
@@ -312,7 +314,7 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end pt-2">
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
@@ -324,16 +326,6 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 閉じる
               </button>
-              {todayReleases.length > 0 && onPostToForm && (
-                <button
-                  type="button"
-                  onClick={handlePostClick}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  投稿する
-                </button>
-              )}
             </div>
           </div>
         </div>
