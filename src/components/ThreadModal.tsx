@@ -602,7 +602,7 @@ export function ThreadModal({
                 onClick={(e) => e.stopPropagation()}
                 className="flex items-center justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
               >
-                <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-3 flex-shrink-0">
                   <button
                     type="button"
                     onClick={() => openComposer('reply', ev)}
@@ -668,31 +668,35 @@ export function ThreadModal({
                       <span className="text-xs font-bold leading-none">{reactionCount}</span>
                     )}
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setZapTargetEvent(ev)}
-                    aria-label="Zap"
-                    title={p?.lud16 ? `Zap (${p.lud16})` : 'Zap'}
-                    className={`flex items-center justify-center h-8 rounded-full border transition-colors ${
-                      zappedSats > 0
-                        ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
-                        : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
-                    }`}
-                  >
-                    <Zap size={14} strokeWidth={1.9} />
-                    {zappedSats > 0 && (
-                      <span className="text-[11px] font-mono font-bold leading-none">
-                        {zappedSats.toLocaleString()}
-                      </span>
-                    )}
-                  </button>
                 </div>
 
-                {!isMain && clientName && (
-                  <span className="opacity-60 text-[11px] truncate max-w-[120px]">
-                    via <span className="font-semibold">{clientName}</span>
-                  </span>
+                {!isMain && (
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setZapTargetEvent(ev)}
+                      aria-label="Zap"
+                      title={p?.lud16 ? `Zap (${p.lud16})` : 'Zap'}
+                      className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                        zappedSats > 0
+                          ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
+                          : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                      }`}
+                    >
+                      <Zap size={14} strokeWidth={1.9} />
+                      {zappedSats > 0 && (
+                        <span className="text-[11px] font-mono font-bold leading-none">
+                          {zappedSats.toLocaleString()}
+                        </span>
+                      )}
+                    </button>
+
+                    {clientName && (
+                      <span className="opacity-60 text-[11px] truncate max-w-[120px]">
+                        via <span className="font-semibold">{clientName}</span>
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -941,3 +945,6 @@ export function ThreadModal({
     </div>
   );
 }
+```[cite: 5]
+
+`HashtagModal.tsx` や `ProfileModal.tsx` にも同じボタン行がある場合は、そちらも送ってもらえれば同じ配置に揃えますよ！
