@@ -56,6 +56,15 @@ interface Profile {
 const ANY_NOSTR_BEACON_REGEX =
   /(?:nostr:)?(?:nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/i;
 
+function formatZapAmount(sats: number): string {
+  if (sats >= 1000) {
+    const k = sats / 1000;
+    const rounded = Math.round(k * 10) / 10;
+    return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}k`;
+  }
+  return sats.toLocaleString();
+}
+
 function getReplyTargetId(ev: NostrEvent): string | undefined {
   const eTags = ev.tags.filter((t) => t[0] === 'e' && t[1]);
   if (eTags.length > 0) {
@@ -602,92 +611,100 @@ export function ThreadModal({
                 onClick={(e) => e.stopPropagation()}
                 className="flex items-center justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
               >
-                <div className="flex items-center gap-8 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => openComposer('reply', ev)}
-                    aria-label="返信"
-                    title="返信"
-                    className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0"
-                  >
-                    <MessageCircle size={14} strokeWidth={1.8} />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setRepostTargetEvent(ev)}
-                    disabled={repostingId === ev.id}
-                    aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
-                    title={hasReposted ? 'リポスト済' : 'リポスト'}
-                    className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors flex-shrink-0 ${
-                      hasReposted
-                        ? 'border-green-500 text-green-500 bg-green-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
-                    }`}
-                  >
-                    <Repeat2 size={14} strokeWidth={1.8} />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleReactionClick(ev)}
-                    disabled={reactingId === ev.id}
-                    aria-label="リアクション"
-                    title="リアクション"
-                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                      hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
-                    } ${
-                      myReaction
-                        ? 'border-red-500 text-red-500 bg-red-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-                    }`}
-                  >
-                    {myReaction ? (
-                      myReaction.url || myReaction.localFallbackUrl ? (
-                        <img
-                          src={myReaction.url || myReaction.localFallbackUrl}
-                          alt={myReaction.content}
-                          className="w-4 h-4 object-contain"
-                          onError={(e) => {
-                            if (
-                              myReaction.localFallbackUrl &&
-                              e.currentTarget.src !==
-                                window.location.origin + myReaction.localFallbackUrl
-                            ) {
-                              e.currentTarget.src = myReaction.localFallbackUrl;
-                            }
-                          }}
-                        />
-                      ) : (
-                        <span className="leading-none">{myReaction.content}</span>
-                      )
-                    ) : (
-                      <Star size={14} strokeWidth={1.8} />
-                    )}
-                    {reactionCount > 0 && (
-                      <span className="text-xs font-bold leading-none">{reactionCount}</span>
-                    )}
-                  </button>
-
-                  {!isMain && (
+                <div className="flex items-center min-w-0">
+                  <div className="w-14 flex items-center flex-shrink-0">
                     <button
                       type="button"
-                      onClick={() => setZapTargetEvent(ev)}
-                      aria-label="Zap"
-                      title={p?.lud16 ? `Zap (${p.lud16})` : 'Zap'}
-                      className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                        zappedSats > 0
-                          ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
-                          : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                      onClick={() => openComposer('reply', ev)}
+                      aria-label="返信"
+                      title="返信"
+                      className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0"
+                    >
+                      <MessageCircle size={14} strokeWidth={1.8} />
+                    </button>
+                  </div>
+
+                  <div className="w-14 flex items-center flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setRepostTargetEvent(ev)}
+                      disabled={repostingId === ev.id}
+                      aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+                      title={hasReposted ? 'リポスト済' : 'リポスト'}
+                      className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors flex-shrink-0 ${
+                        hasReposted
+                          ? 'border-green-500 text-green-500 bg-green-500/10'
+                          : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
                       }`}
                     >
-                      <Zap size={14} strokeWidth={1.9} />
-                      {zappedSats > 0 && (
-                        <span className="text-[11px] font-mono font-bold leading-none">
-                          {zappedSats.toLocaleString()}
-                        </span>
+                      <Repeat2 size={14} strokeWidth={1.8} />
+                    </button>
+                  </div>
+
+                  <div className="w-16 flex items-center flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleReactionClick(ev)}
+                      disabled={reactingId === ev.id}
+                      aria-label="リアクション"
+                      title="リアクション"
+                      className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                        hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
+                      } ${
+                        myReaction
+                          ? 'border-red-500 text-red-500 bg-red-500/10'
+                          : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                      }`}
+                    >
+                      {myReaction ? (
+                        myReaction.url || myReaction.localFallbackUrl ? (
+                          <img
+                            src={myReaction.url || myReaction.localFallbackUrl}
+                            alt={myReaction.content}
+                            className="w-4 h-4 object-contain"
+                            onError={(e) => {
+                              if (
+                                myReaction.localFallbackUrl &&
+                                e.currentTarget.src !==
+                                  window.location.origin + myReaction.localFallbackUrl
+                              ) {
+                                e.currentTarget.src = myReaction.localFallbackUrl;
+                              }
+                            }}
+                          />
+                        ) : (
+                          <span className="leading-none">{myReaction.content}</span>
+                        )
+                      ) : (
+                        <Star size={14} strokeWidth={1.8} />
+                      )}
+                      {reactionCount > 0 && (
+                        <span className="text-xs font-bold leading-none">{reactionCount}</span>
                       )}
                     </button>
+                  </div>
+
+                  {!isMain && (
+                    <div className="w-16 flex items-center flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setZapTargetEvent(ev)}
+                        aria-label="Zap"
+                        title={p?.lud16 ? `Zap (${p.lud16})` : 'Zap'}
+                        className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                          zappedSats > 0
+                            ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
+                            : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                        }`}
+                      >
+                        <Zap size={14} strokeWidth={1.9} />
+                        {zappedSats > 0 && (
+                          <span className="text-[11px] font-mono font-bold leading-none">
+                            {formatZapAmount(zappedSats)}
+                          </span>
+                        )}
+                      </button>
+                    </div>
                   )}
                 </div>
 
