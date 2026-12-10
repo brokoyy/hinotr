@@ -769,7 +769,7 @@ export function ThreadModal({
           )}
           {focusedPost.id === post.id && mode === 'HINOTORI' && (
             <span className="ml-auto text-xs px-2 py-0.5 rounded bg-orange-500/15 text-orange-400">
-              1年前アーカイブ
+              過去アーカイブ
             </span>
           )}
         </div>
