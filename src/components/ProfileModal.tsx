@@ -707,8 +707,9 @@ export function ProfileModal({
     }
   };
 
-  const executeDirectRepost = async (targetEv: TimelinePost) => {
-    if (mode === 'HINOTORI' || repostingId === targetEv.id) return;
+  const executeDirectRepost = async () => {
+    const targetEv = repostTargetEvent as TimelinePost | null;
+    if (!targetEv || mode === 'HINOTORI' || repostingId === targetEv.id) return;
 
     setRepostingId(targetEv.id);
     try {
@@ -1229,9 +1230,9 @@ export function ProfileModal({
       <RepostChoiceModal
         isOpen={Boolean(repostTargetEvent)}
         onClose={() => setRepostTargetEvent(null)}
-        onDirectRepost={async (target) => {
+        onDirectRepost={async () => {
+          await executeDirectRepost();
           setRepostTargetEvent(null);
-          await executeDirectRepost(target);
         }}
         onQuoteRepost={() => {
           const target = repostTargetEvent;
