@@ -14,6 +14,7 @@ interface PostFormProps {
   onClose: () => void;
   pubkey?: string | null;
   auth?: StoredAuth | null;
+  initialContent?: string;
 }
 
 interface MentionUser {
@@ -23,7 +24,7 @@ interface MentionUser {
   picture?: string;
 }
 
-export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
+export function PostForm({ isOpen, onClose, pubkey, auth, initialContent }: PostFormProps) {
   const [content, setContent] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -37,6 +38,15 @@ export function PostForm({ isOpen, onClose, pubkey, auth }: PostFormProps) {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStartIndex, setMentionStartIndex] = useState<number>(-1);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
+
+  useEffect(() => {
+    if (isOpen && initialContent) {
+      setContent(initialContent);
+      setTimeout(() => {
+        textareaRef.current?.focus();
+      }, 0);
+    }
+  }, [isOpen, initialContent]);
 
   useEffect(() => {
     if (!isOpen) {
