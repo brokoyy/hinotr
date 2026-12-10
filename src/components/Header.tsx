@@ -76,9 +76,9 @@ export const Header: React.FC<HeaderProps> = ({
       ? todayReleases.map(formatReleaseLine).join(' ／ ')
       : '今日のリリース作品はありません';
 
-  const handlePostClick = (targetItems: BzReleaseItem[]) => {
-    if (targetItems.length === 0) return;
-    const draft = buildPostDraft(targetItems);
+  const handlePostClick = () => {
+    if (todayReleases.length === 0) return;
+    const draft = buildPostDraft(todayReleases);
     onPostToForm?.(draft);
     setIsModalOpen(false);
   };
@@ -296,20 +296,9 @@ export const Header: React.FC<HeaderProps> = ({
                         : 'bg-gray-50 border-gray-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs opacity-75">
-                      <span>
-                        {item.year}年 ・ {item.category}
-                        {item.artist && item.artist !== "B'z" ? ` ・ ${item.artist}` : ''}
-                      </span>
-                      {onPostToForm && (
-                        <button
-                          type="button"
-                          onClick={() => handlePostClick([item])}
-                          className="text-[11px] font-bold text-blue-400 hover:underline flex-shrink-0 cursor-pointer"
-                        >
-                          これだけ投稿
-                        </button>
-                      )}
+                    <div className="text-xs opacity-75">
+                      {item.year}年 ・ {item.category}
+                      {item.artist && item.artist !== "B'z" ? ` ・ ${item.artist}` : ''}
                     </div>
                     <div className="text-sm font-bold leading-snug">
                       『{item.title}』
@@ -338,7 +327,7 @@ export const Header: React.FC<HeaderProps> = ({
               {todayReleases.length > 0 && onPostToForm && (
                 <button
                   type="button"
-                  onClick={() => handlePostClick(todayReleases)}
+                  onClick={handlePostClick}
                   className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white flex items-center gap-1.5 transition cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
