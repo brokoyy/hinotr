@@ -11,17 +11,13 @@ import {
   MessageCircle,
   Repeat2,
   Star,
-  Quote,
-  Smile,
-  ImagePlus,
   Loader2,
   UserPlus,
   UserCheck,
   ChevronDown,
   Zap,
-  X,
 } from 'lucide-react';
-import type { AppMode } from '../types/nostr';
+import type { AppMode, TimelinePost } from '../types/nostr';
 import {
   pool,
   DEFAULT_RELAYS,
@@ -39,65 +35,42 @@ import {
   resolveReactionImageUrl,
   type StoredReactionInfo,
 } from '../lib/customReactions';
-import { PRESET_ZAP_AMOUNTS, sendZap } from '../lib/zap';
 import { useBackButton } from '../hooks/useBackButton';
-import { EmojiPicker } from './EmojiPicker';
-import { HashtagClickableText } from './HashtagModal';
-import {
-  loadMediaCompressionSettings,
-  compressImageFile,
-  compressVideoFile,
-} from '../lib/mediaCompression';
+import { PostContent } from './post/PostContent';
+import { RepostChoiceModal } from './post/RepostChoiceModal';
+import { PostComposerModal, type ComposerMode } from './post/PostComposerModal';
+import { ZapModal } from './ZapModal';
+import { ProfileEditForm, type ProfileMetadata } from './ProfileEditForm';
 
 interface ProfileModalProps {
   isOpen: boolean;
   pubkey: string | null;
   auth?: StoredAuth | null;
   mode?: AppMode;
-  initialProfile?: {
-    name?: string;
-    display_name?: string;
-    about?: string;
-    picture?: string;
-    banner?: string;
-    nip05?: string;
-    website?: string;
-    lud16?: string;
-  } | null;
+  initialProfile?: ProfileMetadata | null;
   onClose: () => void;
   onOpenSettings: () => void;
   onSelectHashtag?: (tag: string) => void;
-  onOpenThread?: (post: NostrEvent) => void;
+  onOpenThread?: (post: any) => void;
   isDark?: boolean;
 }
 
-interface Kind0Metadata {
-  name?: string;
-  display_name?: string;
-  about?: string;
+interface AuthorInfo {
+  name: string;
+  handle: string;
   picture?: string;
-  banner?: string;
-  nip05?: string;
-  website?: string;
   lud16?: string;
 }
 
-interface QuotedPostPreview {
-  event: NostrEvent;
-  authorName: string;
-  authorHandle: string;
-  authorPicture?: string;
+interface ProfileFeedItem {
+  entryKey: string;
+  sortTime: number;
+  displayEvent: NostrEvent;
+  repostEvent?: NostrEvent;
 }
-
-type ComposerMode = 'reply' | 'quote' | null;
 
 const POST_FETCH_LIMIT = 178;
 const SCROLL_TOP_THRESHOLD = 120;
-const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
-const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
-const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
-const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
-const NOSTR_QUOTE_TOKEN_REGEX = /(?:nostr:)?((?:note1|nevent1)[023456789acdefghjklmnpqrstuvwxyz]+)/gi;
 
 function formatZapAmount(sats: number): string {
   if (sats >= 1000) {
@@ -127,195 +100,54 @@ function getClientName(tags: string[][] | undefined): string | null {
   return clientTag?.[1] || null;
 }
 
-function extractQuoteTargetIds(ev: NostrEvent): string[] {
-  const ids = new Set<string>();
-
-  for (const tag of ev.tags || []) {
-    if (tag[0] === 'q' && tag[1]) {
-      ids.add(tag[1]);
-    }
-  }
-
-  const matches = ev.content.matchAll(NOSTR_QUOTE_TOKEN_REGEX);
-  for (const match of matches) {
-    const bech32 = match[1];
-    if (!bech32) continue;
+function toAuthorInfo(pk: string, meta?: ProfileMetadata): AuthorInfo {
+  const np = (() => {
     try {
-      const decoded = nip19.decode(bech32);
-      if (decoded.type === 'note' && typeof decoded.data === 'string') {
-        ids.add(decoded.data);
-      } else if (decoded.type === 'nevent' && decoded.data?.id) {
-        ids.add(decoded.data.id);
-      }
-    } catch {}
-  }
+      return nip19.npubEncode(pk);
+    } catch {
+      return pk;
+    }
+  })();
 
-  return Array.from(ids);
+  return {
+    name: meta?.display_name || meta?.name || `${np.slice(0, 12)}...`,
+    handle: meta?.name ? `@${meta.name}` : `@${np.slice(0, 10)}...${np.slice(-4)}`,
+    picture: meta?.picture,
+    lud16: meta?.lud16,
+  };
 }
 
-function stripQuoteTokensFromLine(line: string): string {
-  return line.replace(NOSTR_QUOTE_TOKEN_REGEX, '').trim();
+function parseEmbeddedRepostEvent(repostEv: NostrEvent): NostrEvent | null {
+  if (!repostEv.content) return null;
+  try {
+    const parsed = JSON.parse(repostEv.content);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.id === 'string' &&
+      typeof parsed.pubkey === 'string' &&
+      typeof parsed.content === 'string' &&
+      typeof parsed.created_at === 'number'
+    ) {
+      return {
+        id: parsed.id,
+        pubkey: parsed.pubkey,
+        created_at: parsed.created_at,
+        kind: typeof parsed.kind === 'number' ? parsed.kind : 1,
+        tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+        content: parsed.content,
+        sig: typeof parsed.sig === 'string' ? parsed.sig : '',
+      };
+    }
+  } catch {}
+  return null;
 }
 
-function ProfilePostBody({
-  content,
-  tags,
-  quotedPreviews,
-  onSelectHashtag,
-  onOpenThread,
-  isDark,
-}: {
-  content: string;
-  tags: string[][];
-  quotedPreviews: Record<string, QuotedPostPreview>;
-  onSelectHashtag?: (tag: string) => void;
-  onOpenThread?: (post: NostrEvent) => void;
-  isDark: boolean;
-}) {
-  const lines = content.split(/\r?\n/);
-  const previews = Object.values(quotedPreviews);
-
-  return (
-    <div className="min-w-0 max-w-full overflow-hidden space-y-1">
-      {lines.map((line, lineIndex) => {
-        const cleanedLine = stripQuoteTokensFromLine(line);
-        const trimmed = cleanedLine.trim();
-
-        if (!trimmed) {
-          if (!line.trim()) {
-            return <div key={`br-${lineIndex}`} className="h-2.5" />;
-          }
-          return null;
-        }
-
-        if (IMAGE_URL_REGEX.test(trimmed)) {
-          return (
-            <img
-              key={`img-${lineIndex}`}
-              src={trimmed}
-              alt="media"
-              onClick={(e) => e.stopPropagation()}
-              className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
-              onError={(e) => (e.currentTarget.style.display = 'none')}
-            />
-          );
-        }
-
-        if (VIDEO_URL_REGEX.test(trimmed)) {
-          return (
-            <video
-              key={`vid-${lineIndex}`}
-              src={trimmed}
-              controls
-              onClick={(e) => e.stopPropagation()}
-              className="my-2 rounded-lg max-h-96 max-w-full w-full block"
-            />
-          );
-        }
-
-        if (GENERAL_URL_REGEX.test(trimmed)) {
-          return (
-            <a
-              key={`url-${lineIndex}`}
-              href={trimmed}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="block text-xs text-blue-400 underline truncate my-1"
-            >
-              {trimmed}
-            </a>
-          );
-        }
-
-        const parts = cleanedLine.split(INLINE_IMAGE_REGEX);
-        const hasInlineImage = parts.some((part) => IMAGE_URL_REGEX.test(part.trim()));
-
-        if (!hasInlineImage) {
-          return (
-            <p
-              key={`line-${lineIndex}`}
-              className="text-sm leading-relaxed whitespace-pre-wrap break-words min-w-0"
-            >
-              <HashtagClickableText
-                text={cleanedLine}
-                tags={tags}
-                onSelectHashtag={onSelectHashtag}
-              />
-            </p>
-          );
-        }
-
-        return (
-          <div key={`line-mixed-${lineIndex}`} className="min-w-0 space-y-1">
-            {parts.map((part, partIndex) => {
-              if (!part) return null;
-              const trimmedPart = part.trim();
-              if (IMAGE_URL_REGEX.test(trimmedPart)) {
-                return (
-                  <img
-                    key={`inline-img-${lineIndex}-${partIndex}`}
-                    src={trimmedPart}
-                    alt="media"
-                    onClick={(e) => e.stopPropagation()}
-                    className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
-                    onError={(e) => (e.currentTarget.style.display = 'none')}
-                  />
-                );
-              }
-              if (!trimmedPart) return null;
-              return (
-                <p
-                  key={`inline-txt-${lineIndex}-${partIndex}`}
-                  className="text-sm leading-relaxed whitespace-pre-wrap break-words min-w-0"
-                >
-                  <HashtagClickableText
-                    text={part}
-                    tags={tags}
-                    onSelectHashtag={onSelectHashtag}
-                  />
-                </p>
-              );
-            })}
-          </div>
-        );
-      })}
-
-      {previews.map((q) => (
-        <div
-          key={q.event.id}
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenThread?.(q.event);
-          }}
-          className={`mt-2 p-3 rounded-xl border transition-colors cursor-pointer ${
-            isDark
-              ? 'bg-white/[0.03] border-slate-800 hover:bg-white/[0.06]'
-              : 'bg-black/[0.02] border-slate-200 hover:bg-black/[0.04]'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0 mb-1">
-            {q.authorPicture ? (
-              <img
-                src={q.authorPicture}
-                alt={q.authorName}
-                className="w-4 h-4 rounded-full object-cover flex-shrink-0"
-              />
-            ) : (
-              <div className="w-4 h-4 rounded-full bg-slate-700 text-white text-[9px] font-bold flex items-center justify-center flex-shrink-0">
-                {q.authorName.slice(0, 1).toUpperCase()}
-              </div>
-            )}
-            <span className="text-xs font-bold truncate">{q.authorName}</span>
-            <span className="text-[11px] opacity-60 truncate">{q.authorHandle}</span>
-          </div>
-          <p className="text-xs leading-relaxed whitespace-pre-wrap break-words opacity-90 line-clamp-4">
-            {q.event.content}
-          </p>
-        </div>
-      ))}
-    </div>
-  );
+function extractRepostTargetEventId(repostEv: NostrEvent): string | undefined {
+  const eTags = (repostEv.tags || []).filter((t) => t[0] === 'e' && t[1]);
+  if (eTags.length === 0) return undefined;
+  const mentionOrRoot = eTags.find((t) => t[3] === 'mention' || t[3] === 'root');
+  return (mentionOrRoot || eTags[eTags.length - 1])[1];
 }
 
 export function ProfileModal({
@@ -335,7 +167,7 @@ export function ProfileModal({
   const modalScrollRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
-  const [metadata, setMetadata] = useState<Kind0Metadata | null>(initialProfile ?? null);
+  const [metadata, setMetadata] = useState<ProfileMetadata | null>(initialProfile ?? null);
   const [rawContentObj, setRawContentObj] = useState<Record<string, any>>({});
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -344,8 +176,8 @@ export function ProfileModal({
   const [isTogglingFollow, setIsTogglingFollow] = useState(false);
   const [latestContactEvent, setLatestContactEvent] = useState<NostrEvent | null>(null);
 
-  const [userPosts, setUserPosts] = useState<NostrEvent[]>([]);
-  const [quotedPostsMap, setQuotedPostsMap] = useState<Record<string, QuotedPostPreview>>({});
+  const [feedItems, setFeedItems] = useState<ProfileFeedItem[]>([]);
+  const [authorsMap, setAuthorsMap] = useState<Record<string, AuthorInfo>>({});
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMorePosts, setHasMorePosts] = useState(false);
@@ -358,38 +190,134 @@ export function ProfileModal({
   const [repostingId, setRepostingId] = useState<string | null>(null);
 
   const [zapTargetEvent, setZapTargetEvent] = useState<NostrEvent | null>(null);
-  const [zapPreset, setZapPreset] = useState<number | null>(178);
-  const [zapAmountInput, setZapAmountInput] = useState<string>('178');
-  const [zapComment, setZapComment] = useState<string>('');
-  const [isZapping, setIsZapping] = useState<boolean>(false);
-  const [zapError, setZapError] = useState<string | null>(null);
-  const [zapStatus, setZapStatus] = useState<string | null>(null);
   const [zappedCountByPost, setZappedCountByPost] = useState<Record<string, number>>({});
 
   const [repostTargetEvent, setRepostTargetEvent] = useState<NostrEvent | null>(null);
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
   const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
-  const [composerContent, setComposerContent] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [editForm, setEditForm] = useState<Kind0Metadata>({
-    display_name: '',
-    name: '',
-    about: '',
-    picture: '',
-    banner: '',
-    nip05: '',
-    website: '',
-    lud16: '',
-  });
 
   const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
+
+  const hydrateAuthors = async (
+    pubkeys: string[],
+    relays: string[],
+    onDone?: (map: Record<string, AuthorInfo>) => void
+  ) => {
+    const uniquePubkeys = Array.from(new Set(pubkeys.filter(Boolean)));
+    if (uniquePubkeys.length === 0) return;
+
+    const profileEvents = await pool.querySync(relays, {
+      kinds: [0],
+      authors: uniquePubkeys,
+      limit: Math.max(50, uniquePubkeys.length * 3),
+    } as any);
+
+    const latestByPk = new Map<string, ProfileMetadata>();
+    const sorted = [...profileEvents].sort((a, b) => b.created_at - a.created_at);
+    for (const ev of sorted) {
+      if (!latestByPk.has(ev.pubkey)) {
+        try {
+          latestByPk.set(ev.pubkey, JSON.parse(ev.content));
+        } catch {}
+      }
+    }
+
+    const result: Record<string, AuthorInfo> = {};
+    for (const pk of uniquePubkeys) {
+      result[pk] = toAuthorInfo(pk, latestByPk.get(pk));
+    }
+    onDone?.(result);
+  };
+
+  const buildFeedItemsFromEvents = async (
+    rawEvents: NostrEvent[],
+    relays: string[]
+  ): Promise<{ items: ProfileFeedItem[]; authors: Record<string, AuthorInfo> }> => {
+    const uniqueEventsMap = new Map<string, NostrEvent>();
+    for (const ev of rawEvents) {
+      if (ev?.id && !uniqueEventsMap.has(ev.id)) {
+        uniqueEventsMap.set(ev.id, ev);
+      }
+    }
+
+    const repostEvents: NostrEvent[] = [];
+    const directEvents: NostrEvent[] = [];
+    const resolvedTargetByRepostId = new Map<string, NostrEvent>();
+    const missingTargetIds = new Set<string>();
+
+    for (const ev of uniqueEventsMap.values()) {
+      if (ev.kind === 6 || ev.kind === 16) {
+        repostEvents.push(ev);
+        const embedded = parseEmbeddedRepostEvent(ev);
+        if (embedded) {
+          resolvedTargetByRepostId.set(ev.id, embedded);
+        } else {
+          const targetId = extractRepostTargetEventId(ev);
+          if (targetId) missingTargetIds.add(targetId);
+        }
+      } else {
+        directEvents.push(ev);
+      }
+    }
+
+    if (missingTargetIds.size > 0) {
+      const fetchedTargets = await pool.querySync(relays, {
+        ids: Array.from(missingTargetIds),
+        limit: Math.max(50, missingTargetIds.size * 2),
+      } as any);
+
+      const fetchedById = new Map<string, NostrEvent>();
+      for (const tEv of fetchedTargets) {
+        if (tEv?.id && !fetchedById.has(tEv.id)) {
+          fetchedById.set(tEv.id, tEv);
+        }
+      }
+
+      for (const rEv of repostEvents) {
+        if (resolvedTargetByRepostId.has(rEv.id)) continue;
+        const targetId = extractRepostTargetEventId(rEv);
+        if (targetId && fetchedById.has(targetId)) {
+          resolvedTargetByRepostId.set(rEv.id, fetchedById.get(targetId)!);
+        }
+      }
+    }
+
+    const items: ProfileFeedItem[] = [];
+    for (const ev of directEvents) {
+      items.push({
+        entryKey: `post-${ev.id}`,
+        sortTime: ev.created_at,
+        displayEvent: ev,
+      });
+    }
+    for (const rEv of repostEvents) {
+      const targetEv = resolvedTargetByRepostId.get(rEv.id);
+      if (!targetEv) continue;
+      items.push({
+        entryKey: `repost-${rEv.id}`,
+        sortTime: rEv.created_at,
+        displayEvent: targetEv,
+        repostEvent: rEv,
+      });
+    }
+
+    items.sort((a, b) => b.sortTime - a.sortTime);
+
+    const externalPubkeys = items
+      .map((item) => item.displayEvent.pubkey)
+      .filter((pk) => pk && pk !== pubkey);
+
+    let authors: Record<string, AuthorInfo> = {};
+    if (externalPubkeys.length > 0) {
+      await hydrateAuthors(externalPubkeys, relays, (map) => {
+        authors = map;
+      });
+    }
+
+    return { items, authors };
+  };
 
   const hydrateReactionsForPosts = async (
     targetPosts: NostrEvent[],
@@ -399,7 +327,7 @@ export function ProfileModal({
       mineMap: Record<string, StoredReactionInfo>
     ) => void
   ) => {
-    const postIds = targetPosts.map((p) => p.id);
+    const postIds = Array.from(new Set(targetPosts.map((p) => p.id).filter(Boolean)));
     if (postIds.length === 0) return;
 
     const fetchedReactions = await pool.querySync(relays, {
@@ -445,81 +373,14 @@ export function ProfileModal({
     onDone?.(rxMap, initialMine);
   };
 
-  const hydrateQuotedPosts = async (
-    targetPosts: NostrEvent[],
-    relays: string[],
-    onDone?: (map: Record<string, QuotedPostPreview>) => void
-  ) => {
-    const quoteIds = Array.from(
-      new Set(targetPosts.flatMap((ev) => extractQuoteTargetIds(ev)))
-    );
-    if (quoteIds.length === 0) return;
-
-    const quotedEvents = await pool.querySync(relays, {
-      ids: quoteIds,
-      kinds: [1, 1111],
-      limit: Math.max(50, quoteIds.length * 2),
-    } as any);
-
-    const eventById = new Map<string, NostrEvent>();
-    for (const qEv of quotedEvents) {
-      if (qEv?.id && !eventById.has(qEv.id)) {
-        eventById.set(qEv.id, qEv);
-      }
-    }
-
-    const authorPubkeys = Array.from(
-      new Set(Array.from(eventById.values()).map((ev) => ev.pubkey))
-    );
-
-    const profileByPubkey = new Map<string, Kind0Metadata>();
-    if (authorPubkeys.length > 0) {
-      const profileEvents = await pool.querySync(relays, {
-        kinds: [0],
-        authors: authorPubkeys,
-        limit: Math.max(50, authorPubkeys.length * 3),
-      } as any);
-
-      const sortedProfiles = profileEvents.sort((a, b) => b.created_at - a.created_at);
-      for (const pEv of sortedProfiles) {
-        if (!profileByPubkey.has(pEv.pubkey)) {
-          try {
-            profileByPubkey.set(pEv.pubkey, JSON.parse(pEv.content));
-          } catch {}
-        }
-      }
-    }
-
-    const nextMap: Record<string, QuotedPostPreview> = {};
-    for (const qId of quoteIds) {
-      const qEv = eventById.get(qId);
-      if (!qEv) continue;
-      const prof = profileByPubkey.get(qEv.pubkey);
-      const qNpub = (() => {
-        try {
-          return nip19.npubEncode(qEv.pubkey);
-        } catch {
-          return qEv.pubkey;
-        }
-      })();
-      nextMap[qId] = {
-        event: qEv,
-        authorName: prof?.display_name || prof?.name || `${qNpub.slice(0, 12)}...`,
-        authorHandle: prof?.name
-          ? `@${prof.name}`
-          : `@${qNpub.slice(0, 10)}...${qNpub.slice(-4)}`,
-        authorPicture: prof?.picture,
-      };
-    }
-
-    onDone?.(nextMap);
-  };
-
   useEffect(() => {
     if (!isOpen || !pubkey) {
       setIsEditing(false);
       setShowScrollTop(false);
       setZapTargetEvent(null);
+      setRepostTargetEvent(null);
+      setComposerMode(null);
+      setComposerTargetEvent(null);
       return;
     }
 
@@ -535,8 +396,8 @@ export function ProfileModal({
     setHasMorePosts(false);
     setOldestPostCreatedAt(null);
     setMetadata(initialProfile ?? null);
-    setUserPosts([]);
-    setQuotedPostsMap({});
+    setFeedItems([]);
+    setAuthorsMap({});
     setIsFollowing(false);
     setLatestContactEvent(null);
 
@@ -551,7 +412,7 @@ export function ProfileModal({
             limit: 5,
           } as any),
           pool.querySync(relays, {
-            kinds: [1, 1111],
+            kinds: [1, 6, 16, 1111],
             authors: [pubkey],
             limit: POST_FETCH_LIMIT,
           } as any),
@@ -603,37 +464,31 @@ export function ProfileModal({
           }
         }
 
-        const uniquePostsMap = new Map<string, NostrEvent>();
-        for (const ev of authoredEvents) {
-          if (ev?.id && !uniquePostsMap.has(ev.id)) {
-            uniquePostsMap.set(ev.id, ev);
-          }
-        }
-        const sortedPosts = Array.from(uniquePostsMap.values()).sort(
-          (a, b) => b.created_at - a.created_at
+        const { items: sortedItems, authors } = await buildFeedItemsFromEvents(
+          authoredEvents,
+          relays
         );
-        setUserPosts(sortedPosts);
+        if (!isMounted) return;
+
+        setFeedItems(sortedItems);
+        setAuthorsMap(authors);
         setLoadingPosts(false);
 
-        if (sortedPosts.length > 0) {
-          setOldestPostCreatedAt(sortedPosts[sortedPosts.length - 1].created_at);
+        if (authoredEvents.length > 0) {
+          const minRawCreatedAt = Math.min(...authoredEvents.map((ev) => ev.created_at));
+          setOldestPostCreatedAt(minRawCreatedAt);
           setHasMorePosts(authoredEvents.length >= POST_FETCH_LIMIT);
         } else {
           setHasMorePosts(false);
         }
 
-        if (sortedPosts.length > 0) {
-          await Promise.all([
-            hydrateReactionsForPosts(sortedPosts, relays, (rxMap, initialMine) => {
-              if (!isMounted) return;
-              setReactionsByPost(rxMap);
-              setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
-            }),
-            hydrateQuotedPosts(sortedPosts, relays, (qMap) => {
-              if (!isMounted) return;
-              setQuotedPostsMap((prev) => ({ ...prev, ...qMap }));
-            }),
-          ]);
+        const displayPosts = sortedItems.map((item) => item.displayEvent);
+        if (displayPosts.length > 0) {
+          await hydrateReactionsForPosts(displayPosts, relays, (rxMap, initialMine) => {
+            if (!isMounted) return;
+            setReactionsByPost(rxMap);
+            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+          });
         }
       } catch (e) {
         console.error('プロフィール・投稿取得失敗:', e);
@@ -670,45 +525,38 @@ export function ProfileModal({
 
     try {
       const olderEvents = await pool.querySync(relays, {
-        kinds: [1, 1111],
+        kinds: [1, 6, 16, 1111],
         authors: [pubkey],
         until: untilTs,
         limit: POST_FETCH_LIMIT,
       } as any);
 
-      const mergedMap = new Map<string, NostrEvent>();
-      for (const ev of userPosts) {
-        if (ev?.id) mergedMap.set(ev.id, ev);
-      }
-
-      const newlyAdded: NostrEvent[] = [];
-      for (const ev of olderEvents) {
-        if (ev?.id && !mergedMap.has(ev.id)) {
-          mergedMap.set(ev.id, ev);
-          newlyAdded.push(ev);
-        }
-      }
-
-      const sortedAll = Array.from(mergedMap.values()).sort(
-        (a, b) => b.created_at - a.created_at
+      const existingKeys = new Set(feedItems.map((i) => i.entryKey));
+      const { items: olderItems, authors: olderAuthors } = await buildFeedItemsFromEvents(
+        olderEvents,
+        relays
       );
-      setUserPosts(sortedAll);
 
-      if (sortedAll.length > 0) {
-        setOldestPostCreatedAt(sortedAll[sortedAll.length - 1].created_at);
+      const newlyAddedItems = olderItems.filter((item) => !existingKeys.has(item.entryKey));
+      const mergedItems = [...feedItems, ...newlyAddedItems].sort(
+        (a, b) => b.sortTime - a.sortTime
+      );
+
+      setFeedItems(mergedItems);
+      setAuthorsMap((prev) => ({ ...prev, ...olderAuthors }));
+
+      if (olderEvents.length > 0) {
+        const minOlderTs = Math.min(...olderEvents.map((ev) => ev.created_at));
+        setOldestPostCreatedAt(minOlderTs);
       }
-      setHasMorePosts(olderEvents.length >= POST_FETCH_LIMIT && newlyAdded.length > 0);
+      setHasMorePosts(olderEvents.length >= POST_FETCH_LIMIT && newlyAddedItems.length > 0);
 
-      if (newlyAdded.length > 0) {
-        await Promise.all([
-          hydrateReactionsForPosts(newlyAdded, relays, (rxMap, initialMine) => {
-            setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
-            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
-          }),
-          hydrateQuotedPosts(newlyAdded, relays, (qMap) => {
-            setQuotedPostsMap((prev) => ({ ...prev, ...qMap }));
-          }),
-        ]);
+      const newlyAddedPosts = newlyAddedItems.map((item) => item.displayEvent);
+      if (newlyAddedPosts.length > 0) {
+        await hydrateReactionsForPosts(newlyAddedPosts, relays, (rxMap, initialMine) => {
+          setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+          setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+        });
       }
     } catch (e) {
       console.error('過去投稿の追加取得失敗:', e);
@@ -728,10 +576,9 @@ export function ProfileModal({
     }
   })();
 
-  const displayName = metadata?.display_name || metadata?.name || `${npub.slice(0, 12)}...`;
-  const handle = metadata?.name
-    ? `@${metadata.name}`
-    : `@${npub.slice(0, 10)}...${npub.slice(-4)}`;
+  const profileAuthor = toAuthorInfo(pubkey, metadata ?? undefined);
+  const displayName = profileAuthor.name;
+  const handle = profileAuthor.handle;
 
   const formatTime = (ts: number) => {
     const d = new Date(ts * 1000);
@@ -792,152 +639,6 @@ export function ProfileModal({
       alert('フォロー状態の更新に失敗しました。ログイン状態を確認してください。');
     } finally {
       setIsTogglingFollow(false);
-    }
-  };
-
-  const startEditing = () => {
-    if (!isOwnProfile) return;
-    setEditForm({
-      display_name: metadata?.display_name ?? '',
-      name: metadata?.name ?? '',
-      about: metadata?.about ?? '',
-      picture: metadata?.picture ?? '',
-      banner: metadata?.banner ?? '',
-      nip05: metadata?.nip05 ?? '',
-      website: metadata?.website ?? '',
-      lud16: metadata?.lud16 ?? '',
-    });
-    setShowScrollTop(false);
-    setIsEditing(true);
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isOwnProfile || isSaving) return;
-
-    setIsSaving(true);
-    try {
-      const nextContentObj: Record<string, any> = {
-        ...rawContentObj,
-        display_name: editForm.display_name?.trim() || '',
-        name: editForm.name?.trim() || '',
-        about: editForm.about?.trim() || '',
-        picture: editForm.picture?.trim() || '',
-        banner: editForm.banner?.trim() || '',
-        nip05: editForm.nip05?.trim() || '',
-        website: editForm.website?.trim() || '',
-        lud16: editForm.lud16?.trim() || '',
-      };
-
-      const template = {
-        kind: 0,
-        created_at: Math.floor(Date.now() / 1000),
-        tags: [],
-        content: JSON.stringify(nextContentObj),
-      };
-
-      const signedEvent = await signNostrEvent(template, auth);
-      if (!signedEvent) {
-        throw new Error('プロフィールイベントの署名に失敗しました。');
-      }
-
-      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
-
-      setRawContentObj(nextContentObj);
-      setMetadata({
-        display_name: nextContentObj.display_name,
-        name: nextContentObj.name,
-        about: nextContentObj.about,
-        picture: nextContentObj.picture,
-        banner: nextContentObj.banner,
-        nip05: nextContentObj.nip05,
-        website: nextContentObj.website,
-        lud16: nextContentObj.lud16,
-      });
-      setIsEditing(false);
-    } catch (err) {
-      console.error('プロフィール更新エラー:', err);
-      alert('プロフィールの保存に失敗しました。ログイン状態を確認してください。');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const openZapForPost = (ev: NostrEvent) => {
-    setZapTargetEvent(ev);
-    setZapPreset(178);
-    setZapAmountInput('178');
-    setZapComment('');
-    setZapError(null);
-    setZapStatus(null);
-  };
-
-  const closeZapModal = () => {
-    if (isZapping) return;
-    setZapTargetEvent(null);
-    setZapError(null);
-    setZapStatus(null);
-  };
-
-  const handleZapAmountInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value;
-    setZapAmountInput(raw);
-    const num = Number(raw);
-    if ((PRESET_ZAP_AMOUNTS as readonly number[]).includes(num)) {
-      setZapPreset(num);
-    } else {
-      setZapPreset(null);
-    }
-    setZapError(null);
-  };
-
-  const handleSendZap = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!zapTargetEvent || isZapping) return;
-
-    setZapError(null);
-    setZapStatus(null);
-
-    const lud16 = metadata?.lud16?.trim() || '';
-    if (!lud16) {
-      setZapError('Lightning アドレス（lud16）が設定されていません。');
-      return;
-    }
-
-    const amountSats = Number(zapAmountInput);
-    if (!Number.isFinite(amountSats) || amountSats <= 0) {
-      setZapError('1以上の Zap 額（sats）を入力してください。');
-      return;
-    }
-
-    setIsZapping(true);
-    try {
-      const res = await sendZap({
-        amountSats,
-        comment: zapComment,
-        recipientPubkey: zapTargetEvent.pubkey,
-        recipientLud16: lud16,
-        targetEvent: zapTargetEvent,
-        auth,
-      });
-
-      setZappedCountByPost((prev) => ({
-        ...prev,
-        [zapTargetEvent.id]: (prev[zapTargetEvent.id] || 0) + amountSats,
-      }));
-
-      if (res.paidViaWebLn) {
-        setZapStatus(`${amountSats.toLocaleString()} sats の Zap を送信しました！`);
-        setTimeout(() => {
-          closeZapModal();
-        }, 900);
-      } else {
-        setZapStatus('ウォレットを起動しました。インボイスを確認して支払ってください。');
-      }
-    } catch (err: any) {
-      setZapError(err?.message || 'Zap の送信に失敗しました。');
-    } finally {
-      setIsZapping(false);
     }
   };
 
@@ -1006,7 +707,7 @@ export function ProfileModal({
     }
   };
 
-  const executeDirectRepost = async (targetEv: NostrEvent) => {
+  const executeDirectRepost = async (targetEv: TimelinePost) => {
     if (mode === 'HINOTORI' || repostingId === targetEv.id) return;
 
     setRepostingId(targetEv.id);
@@ -1037,160 +738,15 @@ export function ProfileModal({
     }
   };
 
-  const openComposer = (nextMode: Exclude<ComposerMode, null>, targetEv: NostrEvent) => {
-    setComposerMode(nextMode);
-    setComposerTargetEvent(targetEv);
-    setComposerContent('');
-    setShowEmojiPicker(false);
-    setTimeout(() => {
-      textareaRef.current?.focus();
-    }, 0);
-  };
+  const renderFeedItem = (item: ProfileFeedItem) => {
+    const { entryKey, sortTime, displayEvent: ev, repostEvent } = item;
+    const isRepost = Boolean(repostEvent);
 
-  const closeComposer = () => {
-    if (isSubmitting || isUploading) return;
-    setComposerMode(null);
-    setComposerTargetEvent(null);
-    setComposerContent('');
-    setShowEmojiPicker(false);
-  };
+    const authorInfo =
+      ev.pubkey === pubkey
+        ? profileAuthor
+        : authorsMap[ev.pubkey] || toAuthorInfo(ev.pubkey);
 
-  const handleSelectEmoji = (emoji: string) => {
-    const textarea = textareaRef.current;
-    if (!textarea) {
-      setComposerContent((prev) => prev + emoji);
-      return;
-    }
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const next = composerContent.substring(0, start) + emoji + composerContent.substring(end);
-    setComposerContent(next);
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start + emoji.length, start + emoji.length);
-    }, 0);
-  };
-
-  const uploadFile = async (file: File) => {
-    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return;
-    setIsUploading(true);
-    try {
-      const settings = loadMediaCompressionSettings();
-      const processedFile = file.type.startsWith('image/')
-        ? await compressImageFile(file, settings.compressImage)
-        : file.type.startsWith('video/')
-          ? await compressVideoFile(file, settings.compressVideo)
-          : file;
-
-      const uploadUrl = 'https://nostr.build/api/v2/nip96/upload';
-      const authEventTemplate = {
-        kind: 27235,
-        created_at: Math.floor(Date.now() / 1000),
-        tags: [
-          ['u', uploadUrl],
-          ['method', 'POST'],
-        ],
-        content: '',
-      };
-
-      const signedAuthEvent = await signNostrEvent(authEventTemplate, auth);
-      if (!signedAuthEvent) {
-        throw new Error('認証イベントの署名に失敗しました。');
-      }
-
-      const authHeader = `Nostr ${btoa(JSON.stringify(signedAuthEvent))}`;
-      const formData = new FormData();
-      formData.append('file', processedFile);
-
-      const response = await fetch(uploadUrl, {
-        method: 'POST',
-        headers: { Authorization: authHeader },
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(`アップロード失敗 (${response.status}): ${errText}`);
-      }
-
-      const data = await response.json();
-      const mediaUrl =
-        data.data?.[0]?.url ||
-        data.data?.url ||
-        data.url ||
-        data.file?.url ||
-        data.nip94_event?.tags?.find((t: string[]) => t[0] === 'url')?.[1];
-
-      if (mediaUrl) {
-        setComposerContent((prev) => {
-          const trimmed = prev.trim();
-          return trimmed ? `${trimmed}\n${mediaUrl}` : mediaUrl;
-        });
-      }
-    } catch (err) {
-      console.error('メディアアップロードエラー:', err);
-      alert('ファイルのアップロードに失敗しました。');
-    } finally {
-      setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleComposerSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (
-      mode === 'HINOTORI' ||
-      !composerMode ||
-      !composerTargetEvent ||
-      isSubmitting ||
-      !composerContent.trim()
-    ) {
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const tags: string[][] = [buildClientTag()];
-      let finalContent = composerContent;
-
-      if (composerMode === 'reply') {
-        tags.push(['e', composerTargetEvent.id, '', 'reply']);
-        tags.push(['p', composerTargetEvent.pubkey]);
-      } else if (composerMode === 'quote') {
-        tags.push(['q', composerTargetEvent.id]);
-        const noteId = nip19.noteEncode(composerTargetEvent.id);
-        const beacon = `nostr:${noteId}`;
-        if (!finalContent.includes(noteId)) {
-          finalContent = `${finalContent.trim()}\n${beacon}`;
-        }
-      }
-
-      const template = {
-        kind: 1,
-        created_at: Math.floor(Date.now() / 1000),
-        tags,
-        content: finalContent,
-      };
-
-      const signedEvent = await signNostrEvent(template, auth);
-      if (!signedEvent) {
-        throw new Error('イベントの署名に失敗しました。');
-      }
-
-      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
-      if (composerMode === 'quote') {
-        setRepostedMap((prev) => ({ ...prev, [composerTargetEvent.id]: true }));
-      }
-      closeComposer();
-    } catch (err) {
-      console.error('送信失敗:', err);
-      alert('送信に失敗しました。ログイン状態を確認してください。');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const renderUserPostItem = (ev: NostrEvent) => {
     const evReactions = reactionsByPost[ev.id] || [];
     const myReaction = myReactionsMap[ev.id];
     const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
@@ -1201,17 +757,9 @@ export function ProfileModal({
     const zappedSats = zappedCountByPost[ev.id] || 0;
     const clientName = getClientName(ev.tags);
 
-    const quoteIds = extractQuoteTargetIds(ev);
-    const postQuotePreviews: Record<string, QuotedPostPreview> = {};
-    for (const qId of quoteIds) {
-      if (quotedPostsMap[qId]) {
-        postQuotePreviews[qId] = quotedPostsMap[qId];
-      }
-    }
-
     return (
       <article
-        key={ev.id}
+        key={entryKey}
         onClick={() => {
           const selection = window.getSelection?.();
           if (selection && selection.toString().trim().length > 0) return;
@@ -1223,38 +771,43 @@ export function ProfileModal({
             : 'border-slate-200/80 hover:bg-black/[0.02]'
         }`}
       >
+        {isRepost && (
+          <div className="flex items-center gap-1.5 text-xs opacity-60 mb-2 pl-9 truncate">
+            <Repeat2 size={13} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
+            <span className="truncate">{displayName} さんがリポスト</span>
+          </div>
+        )}
+
         <div className="flex items-start gap-3 min-w-0">
-          {metadata?.picture ? (
+          {authorInfo.picture ? (
             <img
-              src={metadata.picture}
-              alt={displayName}
+              src={authorInfo.picture}
+              alt={authorInfo.name}
               className="w-10 h-10 rounded-full object-cover flex-shrink-0"
             />
           ) : (
             <div className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
-              {displayName.slice(0, 2).toUpperCase()}
+              {authorInfo.name.slice(0, 2).toUpperCase()}
             </div>
           )}
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0 truncate">
-                <span className="font-bold text-sm truncate">{displayName}</span>
-                <span className="text-xs opacity-60 truncate">{handle}</span>
+                <span className="font-bold text-sm truncate">{authorInfo.name}</span>
+                <span className="text-xs opacity-60 truncate">{authorInfo.handle}</span>
               </div>
               <span className="text-xs opacity-50 flex-shrink-0">
-                {formatTime(ev.created_at)}
+                {formatTime(isRepost ? sortTime : ev.created_at)}
               </span>
             </div>
 
-            <div className="mt-1.5">
-              <ProfilePostBody
+            <div className="mt-1.5 text-sm">
+              <PostContent
                 content={ev.content}
                 tags={ev.tags}
-                quotedPreviews={postQuotePreviews}
                 onSelectHashtag={onSelectHashtag}
-                onOpenThread={onOpenThread}
-                isDark={isDark}
+                onOpenThread={onOpenThread as any}
               />
             </div>
 
@@ -1267,7 +820,10 @@ export function ProfileModal({
                   <div className="w-20 flex items-center flex-shrink-0">
                     <button
                       type="button"
-                      onClick={() => openComposer('reply', ev)}
+                      onClick={() => {
+                        setComposerTargetEvent(ev);
+                        setComposerMode('reply');
+                      }}
                       aria-label="返信"
                       title="返信"
                       className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0"
@@ -1339,9 +895,9 @@ export function ProfileModal({
                   <div className="w-20 flex items-center flex-shrink-0">
                     <button
                       type="button"
-                      onClick={() => openZapForPost(ev)}
+                      onClick={() => setZapTargetEvent(ev)}
                       aria-label="Zap"
-                      title={metadata?.lud16 ? `Zap (${metadata.lud16})` : 'Zap'}
+                      title={authorInfo.lud16 ? `Zap (${authorInfo.lud16})` : 'Zap'}
                       className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
                         zappedSats > 0
                           ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
@@ -1370,8 +926,6 @@ export function ProfileModal({
       </article>
     );
   };
-
-  const effectiveZapAmount = Number(zapAmountInput);
 
   return (
     <div
@@ -1430,147 +984,25 @@ export function ProfileModal({
         </div>
 
         {isEditing ? (
-          <form onSubmit={handleSaveProfile} className="p-5 space-y-3 text-xs">
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">表示名 (display_name)</label>
-              <input
-                type="text"
-                value={editForm.display_name ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, display_name: e.target.value })}
-                className={`w-full px-3 py-2 rounded-xl border ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">ユーザーID (name)</label>
-              <input
-                type="text"
-                value={editForm.name ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                className={`w-full px-3 py-2 rounded-xl border ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">自己紹介 (about)</label>
-              <textarea
-                rows={3}
-                value={editForm.about ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, about: e.target.value })}
-                className={`w-full px-3 py-2 rounded-xl border resize-none ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">アイコン画像URL (picture)</label>
-              <input
-                type="text"
-                value={editForm.picture ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, picture: e.target.value })}
-                placeholder="https://..."
-                className={`w-full px-3 py-2 rounded-xl border font-mono ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">バナー画像URL (banner)</label>
-              <input
-                type="text"
-                value={editForm.banner ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, banner: e.target.value })}
-                placeholder="https://..."
-                className={`w-full px-3 py-2 rounded-xl border font-mono ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">NIP-05 (nip05)</label>
-              <input
-                type="text"
-                value={editForm.nip05 ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, nip05: e.target.value })}
-                placeholder="name@example.com"
-                className={`w-full px-3 py-2 rounded-xl border ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">Webサイト (website)</label>
-              <input
-                type="text"
-                value={editForm.website ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, website: e.target.value })}
-                placeholder="https://..."
-                className={`w-full px-3 py-2 rounded-xl border ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold opacity-75 mb-1">
-                Lightning アドレス (lud16)
-              </label>
-              <input
-                type="text"
-                value={editForm.lud16 ?? ''}
-                onChange={(e) => setEditForm({ ...editForm, lud16: e.target.value })}
-                placeholder="name@wallet.example"
-                className={`w-full px-3 py-2 rounded-xl border font-mono ${
-                  isDark
-                    ? 'bg-black border-slate-700 text-white'
-                    : 'bg-white border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsEditing(false)}
-                disabled={isSaving}
-                className="px-4 py-2 rounded-xl font-bold opacity-75 hover:opacity-100"
-              >
-                キャンセル
-              </button>
-              <button
-                type="submit"
-                disabled={isSaving}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold transition"
-              >
-                {isSaving ? '保存中...' : '保存する'}
-              </button>
-            </div>
-          </form>
+          <ProfileEditForm
+            initialMetadata={metadata}
+            rawContentObj={rawContentObj}
+            auth={auth}
+            isDark={isDark}
+            onCancel={() => setIsEditing(false)}
+            onSaved={(nextMetadata, nextRawObj) => {
+              setMetadata(nextMetadata);
+              setRawContentObj(nextRawObj);
+              setIsEditing(false);
+            }}
+          />
         ) : (
           <div className="flex-1">
-            <div className={`relative z-0 h-32 overflow-hidden ${isDark ? 'bg-white/[0.04]' : 'bg-black/[0.04]'}`}>
+            <div
+              className={`relative z-0 h-32 overflow-hidden ${
+                isDark ? 'bg-white/[0.04]' : 'bg-black/[0.04]'
+              }`}
+            >
               {metadata?.banner && (
                 <img
                   src={metadata.banner}
@@ -1618,7 +1050,10 @@ export function ProfileModal({
                   {isOwnProfile ? (
                     <button
                       type="button"
-                      onClick={startEditing}
+                      onClick={() => {
+                        setShowScrollTop(false);
+                        setIsEditing(true);
+                      }}
                       className="flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border border-slate-700 hover:border-slate-500 transition"
                     >
                       <SquarePen size={12} strokeWidth={1.8} />
@@ -1708,13 +1143,13 @@ export function ProfileModal({
                 投稿一覧
               </div>
 
-              {loadingPosts && userPosts.length === 0 ? (
+              {loadingPosts && feedItems.length === 0 ? (
                 <div className="p-8 text-center text-xs opacity-60">投稿を読み込み中...</div>
-              ) : userPosts.length === 0 ? (
+              ) : feedItems.length === 0 ? (
                 <div className="p-8 text-center text-xs opacity-50">投稿はまだありません</div>
               ) : (
                 <>
-                  {userPosts.map(renderUserPostItem)}
+                  {feedItems.map(renderFeedItem)}
                   {hasMorePosts && (
                     <div className="p-4 flex justify-center">
                       <button
@@ -1765,342 +1200,71 @@ export function ProfileModal({
       )}
 
       {zapTargetEvent && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
-        >
-          <div
-            className={`w-full max-w-sm rounded-2xl p-5 border shadow-2xl space-y-4 ${
-              isDark
-                ? 'bg-black border-slate-800 text-white'
-                : 'bg-white border-slate-200 text-slate-900'
-            }`}
-          >
-            <div className="flex items-center justify-between border-b border-slate-700/40 pb-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="p-1.5 rounded-full bg-amber-400/15 text-amber-400 flex-shrink-0">
-                  <Zap size={16} strokeWidth={2.2} />
-                </span>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold truncate">Zap を送る</h3>
-                  <p className="text-[11px] opacity-65 truncate">{displayName}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={closeZapModal}
-                aria-label="閉じる"
-                className="p-1.5 rounded-lg opacity-70 hover:opacity-100 transition"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="text-[11px] font-mono opacity-70 truncate">
-              LN: {metadata?.lud16?.trim() || '未設定'}
-            </div>
-
-            <form onSubmit={handleSendZap} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold opacity-80">
-                  金額を選択（sats）
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {PRESET_ZAP_AMOUNTS.map((amt) => {
-                    const isActive = zapPreset === amt && Number(zapAmountInput) === amt;
-                    return (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => {
-                          setZapPreset(amt);
-                          setZapAmountInput(String(amt));
-                          setZapError(null);
-                        }}
-                        className={`py-2 px-2.5 rounded-xl text-xs font-mono font-bold border transition flex items-center justify-center gap-1 ${
-                          isActive
-                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
-                            : isDark
-                              ? 'bg-white/[0.04] hover:bg-white/[0.08] border-slate-800 text-slate-100'
-                              : 'bg-black/[0.02] hover:bg-black/[0.05] border-slate-200 text-slate-800'
-                        }`}
-                      >
-                        <Zap size={12} strokeWidth={2.2} className="flex-shrink-0" />
-                        <span>{amt.toLocaleString()}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold opacity-80">
-                  手動入力（sats）
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
-                  inputMode="numeric"
-                  value={zapAmountInput}
-                  onChange={handleZapAmountInputChange}
-                  placeholder="任意の sats を入力"
-                  className={`w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none focus:border-amber-400 ${
-                    isDark
-                      ? 'bg-black border-slate-700 text-white'
-                      : 'bg-white border-slate-300 text-slate-900'
-                  }`}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold opacity-80">
-                  メッセージ（任意）
-                </label>
-                <input
-                  type="text"
-                  maxLength={140}
-                  value={zapComment}
-                  onChange={(e) => setZapComment(e.target.value)}
-                  placeholder="応援コメントなど..."
-                  className={`w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:border-amber-400 ${
-                    isDark
-                      ? 'bg-black border-slate-700 text-white'
-                      : 'bg-white border-slate-300 text-slate-900'
-                  }`}
-                />
-              </div>
-
-              {zapError && (
-                <p className="text-xs text-red-400 font-medium break-words">{zapError}</p>
-              )}
-              {zapStatus && (
-                <p className="text-xs text-emerald-400 font-medium break-words">{zapStatus}</p>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={closeZapModal}
-                  disabled={isZapping}
-                  className="px-4 py-2 rounded-xl text-xs font-bold opacity-75 hover:opacity-100 transition"
-                >
-                  キャンセル
-                </button>
-                <button
-                  type="submit"
-                  disabled={isZapping || !metadata?.lud16?.trim() || !(effectiveZapAmount > 0)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 transition flex items-center gap-1.5"
-                >
-                  {isZapping ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>準備中...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Zap size={14} strokeWidth={2.3} />
-                      <span>
-                        {effectiveZapAmount > 0
-                          ? `${effectiveZapAmount.toLocaleString()} sats Zap`
-                          : 'Zap を送る'}
-                      </span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <ZapModal
+          isOpen={Boolean(zapTargetEvent)}
+          onClose={() => setZapTargetEvent(null)}
+          recipientPubkey={zapTargetEvent.pubkey}
+          recipientName={
+            zapTargetEvent.pubkey === pubkey
+              ? displayName
+              : authorsMap[zapTargetEvent.pubkey]?.name || displayName
+          }
+          recipientLud16={
+            zapTargetEvent.pubkey === pubkey
+              ? metadata?.lud16
+              : authorsMap[zapTargetEvent.pubkey]?.lud16 || metadata?.lud16
+          }
+          targetEvent={zapTargetEvent}
+          auth={auth}
+          isDark={isDark}
+          onSuccess={(amountSats) => {
+            setZappedCountByPost((prev) => ({
+              ...prev,
+              [zapTargetEvent.id]: (prev[zapTargetEvent.id] || 0) + amountSats,
+            }));
+          }}
+        />
       )}
 
-      {repostTargetEvent && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
-        >
-          <div
-            className={`border p-5 rounded-2xl w-full max-w-xs shadow-2xl space-y-4 ${
-              isDark
-                ? 'bg-black border-slate-800 text-white'
-                : 'bg-white border-slate-200 text-slate-900'
-            }`}
-          >
-            <h3 className="text-base font-bold text-center">リポストしますか？</h3>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  const target = repostTargetEvent;
-                  setRepostTargetEvent(null);
-                  await executeDirectRepost(target);
-                }}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition flex items-center justify-center gap-1.5"
-              >
-                <Repeat2 size={14} strokeWidth={1.8} />
-                <span>リポスト</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = repostTargetEvent;
-                  setRepostTargetEvent(null);
-                  openComposer('quote', target);
-                }}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition flex items-center justify-center gap-1.5"
-              >
-                <Quote size={14} strokeWidth={1.8} />
-                <span>引用</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRepostTargetEvent(null)}
-                className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition ${
-                  isDark
-                    ? 'bg-white/[0.05] hover:bg-white/[0.1] text-slate-200'
-                    : 'bg-black/[0.04] hover:bg-black/[0.08] text-slate-800'
-                }`}
-              >
-                キャンセル
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <RepostChoiceModal
+        isOpen={Boolean(repostTargetEvent)}
+        onClose={() => setRepostTargetEvent(null)}
+        onDirectRepost={async (target) => {
+          setRepostTargetEvent(null);
+          await executeDirectRepost(target);
+        }}
+        onQuoteRepost={() => {
+          const target = repostTargetEvent;
+          setRepostTargetEvent(null);
+          if (target) {
+            setComposerTargetEvent(target);
+            setComposerMode('quote');
+          }
+        }}
+      />
 
-      {composerMode && composerTargetEvent && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
-        >
-          <div
-            className={`border p-4 rounded-2xl w-full max-w-lg shadow-2xl relative space-y-3 ${
-              isDark
-                ? 'bg-black border-slate-800 text-white'
-                : 'bg-white border-slate-200 text-slate-900'
-            }`}
-          >
-            <h2 className="text-lg font-bold">
-              {composerMode === 'reply' ? '返信' : '引用リポスト'}
-            </h2>
-
-            <div
-              className={`p-3 rounded-xl border text-xs space-y-1.5 max-h-36 overflow-y-auto ${
-                isDark
-                  ? 'bg-white/[0.03] border-slate-800 text-slate-200'
-                  : 'bg-black/[0.02] border-slate-200 text-slate-800'
-              }`}
-            >
-              <p className="whitespace-pre-wrap break-words line-clamp-4">
-                {composerTargetEvent.content}
-              </p>
-            </div>
-
-            <form onSubmit={handleComposerSubmit}>
-              <div className="relative">
-                <textarea
-                  ref={textareaRef}
-                  value={composerContent}
-                  onChange={(e) => setComposerContent(e.target.value)}
-                  placeholder={
-                    isUploading
-                      ? 'アップロード中...'
-                      : composerMode === 'reply'
-                        ? '返信を入力...'
-                        : '引用コメントを入力...'
-                  }
-                  disabled={isUploading}
-                  className={`w-full h-28 border rounded-xl p-3 text-sm focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50 ${
-                    isDark
-                      ? 'bg-black border-slate-700 text-white'
-                      : 'bg-white border-slate-300 text-slate-900'
-                  }`}
-                />
-              </div>
-
-              <div className="flex items-center justify-between mt-3">
-                <div className="flex items-center gap-1 relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowEmojiPicker((prev) => !prev)}
-                    className={`p-2 rounded-xl transition flex items-center justify-center ${
-                      isDark
-                        ? 'hover:bg-white/[0.06] text-gray-300'
-                        : 'hover:bg-black/[0.04] text-slate-700'
-                    }`}
-                    title="絵文字を挿入"
-                    aria-label="絵文字を挿入"
-                  >
-                    <Smile size={18} strokeWidth={1.8} />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={isUploading}
-                    className={`p-2 rounded-xl transition disabled:opacity-50 flex items-center justify-center ${
-                      isDark
-                        ? 'hover:bg-white/[0.06] text-gray-300'
-                        : 'hover:bg-black/[0.04] text-slate-700'
-                    }`}
-                    title="画像・動画を添付"
-                    aria-label="画像・動画を添付"
-                  >
-                    {isUploading ? (
-                      <Loader2 size={18} strokeWidth={1.8} className="animate-spin" />
-                    ) : (
-                      <ImagePlus size={18} strokeWidth={1.8} />
-                    )}
-                  </button>
-
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) uploadFile(f);
-                    }}
-                    accept="image/*,video/*"
-                    className="hidden"
-                  />
-
-                  {showEmojiPicker && (
-                    <EmojiPicker
-                      theme={isDark ? 'dark' : 'light'}
-                      pubkey={pubkey}
-                      onSelect={handleSelectEmoji}
-                      onClose={() => setShowEmojiPicker(false)}
-                    />
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={closeComposer}
-                    className="px-4 py-2 text-xs font-bold opacity-70 hover:opacity-100"
-                  >
-                    キャンセル
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || isUploading || !composerContent.trim()}
-                    className="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition"
-                  >
-                    {isSubmitting
-                      ? '送信中...'
-                      : isUploading
-                        ? 'アップロード中...'
-                        : composerMode === 'reply'
-                          ? '返信する'
-                          : '引用投稿する'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <PostComposerModal
+        composerMode={composerMode}
+        targetEvent={composerMode ? (composerTargetEvent as TimelinePost | null) : null}
+        targetDisplayName={
+          composerTargetEvent
+            ? composerTargetEvent.pubkey === pubkey
+              ? displayName
+              : authorsMap[composerTargetEvent.pubkey]?.name || displayName
+            : displayName
+        }
+        mode={mode}
+        auth={auth}
+        onClose={() => {
+          setComposerMode(null);
+          setComposerTargetEvent(null);
+        }}
+        onPublished={({ composerMode: sentMode, targetEvent: sentTarget }) => {
+          if (sentMode === 'quote' && sentTarget?.id) {
+            setRepostedMap((prev) => ({ ...prev, [sentTarget.id]: true }));
+          }
+        }}
+      />
     </div>
   );
 }
