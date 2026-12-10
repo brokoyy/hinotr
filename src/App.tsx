@@ -9,7 +9,7 @@ import {
   normalizeRelayUrl,
   type StoredAuth,
 } from './lib/nostr';
-import { useNostrTimeline } from './hooks/useNostrTimeline';
+import { useNostrTimeline, getDefaultHinotoriDateString } from './hooks/useNostrTimeline';
 import { useNostrNotifications, type NotificationItem } from './hooks/useNostrNotifications';
 import { Header } from './components/Header';
 import { Timeline } from './components/Timeline';
@@ -94,6 +94,7 @@ function extractBech32FromUrl(): string | null {
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('PHANTOM');
+  const [hinotoriDate, setHinotoriDate] = useState<string>(() => getDefaultHinotoriDateString());
 
   const [theme, setTheme] = useState<Theme>(() => {
     try {
@@ -163,7 +164,6 @@ export default function App() {
     }
   }, [theme]);
 
-  // URL上の npub / nprofile / naddr / nevent / note を読み取って画面を開く
   useEffect(() => {
     const targetBech32 = extractBech32FromUrl();
     if (!targetBech32) return;
@@ -237,7 +237,8 @@ export default function App() {
   const { posts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
     pubkey,
     mode,
-    isAtTop
+    isAtTop,
+    hinotoriDate
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
@@ -345,6 +346,8 @@ export default function App() {
             setPostDraftContent(draftText);
             setIsPostFormOpen(true);
           }}
+          hinotoriDate={hinotoriDate}
+          onChangeHinotoriDate={setHinotoriDate}
         />
 
         <main className="flex-1 flex flex-col min-w-0">
