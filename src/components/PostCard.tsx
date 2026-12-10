@@ -552,7 +552,7 @@ export function PostCard({
               className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
             >
               <div className="flex items-center min-w-0">
-                <div className="w-24 flex items-center flex-shrink-0">
+                <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -572,7 +572,7 @@ export function PostCard({
                   </button>
                 </div>
 
-                <div className="w-24 flex items-center flex-shrink-0">
+                <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -597,7 +597,7 @@ export function PostCard({
                   </button>
                 </div>
 
-                <div className="w-24 flex items-center flex-shrink-0">
+                <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
                     onClick={handleReactionClick}
@@ -640,7 +640,7 @@ export function PostCard({
                   </button>
                 </div>
 
-                <div className="w-24 flex items-center flex-shrink-0">
+                <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
                     onClick={handleOpenZapModal}
