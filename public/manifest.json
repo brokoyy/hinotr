@@ -7,12 +7,12 @@
   "theme_color": "#000000",
   "icons": [
     {
-      "src": "/hinotori.png",
+      "src": "/phantom.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/hinotori.png",
+      "src": "/phantom.png",
       "sizes": "512x512",
       "type": "image/png"
     }
