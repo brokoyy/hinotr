@@ -41,6 +41,7 @@ interface ThreadModalProps {
   onClose: () => void;
   onSelectHashtag?: (tag: string) => void;
   onOpenThread?: (post: TimelinePost) => void;
+  onSelectUser?: (pubkey: string, profile?: Profile | null) => void;
   mode: AppMode;
   theme: Theme;
   auth?: StoredAuth | null;
@@ -123,6 +124,7 @@ export function ThreadModal({
   onClose,
   onSelectHashtag,
   onOpenThread,
+  onSelectUser,
   mode,
   theme,
   auth,
@@ -526,6 +528,11 @@ export function ThreadModal({
     handleSelectPost(targetEv);
   };
 
+  const handleAvatarClick = (e: React.MouseEvent, pk: string, prof?: Profile | null) => {
+    e.stopPropagation();
+    onSelectUser?.(pk, prof ?? null);
+  };
+
   const renderPostItem = (ev: NostrEvent, isMain = false) => {
     const p = profiles[ev.pubkey];
     const name = getDisplayName(ev.pubkey);
@@ -576,10 +583,14 @@ export function ThreadModal({
             <img
               src={p.picture}
               alt={name}
-              className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+              onClick={(e) => handleAvatarClick(e, ev.pubkey, p)}
+              className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
             />
           ) : (
-            <div className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
+            <div
+              onClick={(e) => handleAvatarClick(e, ev.pubkey, p)}
+              className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+            >
               {name.slice(0, 2).toUpperCase()}
             </div>
           )}
@@ -780,7 +791,7 @@ export function ThreadModal({
           )}
           {focusedPost.id === post.id && mode === 'HINOTORI' && (
             <span className="ml-auto text-xs px-2 py-0.5 rounded bg-orange-500/15 text-orange-400">
-              HINOTORI
+              過去アーカイブ
             </span>
           )}
         </div>
