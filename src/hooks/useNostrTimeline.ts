@@ -535,7 +535,6 @@ export function useNostrTimeline(
             return merged;
           });
 
-          // PHANTOM表示中も裏側でHINOTORI（今日・現在基準）のタイムラインを先読み取得
           void fetchHinotoriData(
             userRelays,
             targetAuthors,
@@ -692,6 +691,7 @@ export function useNostrTimeline(
 
   return {
     posts,
+    phantomPosts,
     pendingPosts: mode === 'PHANTOM' ? pendingPosts : [],
     loadNewPosts,
     relays,
