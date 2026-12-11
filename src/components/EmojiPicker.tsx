@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import compactEmojis from 'emojibase-data/en/compact.json';
-import type { Theme } from '../types/nostr';
+import type { AppMode, Theme } from '../types/nostr';
 import {
   CUSTOM_REACTION_EMOJIS,
+  HINOTORI_REACTION_EMOJIS,
   findCustomReactionByContent,
 } from '../lib/customReactions';
 
@@ -11,6 +12,7 @@ interface EmojiPickerProps {
   onClose: () => void;
   theme: Theme;
   pubkey?: string | null;
+  mode?: AppMode;
 }
 
 interface CompactEmojiItem {
@@ -21,45 +23,55 @@ interface CompactEmojiItem {
 
 interface Category {
   name: string;
-  icon: string | React.ReactNode;
+  icon: (mode?: AppMode) => string | React.ReactNode;
   groups?: number[];
   isFrequent?: boolean;
   isCustom?: boolean;
 }
 
-const GRAINBOW_DEF = CUSTOM_REACTION_EMOJIS.find((e) => e.shortcode === 'GDrainbow');
-const GRAINBOW_ICON_SRC =
-  GRAINBOW_DEF?.url || GRAINBOW_DEF?.localFallbackUrl || '/emojis/GDrainbow.png';
-const GRAINBOW_FALLBACK_SRC = GRAINBOW_DEF?.localFallbackUrl || '/emojis/GDrainbow.png';
+function getCustomTabIcon(mode?: AppMode) {
+  const list =
+    mode === 'HINOTORI' ? HINOTORI_REACTION_EMOJIS : CUSTOM_REACTION_EMOJIS;
+  const primaryDef =
+    mode === 'HINOTORI'
+      ? list.find((e) => e.shortcode === 'RRred') || list[0]
+      : list.find((e) => e.shortcode === 'GDrainbow') || list[0];
+
+  const iconSrc =
+    primaryDef?.url || primaryDef?.localFallbackUrl || '/emojis/GDrainbow.png';
+  const fallbackSrc = primaryDef?.localFallbackUrl || '/emojis/GDrainbow.png';
+
+  return (
+    <img
+      src={iconSrc}
+      alt={primaryDef?.shortcode || 'custom'}
+      className="w-4 h-4 object-contain"
+      onError={(e) => {
+        if (e.currentTarget.src !== window.location.origin + fallbackSrc) {
+          e.currentTarget.src = fallbackSrc;
+        }
+      }}
+    />
+  );
+}
 
 // emojibase 公式グループ番号に合わせたマッピング:
 // 0: Smileys & Emotion, 1: People & Body, 3: Animals & Nature,
 // 4: Food & Drink, 5: Travel & Places, 6: Activities, 7: Objects, 8: Symbols, 9: Flags
 const CATEGORY_DEFS: Category[] = [
-  { name: 'よく使う', icon: '🕒', isFrequent: true },
+  { name: 'よく使う', icon: () => '🕒', isFrequent: true },
   {
     name: 'カスタム絵文字',
-    icon: (
-      <img
-        src={GRAINBOW_ICON_SRC}
-        alt="GDrainbow"
-        className="w-4 h-4 object-contain"
-        onError={(e) => {
-          if (e.currentTarget.src !== window.location.origin + GRAINBOW_FALLBACK_SRC) {
-            e.currentTarget.src = GRAINBOW_FALLBACK_SRC;
-          }
-        }}
-      />
-    ),
+    icon: (m) => getCustomTabIcon(m),
     isCustom: true,
   },
-  { name: '顔・感情', icon: '😀', groups: [0] },
-  { name: '人物・身体', icon: '👋', groups: [1] },
-  { name: '動物・自然', icon: '🐶', groups: [3] },
-  { name: '食べ物・飲み物', icon: '🍎', groups: [4] },
-  { name: '旅行・乗り物', icon: '🚗', groups: [5] },
-  { name: 'アクティビティ', icon: '⚽', groups: [6] },
-  { name: 'オブジェクト・記号', icon: '💡', groups: [7, 8, 9] },
+  { name: '顔・感情', icon: () => '😀', groups: [0] },
+  { name: '人物・身体', icon: () => '👋', groups: [1] },
+  { name: '動物・自然', icon: () => '🐶', groups: [3] },
+  { name: '食べ物・飲み物', icon: () => '🍎', groups: [4] },
+  { name: '旅行・乗り物', icon: () => '🚗', groups: [5] },
+  { name: 'アクティビティ', icon: () => '⚽', groups: [6] },
+  { name: 'オブジェクト・記号', icon: () => '💡', groups: [7, 8, 9] },
 ];
 
 const STORAGE_KEY_PREFIX = 'hinotr_frequent_emojis_';
@@ -70,6 +82,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
   onClose,
   theme,
   pubkey,
+  mode = 'PHANTOM',
 }) => {
   const [activeTab, setActiveTab] = useState(0);
   const [frequentEmojis, setFrequentEmojis] = useState<string[]>(DEFAULT_FREQUENT);
@@ -80,6 +93,11 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
 
   const isDark = theme === 'dark';
   const storageKey = `${STORAGE_KEY_PREFIX}${pubkey || 'default'}`;
+
+  const activeCustomEmojis = useMemo(
+    () => (mode === 'HINOTORI' ? HINOTORI_REACTION_EMOJIS : CUSTOM_REACTION_EMOJIS),
+    [mode]
+  );
 
   const groupedEmojisByIndex = useMemo(() => {
     const items = compactEmojis as CompactEmojiItem[];
@@ -218,7 +236,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
                 : 'opacity-60 hover:opacity-100'
             }`}
           >
-            {cat.icon}
+            {cat.icon(mode)}
           </button>
         ))}
       </div>
@@ -230,7 +248,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
       >
         {CATEGORY_DEFS.map((cat, idx) => {
           const itemsToDisplay = cat.isCustom
-            ? CUSTOM_REACTION_EMOJIS.map((c) => c.content)
+            ? activeCustomEmojis.map((c) => c.content)
             : cat.isFrequent
               ? frequentEmojis
               : groupedEmojisByIndex[idx] || [];
