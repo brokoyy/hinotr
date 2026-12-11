@@ -23,7 +23,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       {/* 上部案内＆アクションボタン群 */}
       <div className="flex-1 flex flex-col items-center justify-center gap-5 min-h-[220px]">
         <p className="text-sm leading-relaxed opacity-85 max-w-xs">
-          NIP-07 拡張機能または秘密鍵でログインするとタイムラインが表示されます。
+          NIP-07 拡張機能または秘密鍵でログインすると
+          <br />
+          タイムラインが表示されます。
         </p>
 
         {!showLoginMethods ? (
