@@ -367,7 +367,7 @@ export function PostCard({
 
   const handleReactionClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (mode === 'HINOTORI' || isReacting) return;
+    if (isReacting) return;
 
     const picked = pickRandomCustomReaction();
     const nextReaction: StoredReactionInfo = {
@@ -421,7 +421,7 @@ export function PostCard({
   };
 
   const executeDirectRepost = async () => {
-    if (mode === 'HINOTORI' || isReposting) return;
+    if (isReposting) return;
 
     setIsReposting(true);
     try {
@@ -546,129 +546,127 @@ export function PostCard({
             />
           </div>
 
-          {mode === 'PHANTOM' && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
-            >
-              <div className="flex items-center min-w-0">
-                <div className="w-20 flex items-center flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setComposerMode('reply');
-                    }}
-                    aria-label="返信"
-                    title="返信"
-                    className={`flex items-center justify-center h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0 ${
-                      hasReplyCount ? 'gap-1.5 px-2.5' : 'w-8'
-                    }`}
-                  >
-                    <MessageCircle size={14} strokeWidth={1.8} />
-                    {hasReplyCount && (
-                      <span className="text-xs font-bold leading-none">{replyCount}</span>
-                    )}
-                  </button>
-                </div>
-
-                <div className="w-20 flex items-center flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsRepostModalOpen(true);
-                    }}
-                    disabled={isReposting}
-                    aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
-                    title={hasReposted ? 'リポスト済' : 'リポスト'}
-                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                      hasRepostCount ? 'gap-1.5 px-2.5' : 'w-8'
-                    } ${
-                      hasReposted
-                        ? 'border-green-500 text-green-500 bg-green-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
-                    }`}
-                  >
-                    <Repeat2 size={14} strokeWidth={1.8} />
-                    {hasRepostCount && (
-                      <span className="text-xs font-bold leading-none">{repostCount}</span>
-                    )}
-                  </button>
-                </div>
-
-                <div className="w-20 flex items-center flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleReactionClick}
-                    disabled={isReacting}
-                    aria-label="リアクション"
-                    title="リアクション"
-                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                      hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
-                    } ${
-                      myReaction
-                        ? 'border-red-500 text-red-500 bg-red-500/10'
-                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
-                    }`}
-                  >
-                    {myReaction ? (
-                      myReaction.url || myReaction.localFallbackUrl ? (
-                        <img
-                          src={myReaction.url || myReaction.localFallbackUrl}
-                          alt={myReaction.content}
-                          className="w-4 h-4 object-contain"
-                          onError={(e) => {
-                            if (
-                              myReaction.localFallbackUrl &&
-                              e.currentTarget.src !==
-                                window.location.origin + myReaction.localFallbackUrl
-                            ) {
-                              e.currentTarget.src = myReaction.localFallbackUrl;
-                            }
-                          }}
-                        />
-                      ) : (
-                        <span className="leading-none">{myReaction.content}</span>
-                      )
-                    ) : (
-                      <Star size={14} strokeWidth={1.8} />
-                    )}
-                    {finalDisplayCount > 0 && (
-                      <span className="text-xs font-bold leading-none">{finalDisplayCount}</span>
-                    )}
-                  </button>
-                </div>
-
-                <div className="w-20 flex items-center flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleOpenZapModal}
-                    aria-label="Zap"
-                    title={profile?.lud16 ? `Zap (${profile.lud16})` : 'Zap'}
-                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                      zappedSatsTotal > 0
-                        ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
-                        : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
-                    }`}
-                  >
-                    <Zap size={14} strokeWidth={1.9} />
-                    {zappedSatsTotal > 0 && (
-                      <span className="text-[11px] font-mono font-bold leading-none">
-                        {formatZapAmount(zappedSatsTotal)}
-                      </span>
-                    )}
-                  </button>
-                </div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
+          >
+            <div className="flex items-center min-w-0">
+              <div className="w-20 flex items-center flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setComposerMode('reply');
+                  }}
+                  aria-label="返信"
+                  title="返信"
+                  className={`flex items-center justify-center h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0 ${
+                    hasReplyCount ? 'gap-1.5 px-2.5' : 'w-8'
+                  }`}
+                >
+                  <MessageCircle size={14} strokeWidth={1.8} />
+                  {hasReplyCount && (
+                    <span className="text-xs font-bold leading-none">{replyCount}</span>
+                  )}
+                </button>
               </div>
 
-              {clientName && (
-                <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
-                  via <span className="font-semibold">{clientName}</span>
-                </span>
-              )}
+              <div className="w-20 flex items-center flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsRepostModalOpen(true);
+                  }}
+                  disabled={isReposting}
+                  aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+                  title={hasReposted ? 'リポスト済' : 'リポスト'}
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                    hasRepostCount ? 'gap-1.5 px-2.5' : 'w-8'
+                  } ${
+                    hasReposted
+                      ? 'border-green-500 text-green-500 bg-green-500/10'
+                      : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                  }`}
+                >
+                  <Repeat2 size={14} strokeWidth={1.8} />
+                  {hasRepostCount && (
+                    <span className="text-xs font-bold leading-none">{repostCount}</span>
+                  )}
+                </button>
+              </div>
+
+              <div className="w-20 flex items-center flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={handleReactionClick}
+                  disabled={isReacting}
+                  aria-label="リアクション"
+                  title="リアクション"
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                    hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
+                  } ${
+                    myReaction
+                      ? 'border-red-500 text-red-500 bg-red-500/10'
+                      : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                  }`}
+                >
+                  {myReaction ? (
+                    myReaction.url || myReaction.localFallbackUrl ? (
+                      <img
+                        src={myReaction.url || myReaction.localFallbackUrl}
+                        alt={myReaction.content}
+                        className="w-4 h-4 object-contain"
+                        onError={(e) => {
+                          if (
+                            myReaction.localFallbackUrl &&
+                            e.currentTarget.src !==
+                              window.location.origin + myReaction.localFallbackUrl
+                          ) {
+                            e.currentTarget.src = myReaction.localFallbackUrl;
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="leading-none">{myReaction.content}</span>
+                    )
+                  ) : (
+                    <Star size={14} strokeWidth={1.8} />
+                  )}
+                  {finalDisplayCount > 0 && (
+                    <span className="text-xs font-bold leading-none">{finalDisplayCount}</span>
+                  )}
+                </button>
+              </div>
+
+              <div className="w-20 flex items-center flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={handleOpenZapModal}
+                  aria-label="Zap"
+                  title={profile?.lud16 ? `Zap (${profile.lud16})` : 'Zap'}
+                  className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                    zappedSatsTotal > 0
+                      ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
+                      : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                  }`}
+                >
+                  <Zap size={14} strokeWidth={1.9} />
+                  {zappedSatsTotal > 0 && (
+                    <span className="text-[11px] font-mono font-bold leading-none">
+                      {formatZapAmount(zappedSatsTotal)}
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
-          )}
+
+            {clientName && (
+              <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
+                via <span className="font-semibold">{clientName}</span>
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
