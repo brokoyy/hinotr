@@ -369,7 +369,7 @@ export function PostCard({
     e.stopPropagation();
     if (isReacting) return;
 
-    const picked = pickRandomCustomReaction();
+    const picked = pickRandomCustomReaction(mode);
     const nextReaction: StoredReactionInfo = {
       shortcode: picked.shortcode,
       content: picked.content,
