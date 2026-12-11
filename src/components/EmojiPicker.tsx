@@ -2,8 +2,8 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import compactEmojis from 'emojibase-data/en/compact.json';
 import type { Theme } from '../types/nostr';
 import {
-  ALL_CUSTOM_REACTION_EMOJIS,
   findCustomReactionByContent,
+  findCustomReactionByShortcode,
 } from '../lib/customReactions';
 
 interface EmojiPickerProps {
@@ -28,6 +28,27 @@ interface Category {
 }
 
 const PHANTOM_TAB_ICON_SRC = '/phantom.png';
+
+const CUSTOM_EMOJI_DISPLAY_ORDER: string[] = [
+  'GDred',
+  'GDorange',
+  'GDyellow',
+  'GDgreen',
+  'GDlightblue',
+  'GDblue',
+  'GDviolet',
+  'RRred',
+  'RRorange',
+  'RRyellow',
+  'RRgreen',
+  'RRlightblue',
+  'RRblue',
+  'RRviolet',
+  'brotherhood',
+  "we'llbealright",
+  'TyphoonNo15',
+  'GDrainbow',
+];
 
 // emojibase 公式グループ番号に合わせたマッピング:
 // 0: Smileys & Emotion, 1: People & Body, 3: Animals & Nature,
@@ -73,10 +94,12 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
   const isDark = theme === 'dark';
   const storageKey = `${STORAGE_KEY_PREFIX}${pubkey || 'default'}`;
 
-  const customEmojiContents = useMemo(
-    () => ALL_CUSTOM_REACTION_EMOJIS.map((c) => c.content),
-    []
-  );
+  const customEmojiContents = useMemo(() => {
+    return CUSTOM_EMOJI_DISPLAY_ORDER.map((shortcode) => {
+      const def = findCustomReactionByShortcode(shortcode);
+      return def ? def.content : `:${shortcode}:`;
+    });
+  }, []);
 
   const groupedEmojisByIndex = useMemo(() => {
     const items = compactEmojis as CompactEmojiItem[];
