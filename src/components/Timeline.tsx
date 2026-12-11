@@ -78,18 +78,18 @@ export function Timeline({
   mode,
   auth,
 }: TimelineProps) {
-  const [isScrolledToTop, setIsScrolledToTop] = useState(true);
+  const [scrolledToTop, setScrolledToTop] = useState(true);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
-  const onAtTopChangeRef = useRef(onAtTopChange);
-  onAtTopChangeRef.current = onAtTopChange;
+  const atTopCallbackRef = useRef(onAtTopChange);
+  atTopCallbackRef.current = onAtTopChange;
 
-  const postRefs = useRef>(new Map());
+  const postRefs = useRef(new Map<string, HTMLDivElement>());
 
   const updateScrollPosition = useCallback(() => {
     const atTop = getPageScrollTop() <= TOP_THRESHOLD;
-    setIsScrolledToTop((prev) => {
+    setScrolledToTop((prev) => {
       if (prev !== atTop) {
-        onAtTopChangeRef.current?.(atTop);
+        atTopCallbackRef.current?.(atTop);
       }
       return atTop;
     });
@@ -159,7 +159,7 @@ export function Timeline({
 
   return (
     <div className="flex-1 relative">
-      {!isScrolledToTop && pendingPosts.length > 0 && (
+      {!scrolledToTop && pendingPosts.length > 0 && (
         <div className="fixed top-20 left-0 right-0 z-30 flex justify-center pointer-events-none px-4">
           <button
             type="button"
@@ -222,9 +222,9 @@ export function Timeline({
         )}
       </div>
 
-      {(!isScrolledToTop || (mode === 'PHANTOM' && Boolean(auth?.pubkey) && onOpenComposer)) && (
+      {(!scrolledToTop || (mode === 'PHANTOM' && Boolean(auth?.pubkey) && onOpenComposer)) && (
         <div className="fixed bottom-6 right-6 lg:right-auto lg:left-[calc(50%+20rem)] lg:bottom-6 z-40 flex flex-col items-center gap-3">
-          {!isScrolledToTop && (
+          {!scrolledToTop && (
             <button
               type="button"
               onClick={handleScrollToTop}
