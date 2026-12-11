@@ -431,6 +431,9 @@ export default function App() {
           onClose={() => setSelectedThreadPost(null)}
           onSelectHashtag={(tag) => setSelectedHashtag(tag)}
           onOpenThread={(targetPost) => setSelectedThreadPost(targetPost as PostCardPost)}
+          onSelectUser={(targetPubkey, targetProfile) =>
+            setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile as any })
+          }
           mode={mode}
           theme={theme}
           auth={auth}
