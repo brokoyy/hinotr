@@ -35,7 +35,7 @@ const RAW_HINOTORI_EMOJIS: Array<{ shortcode: string; url: string }> = [
   { shortcode: 'RRblue', url: 'https://image.nostr.build/7a82c03ecaf8b2dfe2732d42d1e2aada5995a7996892bcc93d7327002917fb22.png' },
   { shortcode: 'RRviolet', url: 'https://image.nostr.build/addedd9daa82252c1fe2b37eed30eee47dea273c6f06c060b4d00d80f551cf9d.png' },
   { shortcode: "we'llbealright", url: 'https://image.nostr.build/c537ac68e93cf6c33f7b078a2f6099c72724d87759d721f6d6068a97de9079d0.png' },
-  { shortcode: 'illumination', url: 'https://image.nostr.build/156bb9f71bf73f6983657a2b5a44f3079a6ccd76d4507cfcb8712058abeb6fbf.png' },
+  { shortcode: 'TyphoonNo15', url: 'https://image.nostr.build/f77874220c584dfe2ad968e0e0b03287b664557b11f8da30a0c585b14a0be71a.png' },
 ];
 
 function mapToCustomReactions(
