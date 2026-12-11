@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
-import { ArrowLeft, KeyRound, UserPlus, X, Copy, Check } from 'lucide-react';
+import { generateSecretKey, getPublicKey } from 'nostr-tools';
+import { ArrowLeft, KeyRound, UserPlus, X } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import {
   pool,
@@ -47,9 +47,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
   const [generatedKeys, setGeneratedKeys] = useState<{
     privkeyHex: string;
     pubkey: string;
-    nsec: string;
   } | null>(null);
-  const [copiedNsec, setCopiedNsec] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -61,7 +59,6 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
     setStep('intro');
     setUsername('');
     setGeneratedKeys(null);
-    setCopiedNsec(false);
     setIsCreating(false);
     setErrorMsg(null);
     onClose();
@@ -72,18 +69,8 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
     const skBytes = generateSecretKey();
     const privkeyHex = bytesToHex(skBytes);
     const pubkey = getPublicKey(skBytes);
-    const nsec = nip19.nsecEncode(skBytes);
-    setGeneratedKeys({ privkeyHex, pubkey, nsec });
+    setGeneratedKeys({ privkeyHex, pubkey });
     setStep('profile');
-  };
-
-  const handleCopyNsec = async () => {
-    if (!generatedKeys?.nsec) return;
-    try {
-      await navigator.clipboard.writeText(generatedKeys.nsec);
-      setCopiedNsec(true);
-      setTimeout(() => setCopiedNsec(false), 1800);
-    } catch {}
   };
 
   const handleCreateAccount = async (e: React.FormEvent) => {
@@ -172,7 +159,9 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
             ) : (
               <span
                 className={`w-7 h-7 rounded-lg flex items-center justify-center text-sm font-bold ${
-                  isDark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-700'
+                  isDark
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-emerald-100 text-emerald-700'
                 }`}
               >
                 N
@@ -193,7 +182,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
           </button>
         </div>
 
-        {/* ステップ1：新規登録（添付2枚目風） */}
+        {/* ステップ1：新規登録 */}
         {step === 'intro' && (
           <div className="py-3 text-center space-y-6">
             <div className="space-y-2.5">
@@ -218,7 +207,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
           </div>
         )}
 
-        {/* ステップ2：Nostr のアカウントを作成（添付3枚目風） */}
+        {/* ステップ2：Nostr のアカウントを作成 */}
         {step === 'profile' && (
           <form onSubmit={handleCreateAccount} className="py-2 space-y-5">
             <div className="text-center space-y-2">
@@ -232,49 +221,22 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
               </p>
             </div>
 
-            <div className="space-y-3">
-              <div className="relative">
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => {
-                    setUsername(e.target.value);
-                    if (errorMsg) setErrorMsg(null);
-                  }}
-                  placeholder="ユーザー名を入力"
-                  autoFocus
-                  className={`w-full px-4 py-3 rounded-xl border text-sm focus:outline-none transition ${
-                    isDark
-                      ? 'bg-zinc-950/70 border-zinc-700 focus:border-emerald-400 text-white placeholder:text-zinc-500'
-                      : 'bg-gray-50 border-gray-300 focus:border-emerald-500 text-gray-900 placeholder:text-gray-400'
-                  }`}
-                />
-              </div>
-
-              {generatedKeys && (
-                <div
-                  className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-                    isDark
-                      ? 'bg-zinc-950/60 border-white/10 text-zinc-300'
-                      : 'bg-gray-50 border-gray-200 text-gray-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold opacity-80">秘密鍵（nsec）</span>
-                    <button
-                      type="button"
-                      onClick={handleCopyNsec}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400 hover:underline cursor-pointer"
-                    >
-                      {copiedNsec ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedNsec ? 'コピーしました' : 'コピー'}</span>
-                    </button>
-                  </div>
-                  <div className="font-mono break-all text-[11px] opacity-80">
-                    {generatedKeys.nsec}
-                  </div>
-                </div>
-              )}
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="ユーザー名を入力"
+                autoFocus
+                className={`w-full px-4 py-3 rounded-xl border text-sm focus:outline-none transition ${
+                  isDark
+                    ? 'bg-zinc-950/70 border-zinc-700 focus:border-emerald-400 text-white placeholder:text-zinc-500'
+                    : 'bg-gray-50 border-gray-300 focus:border-emerald-500 text-gray-900 placeholder:text-gray-400'
+                }`}
+              />
 
               {errorMsg && (
                 <p className="text-xs text-rose-400 font-medium">{errorMsg}</p>
