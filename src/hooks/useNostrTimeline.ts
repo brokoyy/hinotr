@@ -51,7 +51,6 @@ function clampHinotoriDateString(dateStr?: string): string {
 
 export function getDefaultHinotoriDateString(): string {
   const d = new Date();
-  d.setFullYear(d.getFullYear() - 1);
   const yyyy = String(d.getFullYear());
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
@@ -78,7 +77,7 @@ function getHinotoriTargetTimestamp(hinotoriDate?: string): number {
   if (!Number.isNaN(target.getTime())) {
     return Math.floor(target.getTime() / 1000);
   }
-  return Math.floor(now.getTime() / 1000) - 365 * 86400;
+  return Math.floor(now.getTime() / 1000);
 }
 
 async function queryWithTimeout<T>(
@@ -266,7 +265,8 @@ export function useNostrTimeline(
   pubkey: string | null,
   mode: AppMode,
   isAtTop: boolean = true,
-  hinotoriDate?: string
+  hinotoriDate?: string,
+  hinotoriFocusTimestamp?: number | null
 ) {
   const [phantomPosts, setPhantomPosts] = useState<ExtendedTimelinePost[]>(() => {
     try {
@@ -492,10 +492,13 @@ export function useNostrTimeline(
             return merged;
           });
         } else {
-          const targetTimestamp = getHinotoriTargetTimestamp(hinotoriDate);
+          const baseTargetTimestamp =
+            hinotoriFocusTimestamp ?? getHinotoriTargetTimestamp(hinotoriDate);
           const sixHoursSeconds = 6 * 3600;
-          const sinceTime = targetTimestamp - sixHoursSeconds;
-          const untilTime = targetTimestamp;
+          const sinceTime = baseTargetTimestamp - sixHoursSeconds;
+          const untilTime = hinotoriFocusTimestamp
+            ? Math.max(baseTargetTimestamp + 30 * 60, now)
+            : baseTargetTimestamp;
 
           const rawEvents = await queryPostsByAuthorsChunked(
             userRelays,
@@ -658,7 +661,7 @@ export function useNostrTimeline(
       if (intervalId) clearInterval(intervalId);
       pool.close(activeRelays);
     };
-  }, [pubkey, mode, hinotoriDate]);
+  }, [pubkey, mode, hinotoriDate, hinotoriFocusTimestamp]);
 
   const posts = mode === 'PHANTOM' ? phantomPosts : hinotoriPosts;
 
