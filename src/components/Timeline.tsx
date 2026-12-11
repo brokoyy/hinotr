@@ -84,6 +84,7 @@ export function Timeline({
   atTopCallbackRef.current = onAtTopChange;
 
   const postRefs = useRef(new Map<string, HTMLDivElement>());
+  const rafScrollRef = useRef<number | null>(null);
 
   const updateScrollPosition = useCallback(() => {
     const atTop = getPageScrollTop() <= TOP_THRESHOLD;
@@ -95,17 +96,29 @@ export function Timeline({
     });
   }, []);
 
+  const scheduleScrollCheck = useCallback(() => {
+    if (rafScrollRef.current !== null) return;
+    rafScrollRef.current = requestAnimationFrame(() => {
+      rafScrollRef.current = null;
+      updateScrollPosition();
+    });
+  }, [updateScrollPosition]);
+
   useEffect(() => {
     updateScrollPosition();
 
-    window.addEventListener('scroll', updateScrollPosition, { passive: true });
-    document.addEventListener('scroll', updateScrollPosition, { passive: true, capture: true });
+    window.addEventListener('scroll', scheduleScrollCheck, { passive: true });
+    document.addEventListener('scroll', scheduleScrollCheck, { passive: true, capture: true });
 
     return () => {
-      window.removeEventListener('scroll', updateScrollPosition);
-      document.removeEventListener('scroll', updateScrollPosition, { capture: true });
+      window.removeEventListener('scroll', scheduleScrollCheck);
+      document.removeEventListener('scroll', scheduleScrollCheck, { capture: true });
+      if (rafScrollRef.current !== null) {
+        cancelAnimationFrame(rafScrollRef.current);
+        rafScrollRef.current = null;
+      }
     };
-  }, [updateScrollPosition, mode]);
+  }, [updateScrollPosition, scheduleScrollCheck, mode]);
 
   useEffect(() => {
     if (mode !== 'PHANTOM') return;
@@ -179,6 +192,7 @@ export function Timeline({
           const itemKey = (post as any).timelineKey || post.id;
           const opacity =
             mode === 'PHANTOM' ? getPhantomPostOpacity(post, nowSec) : 1;
+          const isFading = opacity < 1;
 
           return (
             <div
@@ -190,8 +204,11 @@ export function Timeline({
                   postRefs.current.delete(itemKey);
                 }
               }}
-              style={opacity < 1 ? { opacity } : undefined}
-              className="transition-opacity duration-1000"
+              style={{
+                ...(isFading ? { opacity } : {}),
+                contain: 'layout style',
+              }}
+              className={isFading ? 'transition-opacity duration-1000' : undefined}
             >
               <PostCard
                 post={post as PostCardPost}
