@@ -196,7 +196,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                 <br />
                 ここで秘密鍵(ログインキー)を作成します。
                 <br />
-                ログインキーはログアウト時にコピーできるので保管しておきましょう。
+                秘密鍵はログアウト時にコピー・保管しておきましょう。
               </p>
             </div>
 
