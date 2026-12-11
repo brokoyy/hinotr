@@ -20,6 +20,7 @@ interface HeaderProps {
   onPostToForm?: (text: string) => void;
   hinotoriDate?: string;
   onChangeHinotoriDate?: (dateStr: string) => void;
+  onScrollToTop?: () => void;
 }
 
 const MIN_HINOTORI_DATE = '2020-01-01';
@@ -61,6 +62,7 @@ export const Header: React.FC<HeaderProps> = ({
   onPostToForm,
   hinotoriDate,
   onChangeHinotoriDate,
+  onScrollToTop,
 }) => {
   const isDark = theme === 'dark';
 
@@ -90,6 +92,21 @@ export const Header: React.FC<HeaderProps> = ({
     if (!onPostToForm) return;
     onPostToForm(buildSinglePostDraft(item));
     setIsModalOpen(false);
+  };
+
+  const scrollToTop = () => {
+    if (onScrollToTop) {
+      onScrollToTop();
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleModeButtonClick = (targetMode: AppMode) => {
+    if (mode !== targetMode) {
+      setMode(targetMode);
+    }
+    scrollToTop();
   };
 
   const todayIso = getTodayIsoDate();
@@ -144,7 +161,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <button
-              onClick={() => setMode('PHANTOM')}
+              onClick={() => handleModeButtonClick('PHANTOM')}
               className={`px-3 py-1.5 rounded-lg transition-all ${
                 mode === 'PHANTOM'
                   ? isDark
@@ -158,7 +175,7 @@ export const Header: React.FC<HeaderProps> = ({
               PHANTOM
             </button>
             <button
-              onClick={() => setMode('HINOTORI')}
+              onClick={() => handleModeButtonClick('HINOTORI')}
               className={`px-3 py-1.5 rounded-lg transition-all ${
                 mode === 'HINOTORI'
                   ? isDark
