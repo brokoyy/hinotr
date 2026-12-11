@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { PostCard, type PostCardPost } from './PostCard';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
@@ -228,9 +229,10 @@ export function Timeline({
             <button
               type="button"
               onClick={onLoadMoreFromPhantom}
-              className="px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 text-orange-500 border border-orange-500/30 transition active:scale-95 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 text-orange-500 border border-orange-500/30 transition active:scale-95 cursor-pointer"
             >
-              もっと読み込む
+              <ChevronDown size={14} strokeWidth={2.2} />
+              <span>もっと読み込む</span>
             </button>
           </div>
         )}
