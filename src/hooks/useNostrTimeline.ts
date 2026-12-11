@@ -370,6 +370,49 @@ export function useNostrTimeline(
     const initialCachedFollows = loadCachedFollows();
     allowedAuthorsRef.current = new Set([pubkey, ...initialCachedFollows]);
 
+    const fetchHinotoriData = async (
+      targetRelays: string[],
+      targetAuthors: string[],
+      nowSec: number,
+      targetDateStr?: string,
+      focusTs?: number | null
+    ) => {
+      const baseTargetTimestamp =
+        focusTs ?? getHinotoriTargetTimestamp(targetDateStr ?? getDefaultHinotoriDateString());
+      const sixHoursSeconds = 6 * 3600;
+      const sinceTime = baseTargetTimestamp - sixHoursSeconds;
+      const untilTime = focusTs
+        ? Math.max(baseTargetTimestamp + 30 * 60, nowSec)
+        : baseTargetTimestamp;
+
+      const rawEvents = await queryPostsByAuthorsChunked(
+        targetRelays,
+        targetAuthors,
+        {
+          kinds: [1, 6],
+          since: sinceTime,
+          until: untilTime,
+          limit: 100,
+        }
+      );
+
+      if (!isMounted) return;
+
+      const formatted = await resolveTimelineEvents(
+        targetRelays,
+        rawEvents,
+        allowedAuthorsRef.current,
+        (ts) => ts >= sinceTime && ts <= untilTime
+      );
+
+      if (!isMounted) return;
+
+      setHinotoriPosts(formatted);
+      try {
+        localStorage.setItem(STORAGE_KEY_POSTS_HINOTORI, JSON.stringify(formatted));
+      } catch {}
+    };
+
     const fetchTimelineOnce = async (isTabReturn: boolean = false) => {
       if (!isMounted) return;
       if (isTabReturn && Date.now() - lastFetchAtRef.current < TAB_RETURN_COOLDOWN_MS) {
@@ -491,41 +534,23 @@ export function useNostrTimeline(
             } catch {}
             return merged;
           });
-        } else {
-          const baseTargetTimestamp =
-            hinotoriFocusTimestamp ?? getHinotoriTargetTimestamp(hinotoriDate);
-          const sixHoursSeconds = 6 * 3600;
-          const sinceTime = baseTargetTimestamp - sixHoursSeconds;
-          const untilTime = hinotoriFocusTimestamp
-            ? Math.max(baseTargetTimestamp + 30 * 60, now)
-            : baseTargetTimestamp;
 
-          const rawEvents = await queryPostsByAuthorsChunked(
+          // PHANTOM表示中も裏側でHINOTORI（今日・現在基準）のタイムラインを先読み取得
+          void fetchHinotoriData(
             userRelays,
             targetAuthors,
-            {
-              kinds: [1, 6],
-              since: sinceTime,
-              until: untilTime,
-              limit: 100,
-            }
+            now,
+            getDefaultHinotoriDateString(),
+            null
           );
-
-          if (!isMounted) return;
-
-          const formatted = await resolveTimelineEvents(
+        } else {
+          await fetchHinotoriData(
             userRelays,
-            rawEvents,
-            allowedAuthorsRef.current,
-            (ts) => ts >= sinceTime && ts <= untilTime
+            targetAuthors,
+            now,
+            hinotoriDate,
+            hinotoriFocusTimestamp
           );
-
-          if (!isMounted) return;
-
-          setHinotoriPosts(formatted);
-          try {
-            localStorage.setItem(STORAGE_KEY_POSTS_HINOTORI, JSON.stringify(formatted));
-          } catch {}
         }
       } catch (err) {
         console.error('タイムライン取得エラー:', err);
