@@ -22,6 +22,9 @@ interface TimelineProps {
   onSelectHashtag?: (tag: string) => void;
   onSelectUser?: (pubkey: string, profile?: UserProfileSummary | null) => void;
   onOpenComposer?: () => void;
+  onLoadMoreFromPhantom?: () => void;
+  hinotoriFocusTimestamp?: number | null;
+  onHinotoriFocusApplied?: () => void;
   mode: AppMode;
   auth?: StoredAuth | null;
 }
@@ -38,13 +41,16 @@ function getPageScrollTop(): number {
   );
 }
 
-function getPhantomPostOpacity(post: TimelinePost, nowSec: number): number {
+function getPostTimestamp(post: TimelinePost): number {
   const extended = post as TimelinePost & {
     repostedBy?: { created_at: number };
     sortTimestamp?: number;
   };
-  const baseTimestamp =
-    extended.repostedBy?.created_at ?? extended.sortTimestamp ?? post.created_at;
+  return extended.repostedBy?.created_at ?? extended.sortTimestamp ?? post.created_at;
+}
+
+function getPhantomPostOpacity(post: TimelinePost, nowSec: number): number {
+  const baseTimestamp = getPostTimestamp(post);
   const elapsed = Math.max(0, nowSec - baseTimestamp);
 
   if (elapsed < PHANTOM_FADE_START_SECONDS) {
@@ -66,6 +72,9 @@ export function Timeline({
   onSelectHashtag,
   onSelectUser,
   onOpenComposer,
+  onLoadMoreFromPhantom,
+  hinotoriFocusTimestamp,
+  onHinotoriFocusApplied,
   mode,
   auth,
 }: TimelineProps) {
@@ -73,6 +82,8 @@ export function Timeline({
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const onAtTopChangeRef = useRef(onAtTopChange);
   onAtTopChangeRef.current = onAtTopChange;
+
+  const postRefs = useRef>(new Map());
 
   const updateScrollPosition = useCallback(() => {
     const atTop = getPageScrollTop() <= TOP_THRESHOLD;
@@ -107,6 +118,36 @@ export function Timeline({
     return () => clearInterval(timer);
   }, [mode]);
 
+  // HINOTORI遷移時：30分前（hinotoriFocusTimestamp）付近の投稿へ初期スクロール
+  useEffect(() => {
+    if (mode !== 'HINOTORI' || !hinotoriFocusTimestamp || posts.length === 0) return;
+
+    let targetKey: string | null = null;
+    let minDiff = Infinity;
+
+    for (const post of posts) {
+      const ts = getPostTimestamp(post);
+      const diff = Math.abs(ts - hinotoriFocusTimestamp);
+      if (diff < minDiff) {
+        minDiff = diff;
+        targetKey = (post as any).timelineKey || post.id;
+      }
+    }
+
+    if (!targetKey) return;
+    const el = postRefs.current.get(targetKey);
+    if (!el) return;
+
+    const rafId = requestAnimationFrame(() => {
+      const headerHeight = document.querySelector('header')?.getBoundingClientRect().height ?? 88;
+      const top = el.getBoundingClientRect().top + getPageScrollTop() - headerHeight - 8;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+      onHinotoriFocusApplied?.();
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [mode, hinotoriFocusTimestamp, posts, onHinotoriFocusApplied]);
+
   const handleBannerClick = () => {
     onLoadNew();
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -135,12 +176,20 @@ export function Timeline({
 
       <div>
         {posts.map((post) => {
+          const itemKey = (post as any).timelineKey || post.id;
           const opacity =
             mode === 'PHANTOM' ? getPhantomPostOpacity(post, nowSec) : 1;
 
           return (
             <div
-              key={(post as any).timelineKey || post.id}
+              key={itemKey}
+              ref={(node) => {
+                if (node) {
+                  postRefs.current.set(itemKey, node);
+                } else {
+                  postRefs.current.delete(itemKey);
+                }
+              }}
               style={opacity < 1 ? { opacity } : undefined}
               className="transition-opacity duration-1000"
             >
@@ -155,6 +204,22 @@ export function Timeline({
             </div>
           );
         })}
+
+        {/* PHANTOMモード最下部：HINOTORIモード（今日の30分前）へ引き継ぐ導線 */}
+        {mode === 'PHANTOM' && onLoadMoreFromPhantom && (
+          <div className="py-6 px-4 border-t border-gray-200/60 dark:border-white/10 flex flex-col items-center justify-center gap-2">
+            <p className="text-xs opacity-60">
+              PHANTOMでは直近30分までの投稿を表示しています
+            </p>
+            <button
+              type="button"
+              onClick={onLoadMoreFromPhantom}
+              className="px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 text-orange-500 border border-orange-500/30 transition active:scale-95 cursor-pointer"
+            >
+              もっと読み込む
+            </button>
+          </div>
+        )}
       </div>
 
       {(!isAtTop || (mode === 'PHANTOM' && Boolean(auth?.pubkey) && onOpenComposer)) && (
