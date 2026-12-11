@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, memo } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
 import {
@@ -60,6 +60,16 @@ interface PostCardProps {
   auth?: StoredAuth | null;
 }
 
+interface CachedCounts {
+  replyCount: number;
+  repostCount: number;
+  reactions: NostrEvent[];
+}
+
+const profileCache = new Map<string, Profile>();
+const countsCache = new Map<string, CachedCounts>();
+const parentAuthorCache = new Map<string, string | null>();
+
 const ANY_NOSTR_BEACON_REGEX =
   /(?:nostr:)?(?:nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/i;
 
@@ -76,6 +86,12 @@ function getPublishTargetRelays(): string[] {
   const writeRelays = getWriteRelays();
   return Array.from(
     new Set([...writeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
+
+function getReadTargetRelays(): string[] {
+  return Array.from(
+    new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
   );
 }
 
@@ -115,7 +131,37 @@ function hasQuoteReference(post: TimelinePost): boolean {
   return ANY_NOSTR_BEACON_REGEX.test(post.content || '');
 }
 
-export function PostCard({
+async function fetchProfileCached(pubkey: string, relays: string[]): Promise<Profile | null> {
+  if (!pubkey) return null;
+  const cached = profileCache.get(pubkey);
+  if (cached) return cached;
+
+  try {
+    const events = await pool.querySync(relays, {
+      kinds: [0],
+      authors: [pubkey],
+      limit: 1,
+    } as any);
+    if (events.length > 0) {
+      const parsed = JSON.parse(events[0].content);
+      const prof: Profile = {
+        name: parsed.name,
+        display_name: parsed.display_name,
+        picture: parsed.picture,
+        about: parsed.about,
+        banner: parsed.banner,
+        nip05: parsed.nip05,
+        website: parsed.website,
+        lud16: parsed.lud16,
+      };
+      profileCache.set(pubkey, prof);
+      return prof;
+    }
+  } catch {}
+  return null;
+}
+
+function PostCardInner({
   post,
   onOpenThread,
   onSelectHashtag,
@@ -123,15 +169,21 @@ export function PostCard({
   mode,
   auth,
 }: PostCardProps) {
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [reposterProfile, setReposterProfile] = useState<Profile | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(() => profileCache.get(post.pubkey) ?? null);
+  const [reposterProfile, setReposterProfile] = useState<Profile | null>(() =>
+    post.repostedBy?.pubkey ? profileCache.get(post.repostedBy.pubkey) ?? null : null
+  );
   const [replyTargetProfile, setReplyTargetProfile] = useState<Profile | null>(null);
   const [replyTargetPubkey, setReplyTargetPubkey] = useState<string | null>(null);
-  const [replyCount, setReplyCount] = useState<number>(0);
-  const [repostCount, setRepostCount] = useState<number>(0);
+
+  const cachedCounts = countsCache.get(post.id);
+  const [replyCount, setReplyCount] = useState<number>(cachedCounts?.replyCount ?? 0);
+  const [repostCount, setRepostCount] = useState<number>(cachedCounts?.repostCount ?? 0);
 
   const fetchedReactions: NostrEvent[] = (post as any).reactions || [];
-  const [fetchedExtraReactions, setFetchedExtraReactions] = useState<NostrEvent[]>([]);
+  const [fetchedExtraReactions, setFetchedExtraReactions] = useState<NostrEvent[]>(
+    () => cachedCounts?.reactions ?? fetchedReactions
+  );
   const [myReaction, setMyReaction] = useState<StoredReactionInfo | null>(() => {
     try {
       return parseStoredReaction(localStorage.getItem(`hinotr_reaction_${post.id}`));
@@ -178,99 +230,56 @@ export function PostCard({
 
   useEffect(() => {
     let isMounted = true;
-    const relays = Array.from(
-      new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
-    );
+    const relays = getReadTargetRelays();
 
     setReplyTargetProfile(null);
     setReplyTargetPubkey(null);
 
-    const fetchAuthorProfile = async () => {
-      try {
-        const events = await pool.querySync(relays, {
-          kinds: [0],
-          authors: [post.pubkey],
-          limit: 1,
-        } as any);
-        if (isMounted && events.length > 0) {
-          try {
-            const parsed = JSON.parse(events[0].content);
-            setProfile({
-              name: parsed.name,
-              display_name: parsed.display_name,
-              picture: parsed.picture,
-              about: parsed.about,
-              banner: parsed.banner,
-              nip05: parsed.nip05,
-              website: parsed.website,
-              lud16: parsed.lud16,
-            });
-          } catch {}
+    const runHydration = async () => {
+      const authorProf = await fetchProfileCached(post.pubkey, relays);
+      if (isMounted && authorProf) {
+        setProfile(authorProf);
+      }
+
+      if (post.repostedBy?.pubkey) {
+        const repProf = await fetchProfileCached(post.repostedBy.pubkey, relays);
+        if (isMounted && repProf) {
+          setReposterProfile(repProf);
         }
-      } catch {}
-    };
+      }
 
-    const fetchReposterProfile = async () => {
-      if (!post.repostedBy?.pubkey) return;
-      try {
-        const events = await pool.querySync(relays, {
-          kinds: [0],
-          authors: [post.repostedBy.pubkey],
-          limit: 1,
-        } as any);
-        if (isMounted && events.length > 0) {
-          try {
-            const parsed = JSON.parse(events[0].content);
-            setReposterProfile({
-              name: parsed.name,
-              display_name: parsed.display_name,
-              picture: parsed.picture,
-            });
-          } catch {}
-        }
-      } catch {}
-    };
+      if (!hasQuoteReference(post)) {
+        const targetEventId = getReplyTargetEventId(post.tags);
+        let targetPk = getReplyTargetPubkey(post.tags) || null;
 
-    const fetchReplyInfo = async () => {
-      if (hasQuoteReference(post)) return;
-
-      const targetEventId = getReplyTargetEventId(post.tags);
-      let targetPk = getReplyTargetPubkey(post.tags) || null;
-
-      try {
         if (targetEventId) {
-          const parentEvents = await pool.querySync(relays, {
-            ids: [targetEventId],
-            limit: 1,
-          } as any);
-          if (isMounted && parentEvents.length > 0) {
-            targetPk = parentEvents[0].pubkey;
+          if (parentAuthorCache.has(targetEventId)) {
+            targetPk = parentAuthorCache.get(targetEventId) ?? targetPk;
+          } else {
+            try {
+              const parentEvents = await pool.querySync(relays, {
+                ids: [targetEventId],
+                limit: 1,
+              } as any);
+              if (parentEvents.length > 0) {
+                targetPk = parentEvents[0].pubkey;
+                parentAuthorCache.set(targetEventId, targetPk);
+              } else {
+                parentAuthorCache.set(targetEventId, null);
+              }
+            } catch {}
           }
         }
 
-        if (!isMounted || !targetPk) return;
-        setReplyTargetPubkey(targetPk);
-
-        const pEvents = await pool.querySync(relays, {
-          kinds: [0],
-          authors: [targetPk],
-          limit: 1,
-        } as any);
-
-        if (isMounted && pEvents.length > 0) {
-          try {
-            const parsed = JSON.parse(pEvents[0].content);
-            setReplyTargetProfile({
-              name: parsed.name,
-              display_name: parsed.display_name,
-              picture: parsed.picture,
-            });
-          } catch {}
+        if (isMounted && targetPk) {
+          setReplyTargetPubkey(targetPk);
+          const targetProf = await fetchProfileCached(targetPk, relays);
+          if (isMounted && targetProf) {
+            setReplyTargetProfile(targetProf);
+          }
         }
-      } catch {}
-    };
+      }
 
-    const fetchCounts = async () => {
       try {
         const [replies, reposts, kind7Reactions] = await Promise.all([
           pool.querySync(relays, {
@@ -292,14 +301,20 @@ export function PostCard({
 
         if (!isMounted) return;
 
-        setReplyCount(replies.length);
-        setRepostCount(reposts.length);
-
         const mergedMap = new Map<string, NostrEvent>();
         for (const r of [...fetchedReactions, ...kind7Reactions]) {
           if (r?.id) mergedMap.set(r.id, r);
         }
         const allRx = Array.from(mergedMap.values());
+
+        countsCache.set(post.id, {
+          replyCount: replies.length,
+          repostCount: reposts.length,
+          reactions: allRx,
+        });
+
+        setReplyCount(replies.length);
+        setRepostCount(reposts.length);
         setFetchedExtraReactions(allRx);
 
         if (activePubkey) {
@@ -321,15 +336,12 @@ export function PostCard({
       } catch {}
     };
 
-    fetchAuthorProfile();
-    fetchReposterProfile();
-    fetchReplyInfo();
-    fetchCounts();
+    runHydration();
 
     return () => {
       isMounted = false;
     };
-  }, [post, post.id, post.pubkey, post.tags, post.repostedBy?.pubkey, activePubkey]);
+  }, [post.id, post.pubkey, post.tags, post.repostedBy?.pubkey, activePubkey]);
 
   const formatPubkey = (hex: string) => {
     try {
@@ -403,7 +415,15 @@ export function PostCard({
       }
 
       await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
-      setFetchedExtraReactions((prev) => [...prev, signedEvent]);
+      setFetchedExtraReactions((prev) => {
+        const next = [...prev, signedEvent];
+        countsCache.set(post.id, {
+          replyCount,
+          repostCount,
+          reactions: next,
+        });
+        return next;
+      });
     } catch (err) {
       console.error('リアクション失敗:', err);
       setMyReaction(prevReaction);
@@ -444,7 +464,15 @@ export function PostCard({
 
       await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
       setHasReposted(true);
-      setRepostCount((prev) => prev + 1);
+      setRepostCount((prev) => {
+        const nextCount = prev + 1;
+        countsCache.set(post.id, {
+          replyCount,
+          repostCount: nextCount,
+          reactions: fetchedExtraReactions,
+        });
+        return nextCount;
+      });
     } catch (err) {
       console.error('リポスト失敗:', err);
       alert('リポストに失敗しました。ログイン状態を確認してください。');
@@ -505,8 +533,9 @@ export function PostCard({
           <img
             src={profile.picture}
             alt={displayName}
+            decoding="async"
             onClick={handleUserClick}
-            className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+            className="w-10 h-10 rounded-full object-cover bg-slate-700 flex-shrink-0 cursor-pointer hover:opacity-85 transition"
           />
         ) : (
           <div
@@ -616,6 +645,7 @@ export function PostCard({
                       <img
                         src={myReaction.url || myReaction.localFallbackUrl}
                         alt={myReaction.content}
+                        decoding="async"
                         className="w-4 h-4 object-contain"
                         onError={(e) => {
                           if (
@@ -702,13 +732,31 @@ export function PostCard({
         onClose={() => setComposerMode(null)}
         onPublished={({ composerMode: sentMode }) => {
           if (sentMode === 'reply') {
-            setReplyCount((prev) => prev + 1);
+            setReplyCount((prev) => {
+              const nextCount = prev + 1;
+              countsCache.set(post.id, {
+                replyCount: nextCount,
+                repostCount,
+                reactions: fetchedExtraReactions,
+              });
+              return nextCount;
+            });
           } else if (sentMode === 'quote') {
             setHasReposted(true);
-            setRepostCount((prev) => prev + 1);
+            setRepostCount((prev) => {
+              const nextCount = prev + 1;
+              countsCache.set(post.id, {
+                replyCount,
+                repostCount: nextCount,
+                reactions: fetchedExtraReactions,
+              });
+              return nextCount;
+            });
           }
         }}
       />
     </article>
   );
 }
+
+export const PostCard = memo(PostCardInner);
