@@ -28,6 +28,7 @@ const STORAGE_KEY_PUBKEY = 'hinotr_pubkey';
 const STORAGE_KEY_AUTH = 'hinotr_auth';
 const STORAGE_KEY_THEME = 'hinotr_theme';
 const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
+const INITIAL_INTRO_POST_TEXT = 'Hello Nostr！ #Introduction #hinotr';
 
 function loadInitialAuth(): StoredAuth | null {
   try {
@@ -343,6 +344,8 @@ export default function App() {
     setHinotoriFocusTimestamp(null);
     setMode('PHANTOM');
     setAuth(createdAuth);
+    setPostDraftContent(INITIAL_INTRO_POST_TEXT);
+    setIsPostFormOpen(true);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -417,13 +420,38 @@ export default function App() {
               onSelectUser={(targetPubkey, targetProfile) =>
                 setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile })
               }
-              onOpenComposer={() => setIsPostFormOpen(true)}
+              onOpenComposer={() => {
+                setPostDraftContent('');
+                setIsPostFormOpen(true);
+              }}
               onLoadMoreFromPhantom={handleLoadMoreFromPhantom}
               hinotoriFocusTimestamp={hinotoriFocusTimestamp}
               onHinotoriFocusApplied={handleHinotoriFocusApplied}
               mode={mode}
               auth={auth}
             />
+          )}
+
+          {/* タイムライン描画前（読み込み中など）でも PHANTOM モードの投稿ボタンを表示 */}
+          {pubkey && posts.length === 0 && mode === 'PHANTOM' && (
+            <div className="fixed bottom-6 right-6 lg:right-auto lg:left-[calc(50%+20rem)] lg:bottom-6 z-40">
+              <button
+                type="button"
+                onClick={() => {
+                  setPostDraftContent('');
+                  setIsPostFormOpen(true);
+                }}
+                aria-label="投稿する"
+                title="投稿する"
+                className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl overflow-hidden flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105 cursor-pointer"
+              >
+                <img
+                  src="/178.png"
+                  alt=""
+                  className="w-full h-full object-cover rounded-full pointer-events-none select-none"
+                />
+              </button>
+            </div>
           )}
         </main>
 
