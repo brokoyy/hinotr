@@ -192,7 +192,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   isDark ? 'text-zinc-300' : 'text-gray-600'
                 }`}
               >
-                Nostr にはメールアドレスの登録がありません。かわりに、ここで作る秘密鍵（パスワードのようなもの）でログインします。
+                Nostr にはメールアドレスの登録がありません。ここで秘密鍵(ログインキー)を作成します。ログインキーはログアウト時にコピーできるので保管しておきましょう。
               </p>
             </div>
 
@@ -217,7 +217,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   isDark ? 'text-zinc-300' : 'text-gray-600'
                 }`}
               >
-                お好きなユーザー名を決めてください。あとからいつでも変えられます。
+                好きなユーザー名を決めてください。あとからいつでも変更できます。
               </p>
             </div>
 
