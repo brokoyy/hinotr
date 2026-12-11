@@ -160,8 +160,8 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
               <span
                 className={`w-7 h-7 rounded-lg flex items-center justify-center text-sm font-bold ${
                   isDark
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : 'bg-emerald-100 text-emerald-700'
+                    ? 'bg-orange-400/20 text-orange-200'
+                    : 'bg-orange-100 text-orange-700'
                 }`}
               >
                 N
@@ -192,14 +192,18 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   isDark ? 'text-zinc-300' : 'text-gray-600'
                 }`}
               >
-                Nostr にはメールアドレスの登録がありません。ここで秘密鍵(ログインキー)を作成します。ログインキーはログアウト時にコピーできるので保管しておきましょう。
+                Nostr にはメールアドレスの登録がありません。
+                <br />
+                ここで秘密鍵(ログインキー)を作成します。
+                <br />
+                ログインキーはログアウト時にコピーできるので保管しておきましょう。
               </p>
             </div>
 
             <button
               type="button"
               onClick={handleGenerateKey}
-              className="w-full py-3.5 px-5 rounded-full font-bold text-sm bg-emerald-400 hover:bg-emerald-300 text-zinc-950 flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+              className="w-full py-3.5 px-5 rounded-full font-bold text-sm bg-orange-300 hover:bg-orange-200 text-zinc-950 flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
             >
               <KeyRound size={16} />
               <span>秘密鍵を作る</span>
@@ -217,7 +221,9 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   isDark ? 'text-zinc-300' : 'text-gray-600'
                 }`}
               >
-                好きなユーザー名を決めてください。あとからいつでも変更できます。
+                好きなユーザー名を決めてください。
+                <br />
+                あとからいつでも変更できます。
               </p>
             </div>
 
@@ -233,8 +239,8 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                 autoFocus
                 className={`w-full px-4 py-3 rounded-xl border text-sm focus:outline-none transition ${
                   isDark
-                    ? 'bg-zinc-950/70 border-zinc-700 focus:border-emerald-400 text-white placeholder:text-zinc-500'
-                    : 'bg-gray-50 border-gray-300 focus:border-emerald-500 text-gray-900 placeholder:text-gray-400'
+                    ? 'bg-zinc-950/70 border-zinc-700 focus:border-orange-300 text-white placeholder:text-zinc-500'
+                    : 'bg-gray-50 border-gray-300 focus:border-orange-400 text-gray-900 placeholder:text-gray-400'
                 }`}
               />
 
@@ -246,7 +252,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
             <button
               type="submit"
               disabled={isCreating}
-              className="w-full py-3.5 px-5 rounded-full font-bold text-sm bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-zinc-950 flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+              className="w-full py-3.5 px-5 rounded-full font-bold text-sm bg-orange-300 hover:bg-orange-200 disabled:opacity-50 text-zinc-950 flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
             >
               <UserPlus size={16} />
               <span>{isCreating ? '作成中...' : 'アカウントを作成'}</span>
