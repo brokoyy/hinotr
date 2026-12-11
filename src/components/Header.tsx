@@ -249,7 +249,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => setIsModalOpen(true)}
-            className={`hinotr-bz-row w-full flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border min-w-0 text-left transition cursor-pointer select-none ${
+            className={`hinotr-bz-row w-full min-h-[36px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border min-w-0 text-left transition cursor-pointer select-none ${
               isDark
                 ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-gray-200'
                 : 'bg-gray-50 hover:bg-gray-100 border-gray-200/80 text-gray-700'
@@ -257,7 +257,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="タップして詳細を表示"
           >
             <Disc3
-              size={13}
+              size={14}
               strokeWidth={2}
               className="flex-shrink-0 text-blue-400"
             />
@@ -281,7 +281,7 @@ export const Header: React.FC<HeaderProps> = ({
         ) : (
           /* HINOTORIモード：2020/01/01以降の指定年月日に戻れるカレンダー選択UI（現在時刻基準） */
           <div
-            className={`w-full flex items-center justify-start gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border ${
+            className={`w-full min-h-[36px] flex items-center justify-start gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border ${
               isDark
                 ? 'bg-white/[0.04] border-white/10 text-gray-200'
                 : 'bg-gray-50 border-gray-200/80 text-gray-700'
@@ -292,7 +292,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => setIsDateModalOpen(true)}
               className="flex items-center gap-1.5 font-bold whitespace-nowrap opacity-90 cursor-pointer"
             >
-              <Calendar size={13} strokeWidth={2} className="flex-shrink-0 text-orange-400" />
+              <Calendar size={14} strokeWidth={2} className="flex-shrink-0 text-orange-400" />
               <span>日付を指定：</span>
             </button>
             <button
