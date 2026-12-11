@@ -546,6 +546,11 @@ export function ThreadModal({
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
     const zappedSats = zappedSatsMap[ev.id] || 0;
 
+    const itemReplyCount = isMain ? childReplies.length : 0;
+    const itemRepostCount = isMain ? reposts.length : 0;
+    const hasItemReplyCount = itemReplyCount > 0;
+    const hasItemRepostCount = itemRepostCount > 0;
+
     return (
       <div
         key={ev.id}
@@ -617,9 +622,14 @@ export function ThreadModal({
                     onClick={() => openComposer('reply', ev)}
                     aria-label="返信"
                     title="返信"
-                    className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0"
+                    className={`flex items-center justify-center h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0 ${
+                      hasItemReplyCount ? 'gap-1.5 px-2.5' : 'w-8'
+                    }`}
                   >
                     <MessageCircle size={14} strokeWidth={1.8} />
+                    {hasItemReplyCount && (
+                      <span className="text-xs font-bold leading-none">{itemReplyCount}</span>
+                    )}
                   </button>
                 </div>
 
@@ -630,13 +640,18 @@ export function ThreadModal({
                     disabled={repostingId === ev.id}
                     aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
                     title={hasReposted ? 'リポスト済' : 'リポスト'}
-                    className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors flex-shrink-0 ${
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                      hasItemRepostCount ? 'gap-1.5 px-2.5' : 'w-8'
+                    } ${
                       hasReposted
                         ? 'border-green-500 text-green-500 bg-green-500/10'
                         : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
                     }`}
                   >
                     <Repeat2 size={14} strokeWidth={1.8} />
+                    {hasItemRepostCount && (
+                      <span className="text-xs font-bold leading-none">{itemRepostCount}</span>
+                    )}
                   </button>
                 </div>
 
@@ -683,28 +698,26 @@ export function ThreadModal({
                   </button>
                 </div>
 
-                {!isMain && (
-                  <div className="w-20 flex items-center flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setZapTargetEvent(ev)}
-                      aria-label="Zap"
-                      title={p?.lud16 ? `Zap (${p.lud16})` : 'Zap'}
-                      className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                        zappedSats > 0
-                          ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
-                          : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
-                      }`}
-                    >
-                      <Zap size={14} strokeWidth={1.9} />
-                      {zappedSats > 0 && (
-                        <span className="text-[11px] font-mono font-bold leading-none">
-                          {formatZapAmount(zappedSats)}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                )}
+                <div className="w-20 flex items-center flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setZapTargetEvent(ev)}
+                    aria-label="Zap"
+                    title={p?.lud16 ? `Zap (${p.lud16})` : 'Zap'}
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                      zappedSats > 0
+                        ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
+                        : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                    }`}
+                  >
+                    <Zap size={14} strokeWidth={1.9} />
+                    {zappedSats > 0 && (
+                      <span className="text-[11px] font-mono font-bold leading-none">
+                        {formatZapAmount(zappedSats)}
+                      </span>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {!isMain && clientName && (
