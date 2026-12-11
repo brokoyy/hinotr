@@ -45,8 +45,6 @@ function formatReleaseLine(item: BzReleaseItem): string {
 }
 
 function buildSinglePostDraft(item: BzReleaseItem): string {
-  const now = new Date();
-  const dateLabel = `${now.getMonth() + 1}/${now.getDate()}`;
   const artistPrefix = item.artist && item.artist !== "B'z" ? `[${item.artist}] ` : '';
   return `今日のB'zは… ${item.year}年 ${artistPrefix}『${item.title}』 (${item.category}) の発売日！\n#hinotr`;
 }
