@@ -18,6 +18,8 @@ import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { PrivateKeyLoginModal } from './components/PrivateKeyLoginModal';
+import { CreateAccountModal } from './components/CreateAccountModal';
+import { LoginView } from './components/LoginView';
 import { ThreadModal } from './components/ThreadModal';
 import { HashtagModal } from './components/HashtagModal';
 import type { PostCardPost } from './components/PostCard';
@@ -109,6 +111,7 @@ export default function App() {
 
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
   const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
+  const [isCreateAccountModalOpen, setIsCreateAccountModalOpen] = useState(false);
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
   const [postDraftContent, setPostDraftContent] = useState<string>('');
   const [profileTarget, setProfileTarget] = useState<{
@@ -332,6 +335,17 @@ export default function App() {
     });
   };
 
+  const handleCreateAccountSuccess = ({ auth: createdAuth }: {
+    pubkey: string;
+    privkeyHex: string;
+    auth: StoredAuth;
+  }) => {
+    setHinotoriFocusTimestamp(null);
+    setMode('PHANTOM');
+    setAuth(createdAuth);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
   const handleLogout = () => {
     setAuth(null);
   };
@@ -378,25 +392,12 @@ export default function App() {
 
         <main className="flex-1 flex flex-col min-w-0">
           {!pubkey && (
-            <div className="p-12 text-center text-sm opacity-80 flex flex-col items-center gap-4">
-              <p>NIP-07 拡張機能または秘密鍵でログインするとタイムラインが表示されます。</p>
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleLogin}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition"
-                >
-                  NIP-07 でログイン
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsPrivateKeyModalOpen(true)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-white/15 transition"
-                >
-                  秘密鍵でログイン
-                </button>
-              </div>
-            </div>
+            <LoginView
+              theme={theme}
+              onLoginNip07={handleLogin}
+              onOpenPrivateKeyModal={() => setIsPrivateKeyModalOpen(true)}
+              onOpenCreateAccount={() => setIsCreateAccountModalOpen(true)}
+            />
           )}
 
           {pubkey && posts.length === 0 && (
@@ -456,6 +457,13 @@ export default function App() {
           isOpen={isPrivateKeyModalOpen}
           onClose={() => setIsPrivateKeyModalOpen(false)}
           onSuccess={handlePrivateKeyLoginSuccess}
+        />
+
+        <CreateAccountModal
+          isOpen={isCreateAccountModalOpen}
+          onClose={() => setIsCreateAccountModalOpen(false)}
+          theme={theme}
+          onSuccess={handleCreateAccountSuccess}
         />
 
         <PostForm
