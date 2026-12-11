@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { AppMode, Theme } from './types/nostr';
 import {
@@ -95,6 +95,7 @@ function extractBech32FromUrl(): string | null {
 export default function App() {
   const [mode, setMode] = useState<AppMode>('PHANTOM');
   const [hinotoriDate, setHinotoriDate] = useState<string>(() => getDefaultHinotoriDateString());
+  const [hinotoriFocusTimestamp, setHinotoriFocusTimestamp] = useState<number | null>(null);
 
   const [theme, setTheme] = useState<Theme>(() => {
     try {
@@ -238,9 +239,26 @@ export default function App() {
     pubkey,
     mode,
     isAtTop,
-    hinotoriDate
+    hinotoriDate,
+    hinotoriFocusTimestamp
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
+
+  const handleChangeHinotoriDate = useCallback((nextDate: string) => {
+    setHinotoriFocusTimestamp(null);
+    setHinotoriDate(nextDate);
+  }, []);
+
+  const handleLoadMoreFromPhantom = useCallback(() => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    setHinotoriDate(getDefaultHinotoriDateString());
+    setHinotoriFocusTimestamp(nowSec - 30 * 60);
+    setMode('HINOTORI');
+  }, []);
+
+  const handleHinotoriFocusApplied = useCallback(() => {
+    setHinotoriFocusTimestamp(null);
+  }, []);
 
   useEffect(() => {
     if (isAtTop && pendingPosts.length > 0) {
@@ -268,7 +286,7 @@ export default function App() {
       return;
     }
     if (item.targetEvent) {
-      setSelectedThreadPost(item.targetEvent as unknown as PostCardPost);
+      setSelectedThreadPost(item as unknown as PostCardPost);
       return;
     }
     const targetId = getNotificationTargetId(item);
@@ -347,7 +365,7 @@ export default function App() {
             setIsPostFormOpen(true);
           }}
           hinotoriDate={hinotoriDate}
-          onChangeHinotoriDate={setHinotoriDate}
+          onChangeHinotoriDate={handleChangeHinotoriDate}
         />
 
         <main className="flex-1 flex flex-col min-w-0">
@@ -391,6 +409,9 @@ export default function App() {
                 setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile })
               }
               onOpenComposer={() => setIsPostFormOpen(true)}
+              onLoadMoreFromPhantom={handleLoadMoreFromPhantom}
+              hinotoriFocusTimestamp={hinotoriFocusTimestamp}
+              onHinotoriFocusApplied={handleHinotoriFocusApplied}
               mode={mode}
               auth={auth}
             />
