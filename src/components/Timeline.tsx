@@ -205,12 +205,9 @@ export function Timeline({
           );
         })}
 
-        {/* PHANTOMモード最下部：HINOTORIモード（今日の30分前）へ引き継ぐ導線 */}
+        {/* PHANTOMモード最下部：HINOTORIモードへ引き継ぐ導線 */}
         {mode === 'PHANTOM' && onLoadMoreFromPhantom && (
           <div className="py-6 px-4 border-t border-gray-200/60 dark:border-white/10 flex flex-col items-center justify-center gap-2">
-            <p className="text-xs opacity-60">
-              PHANTOMでは直近30分までの投稿を表示しています
-            </p>
             <button
               type="button"
               onClick={onLoadMoreFromPhantom}
