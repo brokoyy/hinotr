@@ -314,6 +314,7 @@ export function useNostrTimeline(
 
   const allowedAuthorsRef = useRef<Set<string>>(new Set(pubkey ? [pubkey] : []));
   const lastFetchAtRef = useRef<number>(0);
+  const initialHinotoriReadyRef = useRef<boolean>(false);
 
   const loadNewPosts = useCallback(() => {
     const currentPending = pendingPostsRef.current;
@@ -343,6 +344,7 @@ export function useNostrTimeline(
       setUserProfile(null);
       setPendingPosts([]);
       setHasLoadedOnce(false);
+      initialHinotoriReadyRef.current = false;
       allowedAuthorsRef.current = new Set();
       return;
     }
@@ -408,6 +410,7 @@ export function useNostrTimeline(
       if (!isMounted) return;
 
       setHinotoriPosts(formatted);
+      initialHinotoriReadyRef.current = true;
       try {
         localStorage.setItem(STORAGE_KEY_POSTS_HINOTORI, JSON.stringify(formatted));
       } catch {}
@@ -535,7 +538,8 @@ export function useNostrTimeline(
             return merged;
           });
 
-          void fetchHinotoriData(
+          // PHANTOMの初回取得完了と同時にHINOTORIの取得も完了させておく
+          await fetchHinotoriData(
             userRelays,
             targetAuthors,
             now,
