@@ -235,7 +235,7 @@ export default function App() {
     }
   }, []);
 
-  const { posts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
+  const { posts, phantomPosts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
     pubkey,
     mode,
     isAtTop,
@@ -251,10 +251,18 @@ export default function App() {
 
   const handleLoadMoreFromPhantom = useCallback(() => {
     const nowSec = Math.floor(Date.now() / 1000);
+    const oldestPhantomPost =
+      phantomPosts.length > 0 ? phantomPosts[phantomPosts.length - 1] : null;
+    const focusTs = oldestPhantomPost
+      ? oldestPhantomPost.repostedBy?.created_at ??
+        oldestPhantomPost.sortTimestamp ??
+        oldestPhantomPost.created_at
+      : nowSec - 30 * 60;
+
     setHinotoriDate(getDefaultHinotoriDateString());
-    setHinotoriFocusTimestamp(nowSec - 30 * 60);
+    setHinotoriFocusTimestamp(focusTs);
     setMode('HINOTORI');
-  }, []);
+  }, [phantomPosts]);
 
   const handleHinotoriFocusApplied = useCallback(() => {
     setHinotoriFocusTimestamp(null);
