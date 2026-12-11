@@ -19,15 +19,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const isDark = theme === 'dark';
 
   return (
-    <div className="flex-1 flex flex-col justify-between px-6 pt-10 pb-8 text-center">
+    <div className="flex-1 flex flex-col justify-between px-6 pt-6 pb-6 text-center">
       {/* 上部案内＆アクションボタン群 */}
-      <div className="flex-1 flex flex-col items-center justify-center gap-6">
+      <div className="flex-1 flex flex-col items-center justify-center gap-5 min-h-[220px]">
         <p className="text-sm leading-relaxed opacity-85 max-w-xs">
           NIP-07 拡張機能または秘密鍵でログインするとタイムラインが表示されます。
         </p>
 
         {!showLoginMethods ? (
-          <div className="w-full max-w-xs flex flex-col items-center gap-3.5">
+          <div className="w-full max-w-xs flex flex-col items-center gap-3">
             <button
               type="button"
               onClick={() => setShowLoginMethods(true)}
@@ -81,11 +81,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </div>
 
       {/* 下寄り中央：Illumination.png とクライアント説明文 */}
-      <div className="pt-8 flex flex-col items-center justify-end gap-3">
+      <div className="pt-4 flex flex-col items-center justify-end gap-2.5">
         <img
           src="/Illumination.png"
           alt="hinotr"
-          className="w-36 sm:w-40 h-auto object-contain select-none pointer-events-none drop-shadow-md"
+          className="w-32 sm:w-36 h-auto object-contain select-none pointer-events-none drop-shadow-md"
         />
         <p className="text-xs sm:text-sm font-medium tracking-wide opacity-80">
           A Nostr client by B&apos;z fans, for B&apos;z fans.
