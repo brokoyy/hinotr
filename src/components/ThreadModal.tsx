@@ -379,7 +379,7 @@ export function ThreadModal({
   const handleReactionClick = async (targetEv: NostrEvent) => {
     if (reactingId === targetEv.id) return;
 
-    const picked = pickRandomCustomReaction();
+    const picked = pickRandomCustomReaction(mode);
     const nextReaction: StoredReactionInfo = {
       shortcode: picked.shortcode,
       content: picked.content,
