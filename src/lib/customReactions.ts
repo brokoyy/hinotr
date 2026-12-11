@@ -27,7 +27,7 @@ const RAW_PHANTOM_EMOJIS: Array<{ shortcode: string; url: string }> = [
 ];
 
 const RAW_HINOTORI_EMOJIS: Array<{ shortcode: string; url: string }> = [
-  { shortcode: 'RRred', url: 'https://image.nostr.build/376d90c6be16913a3923e9c9405f980e7462f0071a7cd575e7ba00dd548083b3.png' },
+  { shortcode: 'RRred', url: 'https://image.nostr.build/b0da87818d60281f34f4e96f0575386b56ed1d50c391a5bce226e9873698878a.png' },
   { shortcode: 'RRorange', url: 'https://image.nostr.build/e59db1e69b6565df54b5126fdadae988b5f1d6087896f5cfc3f2bd43ea933eec.png' },
   { shortcode: 'RRyellow', url: 'https://image.nostr.build/e21d7cb0e260de91bff384d0cc79b2581bd68f87484291aff2495e43f3fd217d.png' },
   { shortcode: 'RRgreen', url: 'https://image.nostr.build/9824498117ec33566abc62280067ba21d952ba2f6ec0b08594df3a678fd6399d.png' },
