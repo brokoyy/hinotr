@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { nip19 } from 'nostr-tools';
 import { Play, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
@@ -16,8 +17,10 @@ const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
 const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 const ANY_URL_REGEX = /(https?:\/\/[^\s]+)/gi;
-const NOSTR_BEACON_REGEX =
+const STANDALONE_EVENT_BEACON_REGEX =
   /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
+const ANY_NOSTR_URI_REGEX =
+  /(?:nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nprofile1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 
 function cleanUrl(rawUrl: string): string {
@@ -28,7 +31,8 @@ function isHinotrUrl(rawUrl: string): boolean {
   const cleaned = cleanUrl(rawUrl);
   try {
     const parsed = new URL(cleaned);
-    return parsed.hostname.toLowerCase() === 'hinotr.vercel.app';
+    const host = parsed.hostname.toLowerCase();
+    return host === 'hinotr.vercel.app' || host === 'hinotr.bewith.bz';
   } catch {
     return false;
   }
@@ -173,6 +177,7 @@ interface PostContentProps {
   };
   onSelectHashtag?: (tag: string) => void;
   onOpenThread?: (post: TimelinePost) => void;
+  onSelectUser?: (pubkey: string) => void;
 }
 
 export function PostContent({
@@ -182,6 +187,7 @@ export function PostContent({
   clampThreshold,
   onSelectHashtag,
   onOpenThread,
+  onSelectUser,
 }: PostContentProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -211,11 +217,121 @@ export function PostContent({
 
   const hasEmojiTag = tags.some((t) => t[0] === 'emoji' && t[1] && t[2]);
 
-  const renderTextBody = (text: string) => {
-    if (hasEmojiTag) {
-      return <ParsedContent content={text} tags={tags} />;
+  const handleNostrUriClick = (e: React.MouseEvent, rawToken: string) => {
+    e.stopPropagation();
+    const cleaned = rawToken.replace(/^nostr:/i, '').trim();
+    try {
+      const decoded = nip19.decode(cleaned);
+      if (decoded.type === 'npub') {
+        onSelectUser?.(decoded.data);
+      } else if (decoded.type === 'nprofile') {
+        onSelectUser?.(decoded.data.pubkey);
+      } else if (decoded.type === 'note') {
+        onOpenThread?.({
+          id: decoded.data,
+          pubkey: '',
+          created_at: 0,
+          kind: 1,
+          tags: [],
+          content: '',
+          sig: '',
+        } as unknown as TimelinePost);
+      } else if (decoded.type === 'nevent') {
+        onOpenThread?.({
+          id: decoded.data.id,
+          pubkey: decoded.data.author || '',
+          created_at: 0,
+          kind: decoded.data.kind || 1,
+          tags: [],
+          content: '',
+          sig: '',
+        } as unknown as TimelinePost);
+      } else if (decoded.type === 'naddr') {
+        onOpenThread?.({
+          id: `naddr:${decoded.data.kind}:${decoded.data.pubkey}:${decoded.data.identifier || ''}`,
+          pubkey: decoded.data.pubkey,
+          created_at: 0,
+          kind: decoded.data.kind,
+          tags: decoded.data.identifier ? [['d', decoded.data.identifier]] : [],
+          content: '',
+          sig: '',
+        } as unknown as TimelinePost);
+      }
+    } catch {}
+  };
+
+  const renderSegmentWithNostrUris = (segment: string, keyPrefix: string): React.ReactNode[] => {
+    const nodes: React.ReactNode[] = [];
+    let lastIndex = 0;
+
+    for (const match of segment.matchAll(ANY_NOSTR_URI_REGEX)) {
+      const matchedText = match[0];
+      const index = match.index ?? 0;
+
+      if (index > lastIndex) {
+        const plainChunk = segment.slice(lastIndex, index);
+        nodes.push(
+          hasEmojiTag ? (
+            <ParsedContent key={`${keyPrefix}-txt-${index}`} content={plainChunk} tags={tags} />
+          ) : (
+            <MentionText
+              key={`${keyPrefix}-txt-${index}`}
+              text={plainChunk}
+              tags={tags}
+              onSelectHashtag={onSelectHashtag}
+            />
+          )
+        );
+      }
+
+      nodes.push(
+        <button
+          key={`${keyPrefix}-nostr-${index}`}
+          type="button"
+          onClick={(e) => handleNostrUriClick(e, matchedText)}
+          className="text-blue-400 hover:underline break-all text-left cursor-pointer"
+        >
+          {matchedText}
+        </button>
+      );
+
+      lastIndex = index + matchedText.length;
     }
-    return <MentionText text={text} tags={tags} onSelectHashtag={onSelectHashtag} />;
+
+    if (lastIndex < segment.length) {
+      const restChunk = segment.slice(lastIndex);
+      nodes.push(
+        hasEmojiTag ? (
+          <ParsedContent key={`${keyPrefix}-end`} content={restChunk} tags={tags} />
+        ) : (
+          <MentionText
+            key={`${keyPrefix}-end`}
+            text={restChunk}
+            tags={tags}
+            onSelectHashtag={onSelectHashtag}
+          />
+        )
+      );
+    }
+
+    return nodes.length > 0
+      ? nodes
+      : [
+          hasEmojiTag ? (
+            <ParsedContent key={`${keyPrefix}-only`} content={segment} tags={tags} />
+          ) : (
+            <MentionText
+              key={`${keyPrefix}-only`}
+              text={segment}
+              tags={tags}
+              onSelectHashtag={onSelectHashtag}
+            />
+          ),
+        ];
+  };
+
+  const renderTextBody = (text: string, keyPrefix: string) => {
+    return renderSegmentWithNostrUris(text, keyPrefix);
   };
 
   const renderOrderedLine = (line: string, lineIndex: number) => {
@@ -224,7 +340,7 @@ export function PostContent({
       return <div key={`br-${lineIndex}`} className="h-3" />;
     }
 
-    if (NOSTR_BEACON_REGEX.test(trimmed)) {
+    if (STANDALONE_EVENT_BEACON_REGEX.test(trimmed)) {
       return (
         <EmbeddedNoteCard
           key={`beacon-${lineIndex}`}
@@ -232,6 +348,20 @@ export function PostContent({
           onOpenThread={onOpenThread}
           onSelectHashtag={onSelectHashtag}
         />
+      );
+    }
+
+    if (/^(?:nostr:)?(npub1|nprofile1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/i.test(trimmed)) {
+      return (
+        <div key={`npub-line-${lineIndex}`} className="my-1">
+          <button
+            type="button"
+            onClick={(e) => handleNostrUriClick(e, trimmed)}
+            className="text-sm text-blue-400 hover:underline break-all text-left cursor-pointer"
+          >
+            {trimmed}
+          </button>
+        </div>
       );
     }
 
@@ -284,7 +414,7 @@ export function PostContent({
               isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
             }`}
           >
-            {renderTextBody(line)}
+            {renderTextBody(line, `line-${lineIndex}`)}
           </p>
           {hinotrFromLine && <HinotrLinkCard url={hinotrFromLine} />}
           {ytFromLine && <YouTubeLinkCard info={ytFromLine} />}
@@ -319,7 +449,7 @@ export function PostContent({
                   isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
                 }`}
               >
-                {renderTextBody(part)}
+                {renderTextBody(part, `inline-${lineIndex}-${partIndex}`)}
               </p>
               {hinotrInPart && <HinotrLinkCard url={hinotrInPart} />}
               {ytInPart && <YouTubeLinkCard info={ytInPart} />}
