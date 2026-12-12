@@ -113,6 +113,7 @@ export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
   const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
   const [isCreateAccountModalOpen, setIsCreateAccountModalOpen] = useState(false);
+  const [pendingProfileAfterAuth, setPendingProfileAfterAuth] = useState<string | null>(null);
   const [isPostFormOpen, setIsPostFormOpen] = useState(false);
   const [postDraftContent, setPostDraftContent] = useState<string>('');
   const [profileTarget, setProfileTarget] = useState<{
@@ -316,9 +317,14 @@ export default function App() {
   };
 
   const handleLogin = async () => {
+    const returnPubkey = pendingProfileAfterAuth;
     const key = await loginWithNip07();
     if (key) {
       setAuth({ method: 'nip07', pubkey: key });
+      setPendingProfileAfterAuth(null);
+      if (returnPubkey) {
+        setProfileTarget({ pubkey: returnPubkey });
+      }
     }
   };
 
@@ -329,11 +335,16 @@ export default function App() {
     pubkey: string;
     privkeyHex: string;
   }) => {
+    const returnPubkey = pendingProfileAfterAuth;
     setAuth({
       method: 'nsec',
       pubkey: derivedPubkey,
       privkeyHex,
     });
+    setPendingProfileAfterAuth(null);
+    if (returnPubkey) {
+      setProfileTarget({ pubkey: returnPubkey });
+    }
   };
 
   const handleCreateAccountSuccess = ({ auth: createdAuth }: {
@@ -341,11 +352,16 @@ export default function App() {
     privkeyHex: string;
     auth: StoredAuth;
   }) => {
+    const returnPubkey = pendingProfileAfterAuth;
     setHinotoriFocusTimestamp(null);
     setMode('PHANTOM');
     setAuth(createdAuth);
     setPostDraftContent(INITIAL_INTRO_POST_TEXT);
     setIsPostFormOpen(true);
+    setPendingProfileAfterAuth(null);
+    if (returnPubkey) {
+      setProfileTarget({ pubkey: returnPubkey });
+    }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -432,7 +448,6 @@ export default function App() {
             />
           )}
 
-          {/* タイムライン描画前（読み込み中など）でも PHANTOM モードの投稿ボタンを表示 */}
           {pubkey && posts.length === 0 && mode === 'PHANTOM' && (
             <div className="fixed bottom-6 right-6 lg:right-auto lg:left-[calc(50%+20rem)] lg:bottom-6 z-40">
               <button
@@ -483,13 +498,19 @@ export default function App() {
 
         <PrivateKeyLoginModal
           isOpen={isPrivateKeyModalOpen}
-          onClose={() => setIsPrivateKeyModalOpen(false)}
+          onClose={() => {
+            setIsPrivateKeyModalOpen(false);
+            setPendingProfileAfterAuth(null);
+          }}
           onSuccess={handlePrivateKeyLoginSuccess}
         />
 
         <CreateAccountModal
           isOpen={isCreateAccountModalOpen}
-          onClose={() => setIsCreateAccountModalOpen(false)}
+          onClose={() => {
+            setIsCreateAccountModalOpen(false);
+            setPendingProfileAfterAuth(null);
+          }}
           theme={theme}
           onSuccess={handleCreateAccountSuccess}
         />
@@ -513,6 +534,18 @@ export default function App() {
           initialProfile={profileTarget?.initialProfile}
           onClose={() => setProfileTarget(null)}
           onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenLogin={() => {
+            const targetPk = profileTarget?.pubkey ?? null;
+            setPendingProfileAfterAuth(targetPk);
+            setProfileTarget(null);
+            setIsPrivateKeyModalOpen(true);
+          }}
+          onOpenCreateAccount={() => {
+            const targetPk = profileTarget?.pubkey ?? null;
+            setPendingProfileAfterAuth(targetPk);
+            setProfileTarget(null);
+            setIsCreateAccountModalOpen(true);
+          }}
           onSelectHashtag={(tag) => setSelectedHashtag(tag)}
           onOpenThread={(targetPost) => {
             setProfileTarget(null);
