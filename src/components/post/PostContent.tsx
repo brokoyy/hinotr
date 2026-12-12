@@ -1,5 +1,4 @@
 import React, { useState, useMemo } from 'react';
-import { nip19 } from 'nostr-tools';
 import { Play, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
@@ -19,8 +18,8 @@ const GENERAL_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 const ANY_URL_REGEX = /(https?:\/\/[^\s]+)/gi;
 const STANDALONE_EVENT_BEACON_REGEX =
   /^(?:nostr:)?(nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)$/i;
-const ANY_NOSTR_URI_REGEX =
-  /(?:nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nprofile1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+const INLINE_EVENT_BEACON_REGEX =
+  /((?:nostr:)?(?:nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 
 function cleanUrl(rawUrl: string): string {
@@ -217,121 +216,77 @@ export function PostContent({
 
   const hasEmojiTag = tags.some((t) => t[0] === 'emoji' && t[1] && t[2]);
 
-  const handleNostrUriClick = (e: React.MouseEvent, rawToken: string) => {
-    e.stopPropagation();
-    const cleaned = rawToken.replace(/^nostr:/i, '').trim();
-    try {
-      const decoded = nip19.decode(cleaned);
-      if (decoded.type === 'npub') {
-        onSelectUser?.(decoded.data);
-      } else if (decoded.type === 'nprofile') {
-        onSelectUser?.(decoded.data.pubkey);
-      } else if (decoded.type === 'note') {
-        onOpenThread?.({
-          id: decoded.data,
-          pubkey: '',
-          created_at: 0,
-          kind: 1,
-          tags: [],
-          content: '',
-          sig: '',
-        } as unknown as TimelinePost);
-      } else if (decoded.type === 'nevent') {
-        onOpenThread?.({
-          id: decoded.data.id,
-          pubkey: decoded.data.author || '',
-          created_at: 0,
-          kind: decoded.data.kind || 1,
-          tags: [],
-          content: '',
-          sig: '',
-        } as unknown as TimelinePost);
-      } else if (decoded.type === 'naddr') {
-        onOpenThread?.({
-          id: `naddr:${decoded.data.kind}:${decoded.data.pubkey}:${decoded.data.identifier || ''}`,
-          pubkey: decoded.data.pubkey,
-          created_at: 0,
-          kind: decoded.data.kind,
-          tags: decoded.data.identifier ? [['d', decoded.data.identifier]] : [],
-          content: '',
-          sig: '',
-        } as unknown as TimelinePost);
-      }
-    } catch {}
+  const renderTextChunk = (text: string, keyPrefix: string) => {
+    if (hasEmojiTag) {
+      return <ParsedContent key={keyPrefix} content={text} tags={tags} />;
+    }
+    return (
+      <MentionText
+        key={keyPrefix}
+        text={text}
+        tags={tags}
+        onSelectHashtag={onSelectHashtag}
+        onSelectUser={onSelectUser}
+      />
+    );
   };
 
-  const renderSegmentWithNostrUris = (segment: string, keyPrefix: string): React.ReactNode[] => {
+  const renderTextWithEventCards = (text: string, keyPrefix: string): React.ReactNode[] => {
     const nodes: React.ReactNode[] = [];
     let lastIndex = 0;
+    const regex = new RegExp(INLINE_EVENT_BEACON_REGEX.source, 'gi');
+    let match: RegExpExecArray | null;
 
-    for (const match of segment.matchAll(ANY_NOSTR_URI_REGEX)) {
-      const matchedText = match[0];
-      const index = match.index ?? 0;
+    while ((match = regex.exec(text)) !== null) {
+      const beacon = match[1];
+      const startIndex = match.index;
 
-      if (index > lastIndex) {
-        const plainChunk = segment.slice(lastIndex, index);
-        nodes.push(
-          hasEmojiTag ? (
-            <ParsedContent key={`${keyPrefix}-txt-${index}`} content={plainChunk} tags={tags} />
-          ) : (
-            <MentionText
-              key={`${keyPrefix}-txt-${index}`}
-              text={plainChunk}
-              tags={tags}
-              onSelectHashtag={onSelectHashtag}
-            />
-          )
-        );
+      if (startIndex > lastIndex) {
+        const beforeText = text.slice(lastIndex, startIndex);
+        if (beforeText.trim()) {
+          nodes.push(
+            <p
+              key={`${keyPrefix}-p-${lastIndex}`}
+              className={`whitespace-pre-wrap break-words min-w-0 ${
+                isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+              }`}
+            >
+              {renderTextChunk(beforeText, `${keyPrefix}-txt-${lastIndex}`)}
+            </p>
+          );
+        }
       }
 
       nodes.push(
-        <button
-          key={`${keyPrefix}-nostr-${index}`}
-          type="button"
-          onClick={(e) => handleNostrUriClick(e, matchedText)}
-          className="text-blue-400 hover:underline break-all text-left cursor-pointer"
-        >
-          {matchedText}
-        </button>
+        <EmbeddedNoteCard
+          key={`${keyPrefix}-card-${startIndex}`}
+          beacon={beacon}
+          onOpenThread={onOpenThread}
+          onSelectHashtag={onSelectHashtag}
+          onSelectUser={onSelectUser}
+        />
       );
 
-      lastIndex = index + matchedText.length;
+      lastIndex = startIndex + beacon.length;
     }
 
-    if (lastIndex < segment.length) {
-      const restChunk = segment.slice(lastIndex);
-      nodes.push(
-        hasEmojiTag ? (
-          <ParsedContent key={`${keyPrefix}-end`} content={restChunk} tags={tags} />
-        ) : (
-          <MentionText
-            key={`${keyPrefix}-end`}
-            text={restChunk}
-            tags={tags}
-            onSelectHashtag={onSelectHashtag}
-          />
-        )
-      );
+    if (lastIndex < text.length) {
+      const restText = text.slice(lastIndex);
+      if (restText.trim()) {
+        nodes.push(
+          <p
+            key={`${keyPrefix}-p-${lastIndex}`}
+            className={`whitespace-pre-wrap break-words min-w-0 ${
+              isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+            }`}
+          >
+            {renderTextChunk(restText, `${keyPrefix}-txt-${lastIndex}`)}
+          </p>
+        );
+      }
     }
 
-    return nodes.length > 0
-      ? nodes
-      : [
-          hasEmojiTag ? (
-            <ParsedContent key={`${keyPrefix}-only`} content={segment} tags={tags} />
-          ) : (
-            <MentionText
-              key={`${keyPrefix}-only`}
-              text={segment}
-              tags={tags}
-              onSelectHashtag={onSelectHashtag}
-            />
-          ),
-        ];
-  };
-
-  const renderTextBody = (text: string, keyPrefix: string) => {
-    return renderSegmentWithNostrUris(text, keyPrefix);
+    return nodes;
   };
 
   const renderOrderedLine = (line: string, lineIndex: number) => {
@@ -347,21 +302,8 @@ export function PostContent({
           beacon={trimmed}
           onOpenThread={onOpenThread}
           onSelectHashtag={onSelectHashtag}
+          onSelectUser={onSelectUser}
         />
-      );
-    }
-
-    if (/^(?:nostr:)?(npub1|nprofile1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/i.test(trimmed)) {
-      return (
-        <div key={`npub-line-${lineIndex}`} className="my-1">
-          <button
-            type="button"
-            onClick={(e) => handleNostrUriClick(e, trimmed)}
-            className="text-sm text-blue-400 hover:underline break-all text-left cursor-pointer"
-          >
-            {trimmed}
-          </button>
-        </div>
       );
     }
 
@@ -407,15 +349,20 @@ export function PostContent({
     const hasInlineImage = parts.some((part) => IMAGE_URL_REGEX.test(part.trim()));
 
     if (!hasInlineImage) {
+      const eventNodes = renderTextWithEventCards(line, `line-${lineIndex}`);
       return (
-        <div key={`line-${lineIndex}`} className="min-w-0">
-          <p
-            className={`whitespace-pre-wrap break-words min-w-0 ${
-              isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
-            }`}
-          >
-            {renderTextBody(line, `line-${lineIndex}`)}
-          </p>
+        <div key={`line-${lineIndex}`} className="min-w-0 space-y-1">
+          {eventNodes.length > 0 ? (
+            eventNodes
+          ) : (
+            <p
+              className={`whitespace-pre-wrap break-words min-w-0 ${
+                isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+              }`}
+            >
+              {renderTextChunk(line, `line-raw-${lineIndex}`)}
+            </p>
+          )}
           {hinotrFromLine && <HinotrLinkCard url={hinotrFromLine} />}
           {ytFromLine && <YouTubeLinkCard info={ytFromLine} />}
         </div>
@@ -442,15 +389,23 @@ export function PostContent({
           if (!trimmedPart) return null;
           const ytInPart = findYouTubeInText(part);
           const hinotrInPart = findHinotrUrlInText(part);
+          const partEventNodes = renderTextWithEventCards(
+            part,
+            `inline-${lineIndex}-${partIndex}`
+          );
           return (
-            <div key={`inline-txt-${lineIndex}-${partIndex}`} className="min-w-0">
-              <p
-                className={`whitespace-pre-wrap break-words min-w-0 ${
-                  isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
-                }`}
-              >
-                {renderTextBody(part, `inline-${lineIndex}-${partIndex}`)}
-              </p>
+            <div key={`inline-txt-${lineIndex}-${partIndex}`} className="min-w-0 space-y-1">
+              {partEventNodes.length > 0 ? (
+                partEventNodes
+              ) : (
+                <p
+                  className={`whitespace-pre-wrap break-words min-w-0 ${
+                    isMain ? 'text-base leading-relaxed' : 'text-sm leading-normal'
+                  }`}
+                >
+                  {renderTextChunk(part, `inline-raw-${lineIndex}-${partIndex}`)}
+                </p>
+              )}
               {hinotrInPart && <HinotrLinkCard url={hinotrInPart} />}
               {ytInPart && <YouTubeLinkCard info={ytInPart} />}
             </div>
