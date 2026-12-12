@@ -55,6 +55,10 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
 
   const isDark = theme === 'dark';
 
+  const primaryOrangeButtonClass = isDark
+    ? 'bg-orange-400/20 hover:bg-orange-400/30 text-orange-200 border border-orange-300/30'
+    : 'bg-[#FEE9D6] hover:bg-[#FDD8B5] text-orange-950 border border-orange-200/90 shadow-xs';
+
   const resetAndClose = () => {
     setStep('intro');
     setUsername('');
@@ -161,7 +165,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                 className={`w-7 h-7 rounded-lg flex items-center justify-center text-sm font-bold ${
                   isDark
                     ? 'bg-orange-400/20 text-orange-200'
-                    : 'bg-orange-100 text-orange-700'
+                    : 'bg-[#FEE9D6] text-orange-950 border border-orange-200/80'
                 }`}
               >
                 N
@@ -203,7 +207,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
             <button
               type="button"
               onClick={handleGenerateKey}
-              className="w-full py-3.5 px-5 rounded-full font-bold text-sm bg-orange-300 hover:bg-orange-200 text-zinc-950 flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+              className={`w-full py-3.5 px-5 rounded-full font-bold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer ${primaryOrangeButtonClass}`}
             >
               <KeyRound size={16} />
               <span>秘密鍵を作る</span>
@@ -240,7 +244,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                 className={`w-full px-4 py-3 rounded-xl border text-sm focus:outline-none transition ${
                   isDark
                     ? 'bg-zinc-950/70 border-zinc-700 focus:border-orange-300 text-white placeholder:text-zinc-500'
-                    : 'bg-gray-50 border-gray-300 focus:border-orange-400 text-gray-900 placeholder:text-gray-400'
+                    : 'bg-gray-50 border-gray-300 focus:border-orange-300 text-gray-900 placeholder:text-gray-400'
                 }`}
               />
 
@@ -252,7 +256,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
             <button
               type="submit"
               disabled={isCreating}
-              className="w-full py-3.5 px-5 rounded-full font-bold text-sm bg-orange-300 hover:bg-orange-200 disabled:opacity-50 text-zinc-950 flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+              className={`w-full py-3.5 px-5 rounded-full font-bold text-sm disabled:opacity-50 flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer ${primaryOrangeButtonClass}`}
             >
               <UserPlus size={16} />
               <span>{isCreating ? '作成中...' : 'アカウントを作成'}</span>
