@@ -95,6 +95,14 @@ function extractBech32FromUrl(): string | null {
   return null;
 }
 
+function resetUrlToHome() {
+  try {
+    if (extractBech32FromUrl() || window.location.pathname !== '/' || window.location.search || window.location.hash) {
+      window.history.replaceState(null, '', '/');
+    }
+  } catch {}
+}
+
 export default function App() {
   const [mode, setMode] = useState<AppMode>('PHANTOM');
   const [hinotoriDate, setHinotoriDate] = useState<string>(() => getDefaultHinotoriDateString());
@@ -369,6 +377,7 @@ export default function App() {
 
   const handleLogout = () => {
     setAuth(null);
+    resetUrlToHome();
   };
 
   const themeClasses = {
@@ -474,7 +483,10 @@ export default function App() {
 
         <ThreadModal
           post={selectedThreadPost}
-          onClose={() => setSelectedThreadPost(null)}
+          onClose={() => {
+            setSelectedThreadPost(null);
+            resetUrlToHome();
+          }}
           onSelectHashtag={(tag) => setSelectedHashtag(tag)}
           onOpenThread={(targetPost) => setSelectedThreadPost(targetPost as PostCardPost)}
           onSelectUser={(targetPubkey, targetProfile) =>
@@ -534,7 +546,10 @@ export default function App() {
           auth={auth}
           mode={mode}
           initialProfile={profileTarget?.initialProfile}
-          onClose={() => setProfileTarget(null)}
+          onClose={() => {
+            setProfileTarget(null);
+            resetUrlToHome();
+          }}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenLogin={() => {
             const targetPk = profileTarget?.pubkey ?? null;
