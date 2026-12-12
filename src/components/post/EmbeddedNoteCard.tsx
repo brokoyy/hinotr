@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
+import { RotateCw } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
-import { pool, DEFAULT_RELAYS, normalizeRelayUrl } from '../../lib/nostr';
+import { pool, DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl } from '../../lib/nostr';
 import { PostContent } from './PostContent';
 import { parseSfxSong, extractSfxSongTitleFromTags } from './SfxSongCard';
 
@@ -16,17 +17,38 @@ interface EmbeddedNoteCardProps {
   beacon: string;
   onOpenThread?: (post: TimelinePost) => void;
   onSelectHashtag?: (tag: string) => void;
+  onSelectUser?: (pubkey: string) => void;
+}
+
+function getAllCandidateRelays(extraRelays?: string[]): string[] {
+  const readRelays = (() => {
+    try {
+      return getReadRelays();
+    } catch {
+      return [];
+    }
+  })();
+
+  return Array.from(
+    new Set(
+      [...(extraRelays || []), ...readRelays, ...DEFAULT_RELAYS]
+        .map(normalizeRelayUrl)
+        .filter(Boolean)
+    )
+  );
 }
 
 export function EmbeddedNoteCard({
   beacon,
   onOpenThread,
   onSelectHashtag,
+  onSelectUser,
 }: EmbeddedNoteCardProps) {
   const [targetEvent, setTargetEvent] = useState<NostrEvent | null>(null);
   const [mergedTags, setMergedTags] = useState<string[][]>([]);
   const [profile, setProfile] = useState<EmbeddedProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [attemptKey, setAttemptKey] = useState(0);
 
   const formatPubkey = (hex: string) => {
     try {
@@ -37,58 +59,64 @@ export function EmbeddedNoteCard({
     }
   };
 
+  const retryFetch = useCallback(() => {
+    setTargetEvent(null);
+    setLoading(true);
+    setAttemptKey((prev) => prev + 1);
+  }, []);
+
   useEffect(() => {
     let isMounted = true;
 
     const fetchTarget = async () => {
+      setLoading(true);
       try {
-        const cleanBeacon = beacon.replace(/^nostr:/i, '');
+        const cleanBeacon = beacon.replace(/^nostr:/i, '').trim();
+        const decoded = nip19.decode(cleanBeacon);
         let event: NostrEvent | null = null;
-        let queryRelays = DEFAULT_RELAYS;
+        let queryRelays = getAllCandidateRelays();
 
-        if (cleanBeacon.startsWith('note1') || cleanBeacon.startsWith('nevent1')) {
-          const decoded = nip19.decode(cleanBeacon);
-          let eventId = '';
-          if (decoded.type === 'note') {
-            eventId = decoded.data;
-          } else if (decoded.type === 'nevent') {
-            eventId = decoded.data.id;
-            if (decoded.data.relays?.length) {
-              queryRelays = Array.from(
-                new Set([
-                  ...decoded.data.relays.map(normalizeRelayUrl).filter(Boolean),
-                  ...DEFAULT_RELAYS,
-                ])
-              );
-            }
-          }
+        if (decoded.type === 'note' || decoded.type === 'nevent') {
+          const eventId = decoded.type === 'note' ? decoded.data : decoded.data.id;
+          const extraRelays = decoded.type === 'nevent' ? decoded.data.relays : undefined;
+          queryRelays = getAllCandidateRelays(extraRelays);
 
           if (eventId) {
             event = await pool.get(queryRelays, { ids: [eventId] });
-          }
-        } else if (cleanBeacon.startsWith('naddr1')) {
-          const decoded = nip19.decode(cleanBeacon);
-          if (decoded.type === 'naddr') {
-            const { kind, pubkey: addrPubkey, identifier, relays: addrRelays } = decoded.data;
-            if (addrRelays?.length) {
-              queryRelays = Array.from(
-                new Set([
-                  ...addrRelays.map(normalizeRelayUrl).filter(Boolean),
-                  ...DEFAULT_RELAYS,
-                ])
-              );
+            if (!event) {
+              const queried = await pool.querySync(queryRelays, {
+                ids: [eventId],
+                limit: 3,
+              } as any);
+              if (queried.length > 0) {
+                event = queried[0];
+              }
             }
+          }
+        } else if (decoded.type === 'naddr') {
+          const { kind, pubkey: addrPubkey, identifier, relays: addrRelays } = decoded.data;
+          queryRelays = getAllCandidateRelays(addrRelays);
 
-            const matchedEvents = await pool.querySync(queryRelays, {
+          const filterWithD: Record<string, any> = {
+            kinds: [kind],
+            authors: [addrPubkey],
+            limit: 5,
+          };
+          if (identifier !== undefined) {
+            filterWithD['#d'] = [identifier];
+          }
+
+          let matchedEvents = await pool.querySync(queryRelays, filterWithD as any);
+          if (matchedEvents.length === 0 && identifier) {
+            matchedEvents = await pool.querySync(queryRelays, {
               kinds: [kind],
               authors: [addrPubkey],
-              '#d': [identifier],
-              limit: 1,
+              limit: 5,
             } as any);
+          }
 
-            if (matchedEvents.length > 0) {
-              event = matchedEvents.sort((a, b) => b.created_at - a.created_at)[0];
-            }
+          if (matchedEvents.length > 0) {
+            event = matchedEvents.sort((a, b) => b.created_at - a.created_at)[0];
           }
         }
 
@@ -121,12 +149,14 @@ export function EmbeddedNoteCard({
             authors: [event.pubkey],
           });
           if (profileEvent && isMounted) {
-            const data = JSON.parse(profileEvent.content);
-            setProfile({
-              name: data.name,
-              display_name: data.display_name,
-              picture: data.picture,
-            });
+            try {
+              const data = JSON.parse(profileEvent.content);
+              setProfile({
+                name: data.name,
+                display_name: data.display_name,
+                picture: data.picture,
+              });
+            } catch {}
           }
         }
       } catch (e) {
@@ -140,7 +170,7 @@ export function EmbeddedNoteCard({
     return () => {
       isMounted = false;
     };
-  }, [beacon]);
+  }, [beacon, attemptKey]);
 
   if (loading) {
     return (
@@ -163,7 +193,7 @@ export function EmbeddedNoteCard({
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className="my-2 p-3 rounded-xl text-xs font-mono truncate min-w-0"
+        className="my-2 p-3 rounded-xl text-xs font-mono flex items-center justify-between gap-2 min-w-0"
         style={{
           backgroundColor: '#0f172a',
           borderColor: '#1e293b',
@@ -171,7 +201,19 @@ export function EmbeddedNoteCard({
           borderWidth: '1px',
         }}
       >
-        引用投稿が見つかりませんでした ({beacon})
+        <span className="truncate">引用投稿が見つかりませんでした ({beacon})</span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            retryFetch();
+          }}
+          title="再読み込み"
+          aria-label="再読み込み"
+          className="p-1 rounded hover:bg-white/10 text-slate-300 flex-shrink-0 cursor-pointer"
+        >
+          <RotateCw size={12} />
+        </button>
       </div>
     );
   }
@@ -201,7 +243,16 @@ export function EmbeddedNoteCard({
       }}
     >
       <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
+        <div
+          onClick={(e) => {
+            if (!onSelectUser) return;
+            e.stopPropagation();
+            onSelectUser(targetEvent.pubkey);
+          }}
+          className={`flex items-center gap-2 min-w-0 ${
+            onSelectUser ? 'hover:opacity-85 cursor-pointer' : ''
+          }`}
+        >
           {profile?.picture ? (
             <img
               src={profile.picture}
@@ -228,6 +279,7 @@ export function EmbeddedNoteCard({
           tags={mergedTags}
           onSelectHashtag={onSelectHashtag}
           onOpenThread={onOpenThread}
+          onSelectUser={onSelectUser}
         />
       </div>
     </div>
