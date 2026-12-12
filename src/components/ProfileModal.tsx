@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Copy,
   Check,
+  Link2,
   MessageCircle,
   Repeat2,
   Star,
@@ -50,6 +51,8 @@ interface ProfileModalProps {
   initialProfile?: ProfileMetadata | null;
   onClose: () => void;
   onOpenSettings: () => void;
+  onOpenLogin?: () => void;
+  onOpenCreateAccount?: () => void;
   onSelectHashtag?: (tag: string) => void;
   onOpenThread?: (post: any) => void;
   isDark?: boolean;
@@ -214,6 +217,8 @@ export function ProfileModal({
   initialProfile,
   onClose,
   onOpenSettings,
+  onOpenLogin,
+  onOpenCreateAccount,
   onSelectHashtag,
   onOpenThread,
   isDark = true,
@@ -227,6 +232,8 @@ export function ProfileModal({
   const [rawContentObj, setRawContentObj] = useState<Record<string, any>>({});
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [guestPromptMsg, setGuestPromptMsg] = useState<string | null>(null);
 
   const [isFollowing, setIsFollowing] = useState(false);
   const [isTogglingFollow, setIsTogglingFollow] = useState(false);
@@ -254,7 +261,12 @@ export function ProfileModal({
 
   const [isEditing, setIsEditing] = useState(false);
 
+  const isGuest = !auth?.pubkey;
   const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
+
+  const promptGuestAction = (message: string) => {
+    setGuestPromptMsg(message);
+  };
 
   const hydrateAuthors = async (
     pubkeys: string[],
@@ -433,6 +445,7 @@ export function ProfileModal({
     if (!isOpen || !pubkey) {
       setIsEditing(false);
       setShowScrollTop(false);
+      setGuestPromptMsg(null);
       setZapTargetEvent(null);
       setRepostTargetEvent(null);
       setComposerMode(null);
@@ -441,6 +454,7 @@ export function ProfileModal({
     }
 
     setShowScrollTop(false);
+    setGuestPromptMsg(null);
     if (modalScrollRef.current) {
       modalScrollRef.current.scrollTop = 0;
     }
@@ -632,6 +646,8 @@ export function ProfileModal({
     }
   })();
 
+  const profileShareUrl = `${window.location.origin}/?npub=${encodeURIComponent(npub)}`;
+
   const profileAuthor = toAuthorInfo(pubkey, metadata ?? undefined);
   const displayName = profileAuthor.name;
   const handle = profileAuthor.handle;
@@ -653,7 +669,19 @@ export function ProfileModal({
     } catch {}
   };
 
+  const handleCopyProfileLink = async () => {
+    try {
+      await navigator.clipboard.writeText(profileShareUrl);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1500);
+    } catch {}
+  };
+
   const handleToggleFollow = async () => {
+    if (isGuest) {
+      promptGuestAction('フォローするにはログインまたは新規登録が必要です。');
+      return;
+    }
     if (!auth?.pubkey || !pubkey || isOwnProfile || isTogglingFollow) {
       return;
     }
@@ -693,6 +721,10 @@ export function ProfileModal({
   };
 
   const handleReactionClick = async (targetEv: NostrEvent) => {
+    if (isGuest) {
+      promptGuestAction('リアクションを送るにはログインまたは新規登録が必要です。');
+      return;
+    }
     if (reactingId === targetEv.id) return;
 
     const picked = pickRandomCustomReaction(mode);
@@ -871,6 +903,10 @@ export function ProfileModal({
                   <button
                     type="button"
                     onClick={() => {
+                      if (isGuest) {
+                        promptGuestAction('返信するにはログインまたは新規登録が必要です。');
+                        return;
+                      }
                       setComposerTargetEvent(ev);
                       setComposerMode('reply');
                     }}
@@ -885,7 +921,13 @@ export function ProfileModal({
                 <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
-                    onClick={() => setRepostTargetEvent(ev)}
+                    onClick={() => {
+                      if (isGuest) {
+                        promptGuestAction('リポストするにはログインまたは新規登録が必要です。');
+                        return;
+                      }
+                      setRepostTargetEvent(ev);
+                    }}
                     disabled={repostingId === ev.id}
                     aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
                     title={hasReposted ? 'リポスト済' : 'リポスト'}
@@ -945,7 +987,13 @@ export function ProfileModal({
                 <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
-                    onClick={() => setZapTargetEvent(ev)}
+                    onClick={() => {
+                      if (isGuest) {
+                        promptGuestAction('Zap を送るにはログインまたは新規登録が必要です。');
+                        return;
+                      }
+                      setZapTargetEvent(ev);
+                    }}
                     aria-label="Zap"
                     title={authorInfo.lud16 ? `Zap (${authorInfo.lud16})` : 'Zap'}
                     className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
@@ -975,6 +1023,14 @@ export function ProfileModal({
       </article>
     );
   };
+
+  const guestLoginBtnClass = isDark
+    ? 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30'
+    : 'bg-[#E3F8FE] hover:bg-[#CFF0FA] text-sky-950 border border-sky-200/90';
+
+  const guestCreateBtnClass = isDark
+    ? 'bg-orange-400/20 hover:bg-orange-400/30 text-orange-200 border border-orange-300/30'
+    : 'bg-[#FEE9D6] hover:bg-[#FDD8B5] text-orange-950 border border-orange-200/90';
 
   return (
     <div
@@ -1067,7 +1123,7 @@ export function ProfileModal({
                 isDark ? 'border-slate-800' : 'border-slate-200'
               }`}
             >
-              <div className="-mt-10 mb-3 flex items-end justify-between gap-2">
+              <div className="-mt-10 mb-3 flex items-end justify-between gap-2 flex-wrap">
                 {metadata?.picture ? (
                   <img
                     src={metadata.picture}
@@ -1086,14 +1142,24 @@ export function ProfileModal({
                   </div>
                 )}
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
                     onClick={handleCopyNpub}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition cursor-pointer"
                   >
                     {copied ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copied ? 'コピー済' : 'npub'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyProfileLink}
+                    title={profileShareUrl}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition cursor-pointer"
+                  >
+                    {linkCopied ? <Check size={12} /> : <Link2 size={12} />}
+                    <span>{linkCopied ? 'リンクコピー済' : 'リンク'}</span>
                   </button>
 
                   {isOwnProfile ? (
@@ -1103,7 +1169,7 @@ export function ProfileModal({
                         setShowScrollTop(false);
                         setIsEditing(true);
                       }}
-                      className="flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border border-slate-700 hover:border-slate-500 transition"
+                      className="flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border border-slate-700 hover:border-slate-500 transition cursor-pointer"
                     >
                       <SquarePen size={12} strokeWidth={1.8} />
                       <span>プロフィールを編集</span>
@@ -1114,7 +1180,7 @@ export function ProfileModal({
                         type="button"
                         onClick={handleToggleFollow}
                         disabled={isTogglingFollow}
-                        className={`flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border transition disabled:opacity-50 ${
+                        className={`flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border transition disabled:opacity-50 cursor-pointer ${
                           isFollowing
                             ? 'border-blue-500 bg-blue-600/20 text-blue-300 hover:border-red-500 hover:bg-red-500/15 hover:text-red-300'
                             : 'border-blue-500 bg-blue-600 text-white hover:bg-blue-500'
@@ -1187,6 +1253,49 @@ export function ProfileModal({
 
                   <div className="pt-1 text-[11px] font-mono opacity-50 break-all">
                     {npub}
+                  </div>
+                </div>
+              )}
+
+              {isGuest && (
+                <div
+                  className={`mt-4 p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isDark
+                      ? 'bg-white/[0.03] border-slate-800 text-slate-200'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src="/Illumination.png"
+                      alt="hinotr"
+                      className="w-9 h-9 object-contain flex-shrink-0 select-none pointer-events-none"
+                    />
+                    <div className="text-left min-w-0">
+                      <div className="text-xs font-bold">
+                        {guestPromptMsg || 'Nostr を始めてこの人をフォローしませんか？'}
+                      </div>
+                      <div className="text-[11px] opacity-70">
+                        A Nostr client by B&apos;z fans, for B&apos;z fans.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenLogin?.()}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${guestLoginBtnClass}`}
+                    >
+                      ログイン
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateAccount?.()}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${guestCreateBtnClass}`}
+                    >
+                      新しく始める
+                    </button>
                   </div>
                 </div>
               )}
