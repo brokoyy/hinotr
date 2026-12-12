@@ -62,7 +62,19 @@ function resolvePitchHz(pitch: number | string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function parseSfxSong(rawText: string): SfxSongData | null {
+export function extractSfxSongTitleFromTags(tags?: string[][]): string | undefined {
+  if (!Array.isArray(tags)) return undefined;
+  const dTag = tags.find((t) => t[0] === 'd' && typeof t[1] === 'string');
+  if (!dTag) return undefined;
+  const raw = dTag[1].trim();
+  if (raw.startsWith('sfx-song/')) {
+    const sub = raw.slice('sfx-song/'.length).trim();
+    return sub || undefined;
+  }
+  return undefined;
+}
+
+export function parseSfxSong(rawText: string, fallbackTitle?: string): SfxSongData | null {
   if (!rawText) return null;
   const trimmed = rawText.trim();
   const startIdx = trimmed.indexOf('{');
@@ -89,9 +101,14 @@ export function parseSfxSong(rawText: string): SfxSongData | null {
     const bpm =
       typeof candidate.bpm === 'number' && candidate.bpm > 0 ? candidate.bpm : 120;
 
+    const resolvedTitle =
+      typeof candidate.title === 'string' && candidate.title.trim()
+        ? candidate.title.trim()
+        : fallbackTitle?.trim() || 'Untitled Song';
+
     return {
       version: typeof candidate.version === 'number' ? candidate.version : 1,
-      title: typeof candidate.title === 'string' && candidate.title.trim() ? candidate.title.trim() : 'Untitled Song',
+      title: resolvedTitle,
       bpm,
       loop: Boolean(candidate.loop),
       tracks: candidate.tracks,
@@ -263,7 +280,7 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
       onClick={(e) => e.stopPropagation()}
       className={`rounded-2xl border p-3.5 transition ${
         compact
-          ? 'bg-slate-900/80 border-slate-700/80 text-white'
+          ? 'bg-slate-950/70 border-slate-700/80 text-white'
           : 'bg-slate-900/90 border-slate-700/90 text-white shadow-sm'
       }`}
     >
@@ -306,7 +323,6 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
         </div>
       </div>
 
-      {/* トラック構成の簡易バッジ */}
       <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
         {song.tracks.map((tr, idx) => (
           <span
