@@ -336,18 +336,20 @@ export default function App() {
     privkeyHex: string;
   }) => {
     const returnPubkey = pendingProfileAfterAuth;
-    setAuth({
-      method: 'nsec',
-      pubkey: derivedPubkey,
-      privkeyHex,
-    });
+    setAuth(
+      privkeyHex
+        ? { method: 'nsec', pubkey: derivedPubkey, privkeyHex }
+        : { method: 'nip07', pubkey: derivedPubkey }
+    );
     setPendingProfileAfterAuth(null);
     if (returnPubkey) {
       setProfileTarget({ pubkey: returnPubkey });
     }
   };
 
-  const handleCreateAccountSuccess = ({ auth: createdAuth }: {
+  const handleCreateAccountSuccess = ({
+    auth: createdAuth,
+  }: {
     pubkey: string;
     privkeyHex: string;
     auth: StoredAuth;
