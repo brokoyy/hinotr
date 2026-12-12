@@ -55,6 +55,7 @@ interface ProfileModalProps {
   onOpenCreateAccount?: () => void;
   onSelectHashtag?: (tag: string) => void;
   onOpenThread?: (post: any) => void;
+  onSelectUser?: (pubkey: string, profile?: ProfileMetadata | null) => void;
   isDark?: boolean;
 }
 
@@ -74,7 +75,8 @@ interface ProfileFeedItem {
 
 const POST_FETCH_LIMIT = 178;
 const SCROLL_TOP_THRESHOLD = 120;
-const URL_REGEX = /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])/gi;
+const ABOUT_TOKEN_REGEX =
+  /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])|(?:nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nprofile1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
 function normalizeHttpUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -91,37 +93,98 @@ function normalizeHttpUrl(rawUrl: string): string | null {
   }
 }
 
-function renderTextWithLinks(text: string): React.ReactNode[] {
+function renderAboutText(
+  text: string,
+  handlers: {
+    onSelectUser?: (pubkey: string) => void;
+    onOpenThread?: (post: any) => void;
+  }
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let lastIndex = 0;
 
-  for (const match of text.matchAll(URL_REGEX)) {
-    const matchedText = match[0];
+  for (const match of text.matchAll(ABOUT_TOKEN_REGEX)) {
+    const fullMatch = match[0];
+    const urlMatch = match[1];
+    const bech32Match = match[2];
     const index = match.index ?? 0;
 
     if (index > lastIndex) {
       nodes.push(text.slice(lastIndex, index));
     }
 
-    const safeHref = normalizeHttpUrl(matchedText);
-    if (safeHref) {
+    if (urlMatch) {
+      const safeHref = normalizeHttpUrl(urlMatch);
+      if (safeHref) {
+        nodes.push(
+          <a
+            key={`url-${index}-${urlMatch}`}
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-blue-400 hover:underline break-all"
+          >
+            {urlMatch}
+          </a>
+        );
+      } else {
+        nodes.push(urlMatch);
+      }
+    } else if (bech32Match) {
       nodes.push(
-        <a
-          key={`url-${index}-${matchedText}`}
-          href={safeHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="text-blue-400 hover:underline break-all"
+        <button
+          key={`nostr-${index}-${bech32Match}`}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            try {
+              const decoded = nip19.decode(bech32Match);
+              if (decoded.type === 'npub') {
+                handlers.onSelectUser?.(decoded.data);
+              } else if (decoded.type === 'nprofile') {
+                handlers.onSelectUser?.(decoded.data.pubkey);
+              } else if (decoded.type === 'note') {
+                handlers.onOpenThread?.({
+                  id: decoded.data,
+                  pubkey: '',
+                  created_at: 0,
+                  kind: 1,
+                  tags: [],
+                  content: '',
+                  sig: '',
+                });
+              } else if (decoded.type === 'nevent') {
+                handlers.onOpenThread?.({
+                  id: decoded.data.id,
+                  pubkey: decoded.data.author || '',
+                  created_at: 0,
+                  kind: decoded.data.kind || 1,
+                  tags: [],
+                  content: '',
+                  sig: '',
+                });
+              } else if (decoded.type === 'naddr') {
+                handlers.onOpenThread?.({
+                  id: `naddr:${decoded.data.kind}:${decoded.data.pubkey}:${decoded.data.identifier || ''}`,
+                  pubkey: decoded.data.pubkey,
+                  created_at: 0,
+                  kind: decoded.data.kind,
+                  tags: decoded.data.identifier ? [['d', decoded.data.identifier]] : [],
+                  content: '',
+                  sig: '',
+                });
+              }
+            } catch {}
+          }}
+          className="text-blue-400 hover:underline break-all text-left cursor-pointer"
         >
-          {matchedText}
-        </a>
+          {fullMatch}
+        </button>
       );
-    } else {
-      nodes.push(matchedText);
     }
 
-    lastIndex = index + matchedText.length;
+    lastIndex = index + fullMatch.length;
   }
 
   if (lastIndex < text.length) {
@@ -221,6 +284,7 @@ export function ProfileModal({
   onOpenCreateAccount,
   onSelectHashtag,
   onOpenThread,
+  onSelectUser,
   isDark = true,
 }: ProfileModalProps) {
   const { closeFromUi } = useBackButton(Boolean(isOpen && pubkey), onClose);
@@ -866,10 +930,26 @@ export function ProfileModal({
             <img
               src={authorInfo.picture}
               alt={authorInfo.name}
-              className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+              onClick={(e) => {
+                if (!onSelectUser) return;
+                e.stopPropagation();
+                onSelectUser(ev.pubkey);
+              }}
+              className={`w-10 h-10 rounded-full object-cover flex-shrink-0 ${
+                onSelectUser ? 'hover:opacity-85 cursor-pointer transition' : ''
+              }`}
             />
           ) : (
-            <div className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
+            <div
+              onClick={(e) => {
+                if (!onSelectUser) return;
+                e.stopPropagation();
+                onSelectUser(ev.pubkey);
+              }}
+              className={`w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+                onSelectUser ? 'hover:opacity-85 cursor-pointer transition' : ''
+              }`}
+            >
               {authorInfo.name.slice(0, 2).toUpperCase()}
             </div>
           )}
@@ -891,6 +971,7 @@ export function ProfileModal({
                 tags={ev.tags}
                 onSelectHashtag={onSelectHashtag}
                 onOpenThread={onOpenThread as any}
+                onSelectUser={onSelectUser}
               />
             </div>
 
@@ -1223,7 +1304,10 @@ export function ProfileModal({
 
                   {metadata?.about && (
                     <p className="text-sm leading-relaxed whitespace-pre-wrap break-words opacity-90">
-                      {renderTextWithLinks(metadata.about)}
+                      {renderAboutText(metadata.about, {
+                        onSelectUser: onSelectUser ? (pk) => onSelectUser(pk) : undefined,
+                        onOpenThread,
+                      })}
                     </p>
                   )}
 
@@ -1273,7 +1357,7 @@ export function ProfileModal({
                     />
                     <div className="text-left min-w-0">
                       <div className="text-xs font-bold">
-                        {guestPromptMsg || 'Nostr を始めるWonderful Opportunity！'}
+                        {guestPromptMsg || 'hinotr で Nostr を始めてみませんか？'}
                       </div>
                       <div className="text-[11px] opacity-70">
                         A Nostr client by B&apos;z fans, for B&apos;z fans.
