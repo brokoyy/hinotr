@@ -4,6 +4,7 @@ import type { Event as NostrEvent } from 'nostr-tools';
 import type { TimelinePost } from '../../types/nostr';
 import { pool, DEFAULT_RELAYS, normalizeRelayUrl } from '../../lib/nostr';
 import { PostContent } from './PostContent';
+import { parseSfxSong, extractSfxSongTitleFromTags } from './SfxSongCard';
 
 interface EmbeddedProfile {
   name?: string;
@@ -94,7 +95,6 @@ export function EmbeddedNoteCard({
         if (event && isMounted) {
           setTargetEvent(event);
 
-          // リアクション (kind: 7) の場合、自身に emoji タグが無ければ参照先イベントの emoji タグも補完
           let tagsToUse = event.tags || [];
           const hasEmojiTag = tagsToUse.some((t) => t[0] === 'emoji');
           if (event.kind === 7 && !hasEmojiTag) {
@@ -180,6 +180,9 @@ export function EmbeddedNoteCard({
   const addrTitle = targetEvent.tags?.find((t) => t[0] === 'title' && t[1])?.[1] || null;
   const displayContent =
     targetEvent.kind === 7 && targetEvent.content === '+' ? '♡' : targetEvent.content;
+  const isSfxSongEvent = Boolean(
+    parseSfxSong(displayContent, extractSfxSongTitleFromTags(mergedTags))
+  );
 
   return (
     <div
@@ -214,7 +217,7 @@ export function EmbeddedNoteCard({
           </span>
         </div>
       </div>
-      {addrTitle && (
+      {addrTitle && !isSfxSongEvent && (
         <div className="font-bold text-xs truncate" style={{ color: '#f8fafc' }}>
           {addrTitle}
         </div>
