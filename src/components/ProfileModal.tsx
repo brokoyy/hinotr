@@ -38,6 +38,8 @@ import {
 } from '../lib/customReactions';
 import { useBackButton } from '../hooks/useBackButton';
 import { PostContent } from './post/PostContent';
+import { MentionText } from './post/MentionText';
+import { EmbeddedNoteCard } from './post/EmbeddedNoteCard';
 import { RepostChoiceModal } from './post/RepostChoiceModal';
 import { PostComposerModal, type ComposerMode } from './post/PostComposerModal';
 import { ZapModal } from './ZapModal';
@@ -76,7 +78,7 @@ interface ProfileFeedItem {
 const POST_FETCH_LIMIT = 178;
 const SCROLL_TOP_THRESHOLD = 120;
 const ABOUT_TOKEN_REGEX =
-  /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])|(?:nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nprofile1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+  /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])|(?:nostr:)?((?:npub1|nprofile1|nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
 function normalizeHttpUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -98,6 +100,7 @@ function renderAboutText(
   handlers: {
     onSelectUser?: (pubkey: string) => void;
     onOpenThread?: (post: any) => void;
+    onSelectHashtag?: (tag: string) => void;
   }
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -132,56 +135,28 @@ function renderAboutText(
         nodes.push(urlMatch);
       }
     } else if (bech32Match) {
-      nodes.push(
-        <button
-          key={`nostr-${index}-${bech32Match}`}
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            try {
-              const decoded = nip19.decode(bech32Match);
-              if (decoded.type === 'npub') {
-                handlers.onSelectUser?.(decoded.data);
-              } else if (decoded.type === 'nprofile') {
-                handlers.onSelectUser?.(decoded.data.pubkey);
-              } else if (decoded.type === 'note') {
-                handlers.onOpenThread?.({
-                  id: decoded.data,
-                  pubkey: '',
-                  created_at: 0,
-                  kind: 1,
-                  tags: [],
-                  content: '',
-                  sig: '',
-                });
-              } else if (decoded.type === 'nevent') {
-                handlers.onOpenThread?.({
-                  id: decoded.data.id,
-                  pubkey: decoded.data.author || '',
-                  created_at: 0,
-                  kind: decoded.data.kind || 1,
-                  tags: [],
-                  content: '',
-                  sig: '',
-                });
-              } else if (decoded.type === 'naddr') {
-                handlers.onOpenThread?.({
-                  id: `naddr:${decoded.data.kind}:${decoded.data.pubkey}:${decoded.data.identifier || ''}`,
-                  pubkey: decoded.data.pubkey,
-                  created_at: 0,
-                  kind: decoded.data.kind,
-                  tags: decoded.data.identifier ? [['d', decoded.data.identifier]] : [],
-                  content: '',
-                  sig: '',
-                });
-              }
-            } catch {}
-          }}
-          className="text-blue-400 hover:underline break-all text-left cursor-pointer"
-        >
-          {fullMatch}
-        </button>
-      );
+      const lower = bech32Match.toLowerCase();
+      if (lower.startsWith('npub1') || lower.startsWith('nprofile1')) {
+        nodes.push(
+          <MentionText
+            key={`about-npub-${index}-${bech32Match}`}
+            text={fullMatch}
+            tags={[]}
+            onSelectHashtag={handlers.onSelectHashtag}
+            onSelectUser={handlers.onSelectUser}
+          />
+        );
+      } else {
+        nodes.push(
+          <EmbeddedNoteCard
+            key={`about-event-${index}-${bech32Match}`}
+            beacon={fullMatch}
+            onOpenThread={handlers.onOpenThread}
+            onSelectHashtag={handlers.onSelectHashtag}
+            onSelectUser={handlers.onSelectUser}
+          />
+        );
+      }
     }
 
     lastIndex = index + fullMatch.length;
@@ -1303,12 +1278,13 @@ export function ProfileModal({
                   </div>
 
                   {metadata?.about && (
-                    <p className="text-sm leading-relaxed whitespace-pre-wrap break-words opacity-90">
+                    <div className="text-sm leading-relaxed whitespace-pre-wrap break-words opacity-90">
                       {renderAboutText(metadata.about, {
                         onSelectUser: onSelectUser ? (pk) => onSelectUser(pk) : undefined,
                         onOpenThread,
+                        onSelectHashtag,
                       })}
-                    </p>
+                    </div>
                   )}
 
                   {metadata?.website &&
