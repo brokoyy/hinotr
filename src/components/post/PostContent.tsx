@@ -5,7 +5,11 @@ import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
 import { MentionText } from './MentionText';
 import { ParsedContent } from '../EmojiParser';
-import { parseSfxSong, SfxSongCard } from './SfxSongCard';
+import {
+  parseSfxSong,
+  extractSfxSongTitleFromTags,
+  SfxSongCard,
+} from './SfxSongCard';
 
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
@@ -181,7 +185,10 @@ export function PostContent({
 }: PostContentProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const sfxSong = useMemo(() => parseSfxSong(content), [content]);
+  const sfxSong = useMemo(() => {
+    const tagTitle = extractSfxSongTitleFromTags(tags);
+    return parseSfxSong(content, tagTitle);
+  }, [content, tags]);
 
   if (sfxSong) {
     return (
