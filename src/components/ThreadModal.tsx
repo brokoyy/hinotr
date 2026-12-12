@@ -7,6 +7,9 @@ import {
   Star,
   Heart,
   Zap,
+  AlertTriangle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import type { AppMode, TimelinePost, Theme } from '../types/nostr';
 import {
@@ -56,6 +59,26 @@ interface Profile {
 
 const ANY_NOSTR_BEACON_REGEX =
   /(?:nostr:)?(?:nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/i;
+const NSFW_HASHTAG_REGEX = /(?:^|[^\p{L}\p{N}_])#nsfw(?=$|[^\p{L}\p{N}_])/iu;
+
+function getContentWarningReason(ev: NostrEvent): string | null {
+  if (Array.isArray(ev.tags)) {
+    const cwTag = ev.tags.find((t) => t[0] === 'content-warning');
+    if (cwTag) {
+      return cwTag[1]?.trim() || 'NSFW / センシティブな内容';
+    }
+    const hasNsfwTag = ev.tags.some(
+      (t) => t[0] === 't' && typeof t[1] === 'string' && t[1].trim().toLowerCase() === 'nsfw'
+    );
+    if (hasNsfwTag) {
+      return 'NSFW';
+    }
+  }
+  if (NSFW_HASHTAG_REGEX.test(ev.content || '')) {
+    return 'NSFW';
+  }
+  return null;
+}
 
 function formatZapAmount(sats: number): string {
   if (sats >= 1000) {
@@ -139,6 +162,8 @@ export function ThreadModal({
   const [allThreadReactions, setAllThreadReactions] = useState<Record<string, NostrEvent[]>>({});
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
   const [loading, setLoading] = useState(false);
+
+  const [revealedNsfwMap, setRevealedNsfwMap] = useState<Record<string, boolean>>({});
 
   const [myReactionsMap, setMyReactionsMap] = useState<Record<string, StoredReactionInfo>>({});
   const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
@@ -544,6 +569,10 @@ export function ThreadModal({
     const replyToName = parentEv ? getDisplayName(parentEv.pubkey) : null;
     const clientName = getClientName(ev.tags);
 
+    const nsfwReason = getContentWarningReason(ev);
+    const isNsfw = Boolean(nsfwReason);
+    const isNsfwRevealed = Boolean(revealedNsfwMap[ev.id]);
+
     const evReactions = allThreadReactions[ev.id] || [];
     const myReaction = myReactionsMap[ev.id];
     const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
@@ -561,9 +590,12 @@ export function ThreadModal({
     return (
       <div
         key={ev.id}
-        onClick={() => handleSelectPost(ev)}
+        onClick={() => {
+          if (isNsfw && !isNsfwRevealed) return;
+          handleSelectPost(ev);
+        }}
         className={`p-4 border-b transition ${
-          !isMain
+          !isMain && !(isNsfw && !isNsfwRevealed)
             ? isDark
               ? 'cursor-pointer hover:bg-white/[0.03]'
               : 'cursor-pointer hover:bg-black/[0.02]'
@@ -612,15 +644,68 @@ export function ThreadModal({
               <div className="text-xs opacity-60 mt-0.5 truncate">To @{replyToName}</div>
             )}
 
-            <div className="mt-1.5">
-              <PostContent
-                content={ev.content}
-                tags={ev.tags}
-                isMain={isMain}
-                onSelectHashtag={onSelectHashtag}
-                onOpenThread={handleOpenQuotedThread}
-              />
-            </div>
+            {isNsfw && !isNsfwRevealed ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-2 p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle size={16} className="text-amber-400 flex-shrink-0" />
+                  <div className="text-xs min-w-0">
+                    <div className="font-bold text-amber-300 truncate">
+                      NSFW コンテンツ（{nsfwReason}）
+                    </div>
+                    <div className="opacity-75 truncate">
+                      センシティブな内容を含む可能性がある投稿です
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRevealedNsfwMap((prev) => ({ ...prev, [ev.id]: true }));
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition flex-shrink-0 cursor-pointer"
+                >
+                  <Eye size={13} />
+                  <span>表示する</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {isNsfw && isNsfwRevealed && (
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                      <AlertTriangle size={11} />
+                      <span>{nsfwReason}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRevealedNsfwMap((prev) => ({ ...prev, [ev.id]: false }));
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] opacity-70 hover:opacity-100 underline cursor-pointer"
+                    >
+                      <EyeOff size={11} />
+                      <span>隠す</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-1.5">
+                  <PostContent
+                    content={ev.content}
+                    tags={ev.tags}
+                    isMain={isMain}
+                    onSelectHashtag={onSelectHashtag}
+                    onOpenThread={handleOpenQuotedThread}
+                    onSelectUser={onSelectUser as any}
+                  />
+                </div>
+              </>
+            )}
 
             <div
               onClick={(e) => e.stopPropagation()}
