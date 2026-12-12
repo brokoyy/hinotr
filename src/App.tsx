@@ -97,7 +97,12 @@ function extractBech32FromUrl(): string | null {
 
 function resetUrlToHome() {
   try {
-    if (extractBech32FromUrl() || window.location.pathname !== '/' || window.location.search || window.location.hash) {
+    if (
+      extractBech32FromUrl() ||
+      window.location.pathname !== '/' ||
+      window.location.search ||
+      window.location.hash
+    ) {
       window.history.replaceState(null, '', '/');
     }
   } catch {}
@@ -189,6 +194,8 @@ export default function App() {
       return;
     }
     if (!decoded) return;
+
+    resetUrlToHome();
 
     if (decoded.type === 'npub') {
       setProfileTarget({ pubkey: decoded.data });
