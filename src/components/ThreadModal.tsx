@@ -789,9 +789,15 @@ export function ThreadModal({
               元の投稿へ
             </button>
           )}
-          {focusedPost.id === post.id && mode === 'HINOTORI' && (
-            <span className="ml-auto text-xs px-2 py-0.5 rounded bg-orange-500/15 text-orange-400">
-              HINOTORI
+          {focusedPost.id === post.id && (
+            <span
+              className={`ml-auto text-xs font-semibold px-2.5 py-0.5 rounded border ${
+                mode === 'HINOTORI'
+                  ? 'bg-orange-500/15 border-orange-500/30 text-orange-400'
+                  : 'bg-blue-500/15 border-blue-500/30 text-blue-400'
+              }`}
+            >
+              {mode === 'HINOTORI' ? 'HINOTORI' : 'PHANTOM'}
             </span>
           )}
         </div>
