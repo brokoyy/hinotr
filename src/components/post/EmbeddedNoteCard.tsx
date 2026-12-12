@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { RotateCw } from 'lucide-react';
+import { RotateCw, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { pool, DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl } from '../../lib/nostr';
 import { PostContent } from './PostContent';
@@ -50,6 +50,48 @@ export function EmbeddedNoteCard({
   const [loading, setLoading] = useState(true);
   const [attemptKey, setAttemptKey] = useState(0);
 
+  const cleanBeacon = beacon.replace(/^nostr:/i, '').trim();
+
+  const buildFallbackEventFromBeacon = (): TimelinePost | null => {
+    try {
+      const decoded = nip19.decode(cleanBeacon);
+      if (decoded.type === 'note') {
+        return {
+          id: decoded.data,
+          pubkey: '',
+          created_at: 0,
+          kind: 1,
+          tags: [],
+          content: '',
+          sig: '',
+        } as unknown as TimelinePost;
+      }
+      if (decoded.type === 'nevent') {
+        return {
+          id: decoded.data.id,
+          pubkey: decoded.data.author || '',
+          created_at: 0,
+          kind: decoded.data.kind || 1,
+          tags: [],
+          content: '',
+          sig: '',
+        } as unknown as TimelinePost;
+      }
+      if (decoded.type === 'naddr') {
+        return {
+          id: `naddr:${decoded.data.kind}:${decoded.data.pubkey}:${decoded.data.identifier || ''}`,
+          pubkey: decoded.data.pubkey,
+          created_at: 0,
+          kind: decoded.data.kind,
+          tags: decoded.data.identifier ? [['d', decoded.data.identifier]] : [],
+          content: '',
+          sig: '',
+        } as unknown as TimelinePost;
+      }
+    } catch {}
+    return null;
+  };
+
   const formatPubkey = (hex: string) => {
     try {
       const npub = nip19.npubEncode(hex);
@@ -71,7 +113,6 @@ export function EmbeddedNoteCard({
     const fetchTarget = async () => {
       setLoading(true);
       try {
-        const cleanBeacon = beacon.replace(/^nostr:/i, '').trim();
         const decoded = nip19.decode(cleanBeacon);
         let event: NostrEvent | null = null;
         let queryRelays = getAllCandidateRelays();
@@ -97,22 +138,22 @@ export function EmbeddedNoteCard({
           const { kind, pubkey: addrPubkey, identifier, relays: addrRelays } = decoded.data;
           queryRelays = getAllCandidateRelays(addrRelays);
 
-          const filterWithD: Record<string, any> = {
+          const baseFilter: Record<string, any> = {
             kinds: [kind],
             authors: [addrPubkey],
             limit: 5,
           };
-          if (identifier !== undefined) {
-            filterWithD['#d'] = [identifier];
+
+          let matchedEvents: NostrEvent[] = [];
+          if (identifier) {
+            matchedEvents = await pool.querySync(queryRelays, {
+              ...baseFilter,
+              '#d': [identifier],
+            } as any);
           }
 
-          let matchedEvents = await pool.querySync(queryRelays, filterWithD as any);
-          if (matchedEvents.length === 0 && identifier) {
-            matchedEvents = await pool.querySync(queryRelays, {
-              kinds: [kind],
-              authors: [addrPubkey],
-              limit: 5,
-            } as any);
+          if (matchedEvents.length === 0) {
+            matchedEvents = await pool.querySync(queryRelays, baseFilter as any);
           }
 
           if (matchedEvents.length > 0) {
@@ -170,7 +211,7 @@ export function EmbeddedNoteCard({
     return () => {
       isMounted = false;
     };
-  }, [beacon, attemptKey]);
+  }, [cleanBeacon, attemptKey]);
 
   if (loading) {
     return (
@@ -190,10 +231,18 @@ export function EmbeddedNoteCard({
   }
 
   if (!targetEvent) {
+    const fallbackPost = buildFallbackEventFromBeacon();
     return (
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="my-2 p-3 rounded-xl text-xs font-mono flex items-center justify-between gap-2 min-w-0"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (fallbackPost && onOpenThread) {
+            onOpenThread(fallbackPost);
+          }
+        }}
+        className={`my-2 p-3 rounded-xl text-xs font-mono flex items-center justify-between gap-2 min-w-0 ${
+          fallbackPost && onOpenThread ? 'cursor-pointer hover:brightness-110 transition' : ''
+        }`}
         style={{
           backgroundColor: '#0f172a',
           borderColor: '#1e293b',
@@ -202,18 +251,26 @@ export function EmbeddedNoteCard({
         }}
       >
         <span className="truncate">引用投稿が見つかりませんでした ({beacon})</span>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            retryFetch();
-          }}
-          title="再読み込み"
-          aria-label="再読み込み"
-          className="p-1 rounded hover:bg-white/10 text-slate-300 flex-shrink-0 cursor-pointer"
-        >
-          <RotateCw size={12} />
-        </button>
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {fallbackPost && onOpenThread && (
+            <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-white/5 text-[11px] text-slate-200">
+              <span>開く</span>
+              <ExternalLink size={11} />
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              retryFetch();
+            }}
+            title="再読み込み"
+            aria-label="再読み込み"
+            className="p-1 rounded hover:bg-white/10 text-slate-300 flex-shrink-0 cursor-pointer"
+          >
+            <RotateCw size={12} />
+          </button>
+        </div>
       </div>
     );
   }
