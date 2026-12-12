@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Play, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
 import { MentionText } from './MentionText';
 import { ParsedContent } from '../EmojiParser';
+import { parseSfxSong, SfxSongCard } from './SfxSongCard';
 
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
@@ -179,6 +180,16 @@ export function PostContent({
   onOpenThread,
 }: PostContentProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+
+  const sfxSong = useMemo(() => parseSfxSong(content), [content]);
+
+  if (sfxSong) {
+    return (
+      <div className="min-w-0 max-w-full my-1">
+        <SfxSongCard song={sfxSong} compact={!isMain} />
+      </div>
+    );
+  }
 
   const charLimit = clampThreshold?.chars ?? 260;
   const lineLimit = clampThreshold?.lines ?? 6;
