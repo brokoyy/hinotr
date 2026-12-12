@@ -825,12 +825,14 @@ export function ThreadModal({
                       src={rp.picture}
                       alt={rName}
                       title={rName}
-                      className="w-6 h-6 rounded-full object-cover flex-shrink-0"
+                      onClick={(e) => handleAvatarClick(e, repostEv.pubkey, rp)}
+                      className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
                     />
                   ) : (
                     <span
                       key={repostEv.id}
-                      className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 ${
+                      onClick={(e) => handleAvatarClick(e, repostEv.pubkey, rp)}
+                      className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 cursor-pointer hover:opacity-85 transition ${
                         isDark ? 'bg-white/10 text-slate-200' : 'bg-black/5 text-slate-800'
                       }`}
                     >
@@ -892,12 +894,14 @@ export function ThreadModal({
                           src={rp.picture}
                           alt={rName}
                           title={rName}
-                          className="w-6 h-6 rounded-full object-cover flex-shrink-0"
+                          onClick={(e) => handleAvatarClick(e, r.pubkey, rp)}
+                          className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
                         />
                       ) : (
                         <span
                           key={r.id}
-                          className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 ${
+                          onClick={(e) => handleAvatarClick(e, r.pubkey, rp)}
+                          className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 cursor-pointer hover:opacity-85 transition ${
                             isDark ? 'bg-white/10 text-slate-200' : 'bg-black/5 text-slate-800'
                           }`}
                         >
