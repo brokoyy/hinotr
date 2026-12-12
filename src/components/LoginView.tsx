@@ -18,6 +18,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showLoginMethods, setShowLoginMethods] = useState(false);
   const isDark = theme === 'dark';
 
+  const loginButtonClass = isDark
+    ? 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30'
+    : 'bg-[#E3F8FE] hover:bg-[#CFF0FA] text-sky-950 border border-sky-200/90';
+
+  const createAccountButtonClass = isDark
+    ? 'bg-orange-400/20 hover:bg-orange-400/30 text-orange-200 border border-orange-300/30'
+    : 'bg-[#FEE9D6] hover:bg-[#FDD8B5] text-orange-950 border border-orange-200/90';
+
   return (
     <div className="flex-1 flex flex-col justify-between px-6 pt-6 pb-6 text-center">
       {/* 上部案内＆アクションボタン群 */}
@@ -33,7 +41,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <button
               type="button"
               onClick={() => setShowLoginMethods(true)}
-              className="w-56 py-3 px-6 rounded-full text-sm font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md transition active:scale-95 cursor-pointer"
+              className={`w-56 py-3 px-6 rounded-full text-sm font-bold shadow-xs transition active:scale-95 cursor-pointer ${loginButtonClass}`}
             >
               ログイン
             </button>
@@ -41,7 +49,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <button
               type="button"
               onClick={onOpenCreateAccount}
-              className="w-56 py-3 px-6 rounded-full text-sm font-bold bg-orange-500 hover:bg-orange-400 text-white shadow-md transition active:scale-95 cursor-pointer"
+              className={`w-56 py-3 px-6 rounded-full text-sm font-bold shadow-xs transition active:scale-95 cursor-pointer ${createAccountButtonClass}`}
             >
               新しく始める
             </button>
@@ -51,7 +59,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <button
               type="button"
               onClick={onLoginNip07}
-              className="w-60 py-3 px-5 rounded-full text-sm font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
+              className={`w-60 py-3 px-5 rounded-full text-sm font-bold shadow-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer ${loginButtonClass}`}
             >
               <ShieldCheck size={16} />
               <span>NIP-07 でログイン</span>
@@ -62,8 +70,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onClick={onOpenPrivateKeyModal}
               className={`w-60 py-3 px-5 rounded-full text-sm font-bold border flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer ${
                 isDark
-                  ? 'bg-slate-800 hover:bg-slate-700 text-white border-white/15'
-                  : 'bg-white hover:bg-gray-50 text-slate-900 border-gray-300 shadow-xs'
+                  ? 'bg-slate-800/80 hover:bg-slate-700/80 text-slate-100 border-white/15'
+                  : 'bg-white/90 hover:bg-slate-50 text-slate-800 border-slate-200 shadow-2xs'
               }`}
             >
               <KeyRound size={16} />
