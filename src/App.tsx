@@ -575,6 +575,12 @@ export default function App() {
             setProfileTarget(null);
             setSelectedThreadPost(targetPost as PostCardPost);
           }}
+          onSelectUser={(targetPubkey, targetProfile) => {
+            setProfileTarget({
+              pubkey: targetPubkey,
+              initialProfile: targetProfile as any,
+            });
+          }}
           isDark={theme === 'dark'}
         />
 
