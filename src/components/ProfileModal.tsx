@@ -1273,7 +1273,7 @@ export function ProfileModal({
                     />
                     <div className="text-left min-w-0">
                       <div className="text-xs font-bold">
-                        {guestPromptMsg || 'Nostr を始めてこの人をフォローしませんか？'}
+                        {guestPromptMsg || 'Nostr を始めるWonderful Opportunity！'}
                       </div>
                       <div className="text-[11px] opacity-70">
                         A Nostr client by B&apos;z fans, for B&apos;z fans.
