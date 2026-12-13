@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Play, ExternalLink, X } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
@@ -455,35 +456,38 @@ export function PostContent({
         </button>
       )}
 
-      {zoomedImageUrl && (
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            setZoomedImageUrl(null);
-          }}
-          className="fixed inset-0 z-[100] bg-black/90 flex items-center justify-center p-4"
-        >
-          <button
-            type="button"
+      {zoomedImageUrl &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
             onClick={(e) => {
               e.stopPropagation();
               setZoomedImageUrl(null);
             }}
-            aria-label="画像を閉じる"
-            title="閉じる"
-            className="absolute top-4 right-4 z-[101] w-10 h-10 rounded-full bg-black/70 hover:bg-black/90 text-white border border-white/20 flex items-center justify-center transition cursor-pointer"
+            className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <X size={20} />
-          </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setZoomedImageUrl(null);
+              }}
+              aria-label="画像を閉じる"
+              title="閉じる"
+              className="fixed top-4 right-4 z-[10000] w-10 h-10 rounded-full bg-black/75 hover:bg-black text-white border border-white/20 flex items-center justify-center transition cursor-pointer"
+            >
+              <X size={20} />
+            </button>
 
-          <img
-            src={zoomedImageUrl}
-            alt="拡大表示"
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[92vh] object-contain rounded-lg shadow-2xl"
-          />
-        </div>
-      )}
+            <img
+              src={zoomedImageUrl}
+              alt="拡大表示"
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-2xl"
+            />
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
