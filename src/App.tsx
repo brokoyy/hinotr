@@ -581,12 +581,12 @@ export default function App() {
             setProfileTarget(null);
             setIsCreateAccountModalOpen(true);
           }}
-          onSelectHashtag={(tag) => setSelectedHashtag(tag)}
-          onOpenThread={(targetPost) => {
+          onSelectHashtag={(tag: string) => setSelectedHashtag(tag)}
+          onOpenThread={(targetPost: PostCardPost) => {
             setProfileTarget(null);
-            setSelectedThreadPost(targetPost as PostCardPost);
+            setSelectedThreadPost(targetPost);
           }}
-          onSelectUser={(targetPubkey, targetProfile) => {
+          onSelectUser={(targetPubkey: string, targetProfile?: any) => {
             setProfileTarget({
               pubkey: targetPubkey,
               initialProfile: targetProfile as any,
