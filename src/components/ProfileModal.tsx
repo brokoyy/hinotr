@@ -1,25 +1,25 @@
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { nip19 } from 'nostr-tools';
+import type { Event as NostrEvent } from 'nostr-tools';
 import {
-  X,
-  User,
-  Edit2,
-  Check,
-  Copy,
-  CheckCircle2,
+  Settings,
+  SquarePen,
+  ArrowLeft,
   ExternalLink,
-  AlertCircle,
+  Copy,
+  Check,
+  Link2,
+  MessageCircle,
+  Repeat2,
+  Star,
   Loader2,
   UserPlus,
   UserCheck,
+  ChevronDown,
   Zap,
-  Globe,
-  RefreshCw,
   Award,
-  Camera,
-  Image as ImageIcon,
 } from 'lucide-react';
-import { nip19 } from 'nostr-tools';
-import type { Event as NostrEvent } from 'nostr-tools';
+import type { AppMode, TimelinePost } from '../types/nostr';
 import {
   pool,
   DEFAULT_RELAYS,
@@ -35,460 +35,689 @@ import {
   getYakitofuUrl,
   type ProfileBadgeItem,
 } from '../lib/badges';
-import { PostCard } from './PostCard';
+import {
+  pickRandomCustomReaction,
+  parseStoredReaction,
+  serializeStoredReaction,
+  resolveReactionImageUrl,
+  type StoredReactionInfo,
+} from '../lib/customReactions';
+import { useBackButton } from '../hooks/useBackButton';
+import { PostContent } from './post/PostContent';
+import { MentionText } from './post/MentionText';
+import { EmbeddedNoteCard } from './post/EmbeddedNoteCard';
+import { RepostChoiceModal } from './post/RepostChoiceModal';
+import { PostComposerModal, type ComposerMode } from './post/PostComposerModal';
+import { ZapModal } from './ZapModal';
+import { ProfileEditForm, type ProfileMetadata } from './ProfileEditForm';
 
-export interface ProfileModalUserProfile {
-  pubkey?: string;
-  name?: string;
-  display_name?: string;
-  displayName?: string;
-  about?: string;
-  picture?: string;
-  banner?: string;
-  nip05?: string;
-  lud16?: string;
-  website?: string;
-  [key: string]: any;
-}
-
-export interface ProfileModalProps {
+interface ProfileModalProps {
   isOpen: boolean;
-  onClose: () => void;
   pubkey: string | null;
-  auth: StoredAuth | null;
-  theme?: 'dark' | 'light';
+  auth?: StoredAuth | null;
+  mode?: AppMode;
+  initialProfile?: ProfileMetadata | null;
+  badgeRefreshKey?: number;
+  onClose: () => void;
+  onOpenSettings: () => void;
+  onOpenLogin?: () => void;
+  onOpenCreateAccount?: () => void;
+  onSelectHashtag?: (tag: string) => void;
+  onOpenThread?: (post: any) => void;
+  onSelectUser?: (pubkey: string, profile?: ProfileMetadata | null) => void;
   isDark?: boolean;
-  mode?: any;
-  initialProfile?: ProfileModalUserProfile | null;
-  onOpenProfile?: (pubkey: string, profile?: any) => void;
-  onReply?: (target: any) => void;
-  onSelectTag?: (tag: string) => void;
-  onQuotePost?: (post: any) => void;
-  onProfileUpdated?: (profile: ProfileModalUserProfile) => void;
-  [key: string]: any;
 }
 
-const MAX_BADGE_SLOTS = 11;
+interface AuthorInfo {
+  name: string;
+  handle: string;
+  picture?: string;
+  lud16?: string;
+}
 
-function encodeNpubSafe(pubkey: string): string {
+interface ProfileFeedItem {
+  entryKey: string;
+  sortTime: number;
+  displayEvent: NostrEvent;
+  repostEvent?: NostrEvent;
+}
+
+const POST_FETCH_LIMIT = 178;
+const SCROLL_TOP_THRESHOLD = 120;
+const MAX_BADGE_SLOTS = 11;
+const ABOUT_TOKEN_REGEX =
+  /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])|(?:nostr:)?((?:npub1|nprofile1|nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+
+function normalizeHttpUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
-    return nip19.npubEncode(pubkey);
+    const parsed = new URL(withScheme);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
   } catch {
-    return pubkey;
+    return null;
   }
 }
 
-export const ProfileModal: React.FC<ProfileModalProps> = ({
+function renderAboutText(
+  text: string,
+  handlers: {
+    onSelectUser?: (pubkey: string) => void;
+    onOpenThread?: (post: any) => void;
+    onSelectHashtag?: (tag: string) => void;
+  }
+): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(ABOUT_TOKEN_REGEX)) {
+    const fullMatch = match[0];
+    const urlMatch = match[1];
+    const bech32Match = match[2];
+    const index = match.index ?? 0;
+
+    if (index > lastIndex) {
+      nodes.push(text.slice(lastIndex, index));
+    }
+
+    if (urlMatch) {
+      const safeHref = normalizeHttpUrl(urlMatch);
+      if (safeHref) {
+        nodes.push(
+          <a
+            key={`url-${index}-${urlMatch}`}
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-blue-400 hover:underline break-all"
+          >
+            {urlMatch}
+          </a>
+        );
+      } else {
+        nodes.push(urlMatch);
+      }
+    } else if (bech32Match) {
+      const lower = bech32Match.toLowerCase();
+      if (lower.startsWith('npub1') || lower.startsWith('nprofile1')) {
+        nodes.push(
+          <MentionText
+            key={`about-npub-${index}-${bech32Match}`}
+            text={fullMatch}
+            tags={[]}
+            onSelectHashtag={handlers.onSelectHashtag}
+            onSelectUser={handlers.onSelectUser}
+          />
+        );
+      } else {
+        nodes.push(
+          <EmbeddedNoteCard
+            key={`about-event-${index}-${bech32Match}`}
+            beacon={fullMatch}
+            onOpenThread={handlers.onOpenThread}
+            onSelectHashtag={handlers.onSelectHashtag}
+            onSelectUser={handlers.onSelectUser}
+          />
+        );
+      }
+    }
+
+    lastIndex = index + fullMatch.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+
+  return nodes.length > 0 ? nodes : [text];
+}
+
+function formatZapAmount(sats: number): string {
+  if (sats >= 1000) {
+    const k = sats / 1000;
+    const rounded = Math.round(k * 10) / 10;
+    return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}k`;
+  }
+  return sats.toLocaleString();
+}
+
+function getPublishTargetRelays(): string[] {
+  const writeRelays = getWriteRelays();
+  return Array.from(
+    new Set([...writeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
+
+function getReadTargetRelays(): string[] {
+  return Array.from(
+    new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
+
+function getClientName(tags: string[][] | undefined): string | null {
+  if (!Array.isArray(tags)) return null;
+  const clientTag = tags.find((tag) => tag[0] === 'client');
+  return clientTag?.[1] || null;
+}
+
+function toAuthorInfo(pk: string, meta?: ProfileMetadata): AuthorInfo {
+  const np = (() => {
+    try {
+      return nip19.npubEncode(pk);
+    } catch {
+      return pk;
+    }
+  })();
+
+  return {
+    name: meta?.display_name || meta?.name || `${np.slice(0, 12)}...`,
+    handle: meta?.name ? `@${meta.name}` : `@${np.slice(0, 10)}...${np.slice(-4)}`,
+    picture: meta?.picture,
+    lud16: meta?.lud16,
+  };
+}
+
+function parseEmbeddedRepostEvent(repostEv: NostrEvent): NostrEvent | null {
+  if (!repostEv.content) return null;
+  try {
+    const parsed = JSON.parse(repostEv.content);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.id === 'string' &&
+      typeof parsed.pubkey === 'string' &&
+      typeof parsed.content === 'string' &&
+      typeof parsed.created_at === 'number'
+    ) {
+      return {
+        id: parsed.id,
+        pubkey: parsed.pubkey,
+        created_at: parsed.created_at,
+        kind: typeof parsed.kind === 'number' ? parsed.kind : 1,
+        tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+        content: parsed.content,
+        sig: typeof parsed.sig === 'string' ? parsed.sig : '',
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function extractRepostTargetEventId(repostEv: NostrEvent): string | undefined {
+  const eTags = (repostEv.tags || []).filter((t) => t[0] === 'e' && t[1]);
+  if (eTags.length === 0) return undefined;
+  const mentionOrRoot = eTags.find((t) => t[3] === 'mention' || t[3] === 'root');
+  return (mentionOrRoot || eTags[eTags.length - 1])[1];
+}
+
+export function ProfileModal({
   isOpen,
-  onClose,
   pubkey,
   auth,
-  theme,
-  isDark: isDarkProp,
+  mode = 'PHANTOM',
   initialProfile,
-  onOpenProfile,
-  onReply,
-  onSelectTag,
-  onQuotePost,
-  onProfileUpdated,
-}) => {
-  const resolvedIsDark = typeof isDarkProp === 'boolean' ? isDarkProp : theme !== 'light';
-  const resolvedTheme: 'dark' | 'light' = resolvedIsDark ? 'dark' : 'light';
-  const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
+  badgeRefreshKey = 0,
+  onClose,
+  onOpenSettings,
+  onOpenLogin,
+  onOpenCreateAccount,
+  onSelectHashtag,
+  onOpenThread,
+  onSelectUser,
+  isDark = true,
+}: ProfileModalProps) {
+  const { closeFromUi } = useBackButton(Boolean(isOpen && pubkey), onClose);
 
-  const [profile, setProfile] = useState<ProfileModalUserProfile | null>(null);
-  const [profileEvent, setProfileEvent] = useState<NostrEvent | null>(null);
-  const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+  const modalScrollRef = useRef<HTMLDivElement>(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
-  const [posts, setPosts] = useState<NostrEvent[]>([]);
-  const [isLoadingPosts, setIsLoadingPosts] = useState(false);
-  const [profilesMap, setProfilesMap] = useState<Record<string, ProfileModalUserProfile>>({});
+  const [metadata, setMetadata] = useState<ProfileMetadata | null>(initialProfile ?? null);
+  const [rawContentObj, setRawContentObj] = useState<Record<string, any>>({});
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [guestPromptMsg, setGuestPromptMsg] = useState<string | null>(null);
 
   const [badges, setBadges] = useState<ProfileBadgeItem[]>([]);
   const [isBadgesExpanded, setIsBadgesExpanded] = useState(false);
 
   const [isFollowing, setIsFollowing] = useState(false);
-  const [isUpdatingFollow, setIsUpdatingFollow] = useState(false);
-  const [myContactEvent, setMyContactEvent] = useState<NostrEvent | null>(null);
+  const [isTogglingFollow, setIsTogglingFollow] = useState(false);
+  const [latestContactEvent, setLatestContactEvent] = useState<NostrEvent | null>(null);
+
+  const [feedItems, setFeedItems] = useState<ProfileFeedItem[]>([]);
+  const [authorsMap, setAuthorsMap] = useState<Record<string, AuthorInfo>>({});
+  const [loadingPosts, setLoadingPosts] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
+  const [oldestPostCreatedAt, setOldestPostCreatedAt] = useState<number | null>(null);
+
+  const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
+  const [myReactionsMap, setMyReactionsMap] = useState<Record<string, StoredReactionInfo>>({});
+  const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
+  const [reactingId, setReactingId] = useState<string | null>(null);
+  const [repostingId, setRepostingId] = useState<string | null>(null);
+
+  const [zapTargetEvent, setZapTargetEvent] = useState<NostrEvent | null>(null);
+  const [zappedCountByPost, setZappedCountByPost] = useState<Record<string, number>>({});
+
+  const [repostTargetEvent, setRepostTargetEvent] = useState<NostrEvent | null>(null);
+  const [composerMode, setComposerMode] = useState<ComposerMode>(null);
+  const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
 
   const [isEditing, setIsEditing] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editDisplayName, setEditDisplayName] = useState('');
-  const [editAbout, setEditAbout] = useState('');
-  const [editPicture, setEditPicture] = useState('');
-  const [editBanner, setEditBanner] = useState('');
-  const [editNip05, setEditNip05] = useState('');
-  const [editLud16, setEditLud16] = useState('');
-  const [editWebsite, setEditWebsite] = useState('');
-  const [isSavingProfile, setIsSavingProfile] = useState(false);
 
-  const [copiedNpub, setCopiedNpub] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const isGuest = !auth?.pubkey;
+  const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
 
-  const fetchedPubkeysRef = useRef<Set<string>>(new Set());
+  const promptGuestAction = (message: string) => {
+    setGuestPromptMsg(message);
+  };
 
-  const npub = useMemo(() => (pubkey ? encodeNpubSafe(pubkey) : ''), [pubkey]);
+  const hydrateAuthors = async (
+    pubkeys: string[],
+    relays: string[],
+    onDone?: (map: Record<string, AuthorInfo>) => void
+  ) => {
+    const uniquePubkeys = Array.from(new Set(pubkeys.filter(Boolean)));
+    if (uniquePubkeys.length === 0) return;
 
-  const readRelays = useMemo(
-    () =>
-      Array.from(
-        new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
-      ),
-    []
-  );
+    const profileEvents = await pool.querySync(relays, {
+      kinds: [0],
+      authors: uniquePubkeys,
+      limit: Math.max(50, uniquePubkeys.length * 3),
+    } as any);
 
-  const writeRelays = useMemo(
-    () =>
-      Array.from(
-        new Set([...getWriteRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
-      ),
-    []
-  );
+    const latestByPk = new Map<string, ProfileMetadata>();
+    const sorted = [...profileEvents].sort((a, b) => b.created_at - a.created_at);
+    for (const ev of sorted) {
+      if (!latestByPk.has(ev.pubkey)) {
+        try {
+          latestByPk.set(ev.pubkey, JSON.parse(ev.content));
+        } catch {}
+      }
+    }
 
-  const fetchProfilesForPubkeys = useCallback(
-    async (targetPubkeys: string[]) => {
-      const missing = Array.from(new Set(targetPubkeys)).filter(
-        (pk) => pk && !fetchedPubkeysRef.current.has(pk)
-      );
-      if (missing.length === 0) return;
+    const result: Record<string, AuthorInfo> = {};
+    for (const pk of uniquePubkeys) {
+      result[pk] = toAuthorInfo(pk, latestByPk.get(pk));
+    }
+    onDone?.(result);
+  };
 
-      missing.forEach((pk) => fetchedPubkeysRef.current.add(pk));
+  const buildFeedItemsFromEvents = async (
+    rawEvents: NostrEvent[],
+    relays: string[]
+  ): Promise<{ items: ProfileFeedItem[]; authors: Record<string, AuthorInfo> }> => {
+    const uniqueEventsMap = new Map<string, NostrEvent>();
+    for (const ev of rawEvents) {
+      if (ev?.id && !uniqueEventsMap.has(ev.id)) {
+        uniqueEventsMap.set(ev.id, ev);
+      }
+    }
 
-      try {
-        const events = await pool.querySync(readRelays, {
-          kinds: [0],
-          authors: missing,
-          limit: missing.length * 2,
-        } as any);
+    const repostEvents: NostrEvent[] = [];
+    const directEvents: NostrEvent[] = [];
+    const resolvedTargetByRepostId = new Map<string, NostrEvent>();
+    const missingTargetIds = new Set<string>();
 
-        const latestByPubkey = new Map<string, NostrEvent>();
-        for (const ev of events) {
-          const prev = latestByPubkey.get(ev.pubkey);
-          if (!prev || ev.created_at > prev.created_at) {
-            latestByPubkey.set(ev.pubkey, ev);
-          }
+    for (const ev of uniqueEventsMap.values()) {
+      if (ev.kind === 6 || ev.kind === 16) {
+        repostEvents.push(ev);
+        const embedded = parseEmbeddedRepostEvent(ev);
+        if (embedded) {
+          resolvedTargetByRepostId.set(ev.id, embedded);
+        } else {
+          const targetId = extractRepostTargetEventId(ev);
+          if (targetId) missingTargetIds.add(targetId);
         }
+      } else {
+        directEvents.push(ev);
+      }
+    }
 
-        const nextMap: Record<string, ProfileModalUserProfile> = {};
-        for (const [pk, ev] of latestByPubkey.entries()) {
+    if (missingTargetIds.size > 0) {
+      const fetchedTargets = await pool.querySync(relays, {
+        ids: Array.from(missingTargetIds),
+        limit: Math.max(50, missingTargetIds.size * 2),
+      } as any);
+
+      const fetchedById = new Map<string, NostrEvent>();
+      for (const tEv of fetchedTargets) {
+        if (tEv?.id && !fetchedById.has(tEv.id)) {
+          fetchedById.set(tEv.id, tEv);
+        }
+      }
+
+      for (const rEv of repostEvents) {
+        if (resolvedTargetByRepostId.has(rEv.id)) continue;
+        const targetId = extractRepostTargetEventId(rEv);
+        if (targetId && fetchedById.has(targetId)) {
+          resolvedTargetByRepostId.set(rEv.id, fetchedById.get(targetId)!);
+        }
+      }
+    }
+
+    const items: ProfileFeedItem[] = [];
+    for (const ev of directEvents) {
+      items.push({
+        entryKey: `post-${ev.id}`,
+        sortTime: ev.created_at,
+        displayEvent: ev,
+      });
+    }
+    for (const rEv of repostEvents) {
+      const targetEv = resolvedTargetByRepostId.get(rEv.id);
+      if (!targetEv) continue;
+      items.push({
+        entryKey: `repost-${rEv.id}`,
+        sortTime: rEv.created_at,
+        displayEvent: targetEv,
+        repostEvent: rEv,
+      });
+    }
+
+    items.sort((a, b) => b.sortTime - a.sortTime);
+
+    const externalPubkeys = items
+      .map((item) => item.displayEvent.pubkey)
+      .filter((pk) => pk && pk !== pubkey);
+
+    let authors: Record<string, AuthorInfo> = {};
+    if (externalPubkeys.length > 0) {
+      await hydrateAuthors(externalPubkeys, relays, (map) => {
+        authors = map;
+      });
+    }
+
+    return { items, authors };
+  };
+
+  const hydrateReactionsForPosts = async (
+    targetPosts: NostrEvent[],
+    relays: string[],
+    onDone?: (
+      rxMap: Record<string, NostrEvent[]>,
+      mineMap: Record<string, StoredReactionInfo>
+    ) => void
+  ) => {
+    const postIds = Array.from(new Set(targetPosts.map((p) => p.id).filter(Boolean)));
+    if (postIds.length === 0) return;
+
+    const fetchedReactions = await pool.querySync(relays, {
+      '#e': postIds,
+      kinds: [7],
+      limit: Math.max(200, postIds.length * 4),
+    } as any);
+
+    const rxMap: Record<string, NostrEvent[]> = {};
+    const initialMine: Record<string, StoredReactionInfo> = {};
+
+    for (const id of postIds) {
+      rxMap[id] = [];
+      try {
+        const saved = parseStoredReaction(localStorage.getItem(`hinotr_reaction_${id}`));
+        if (saved) initialMine[id] = saved;
+      } catch {}
+    }
+
+    for (const r of fetchedReactions) {
+      const eTags = r.tags?.filter((t) => t[0] === 'e' && t[1]) || [];
+      const targetId = eTags.length > 0 ? eTags[eTags.length - 1][1] : undefined;
+      if (targetId && rxMap[targetId]) {
+        if (!rxMap[targetId].some((ex) => ex.id === r.id)) {
+          rxMap[targetId].push(r);
+        }
+        if (auth?.pubkey && r.pubkey === auth.pubkey) {
+          const emojiTag = r.tags?.find((t) => t[0] === 'emoji' && t[1] && t[2]);
+          const restored: StoredReactionInfo = {
+            shortcode: emojiTag?.[1],
+            content: r.content,
+            url: emojiTag?.[2] || resolveReactionImageUrl(r.content, r.tags),
+            localFallbackUrl: resolveReactionImageUrl(r.content, r.tags, true),
+          };
+          initialMine[targetId] = restored;
           try {
-            const parsed = JSON.parse(ev.content || '{}');
-            nextMap[pk] = {
-              pubkey: pk,
-              name: parsed.name || '',
-              display_name: parsed.display_name || parsed.displayName || '',
-              about: parsed.about || '',
-              picture: parsed.picture || '',
-              banner: parsed.banner || '',
-              nip05: parsed.nip05 || '',
-              lud16: parsed.lud16 || '',
-              website: parsed.website || '',
-            };
+            localStorage.setItem(`hinotr_reaction_${targetId}`, serializeStoredReaction(restored));
           } catch {}
         }
-
-        if (Object.keys(nextMap).length > 0) {
-          setProfilesMap((prev) => ({ ...prev, ...nextMap }));
-        }
-      } catch (err) {
-        console.error('関連プロフィール取得失敗:', err);
       }
-    },
-    [readRelays]
-  );
+    }
 
-  const loadAllData = useCallback(async () => {
+    onDone?.(rxMap, initialMine);
+  };
+
+  useEffect(() => {
     if (!isOpen || !pubkey) return;
+    let cancelled = false;
+    fetchUserProfileBadges(pubkey, getReadTargetRelays()).then(({ badges: fetchedBadges }) => {
+      if (!cancelled) {
+        setBadges(fetchedBadges);
+      }
+    });
 
-    setIsLoadingProfile(true);
-    setIsLoadingPosts(true);
-    setStatusMessage(null);
-    setProfile(initialProfile ? { ...initialProfile, pubkey } : null);
-    setProfileEvent(null);
-    setPosts([]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, pubkey, badgeRefreshKey]);
+
+  useEffect(() => {
+    if (!isOpen || !pubkey) {
+      setIsEditing(false);
+      setShowScrollTop(false);
+      setGuestPromptMsg(null);
+      setZapTargetEvent(null);
+      setRepostTargetEvent(null);
+      setComposerMode(null);
+      setComposerTargetEvent(null);
+      return;
+    }
+
+    setShowScrollTop(false);
+    setGuestPromptMsg(null);
+    if (modalScrollRef.current) {
+      modalScrollRef.current.scrollTop = 0;
+    }
+
+    let isMounted = true;
+    setLoadingProfile(true);
+    setLoadingPosts(true);
+    setIsLoadingMore(false);
+    setHasMorePosts(false);
+    setOldestPostCreatedAt(null);
+    setMetadata(initialProfile ?? null);
     setBadges([]);
     setIsBadgesExpanded(false);
-    setIsEditing(false);
+    setFeedItems([]);
+    setAuthorsMap({});
+    setIsFollowing(false);
+    setLatestContactEvent(null);
 
-    try {
-      const [kind0Events, kind1Events, badgeResult, contactEvents] = await Promise.all([
-        pool
-          .querySync(readRelays, {
+    const relays = getReadTargetRelays();
+
+    const fetchProfileAndPosts = async () => {
+      try {
+        const queries: Promise<NostrEvent[]>[] = [
+          pool.querySync(relays, {
             kinds: [0],
             authors: [pubkey],
             limit: 5,
-          } as any)
-          .catch(() => [] as NostrEvent[]),
-        pool
-          .querySync(readRelays, {
-            kinds: [1, 6],
+          } as any),
+          pool.querySync(relays, {
+            kinds: [1, 6, 16, 1111],
             authors: [pubkey],
-            limit: 30,
-          } as any)
-          .catch(() => [] as NostrEvent[]),
-        fetchUserProfileBadges(pubkey, readRelays).catch(() => ({
-          badges: [] as ProfileBadgeItem[],
-          profileBadgesEvent: null,
-        })),
-        auth?.pubkey && auth.pubkey !== pubkey
-          ? pool
-              .querySync(readRelays, {
-                kinds: [3],
-                authors: [auth.pubkey],
-                limit: 5,
-              } as any)
-              .catch(() => [] as NostrEvent[])
-          : Promise.resolve([] as NostrEvent[]),
-      ]);
+            limit: POST_FETCH_LIMIT,
+          } as any),
+        ];
 
-      if (kind0Events.length > 0) {
-        const latest0 = [...kind0Events].sort((a, b) => b.created_at - a.created_at)[0];
-        setProfileEvent(latest0);
-        try {
-          const parsed = JSON.parse(latest0.content || '{}');
-          const nextProfile: ProfileModalUserProfile = {
-            ...(initialProfile || {}),
-            pubkey,
-            name: parsed.name ?? initialProfile?.name ?? '',
-            display_name:
-              parsed.display_name ??
-              parsed.displayName ??
-              initialProfile?.display_name ??
-              initialProfile?.displayName ??
-              '',
-            about: parsed.about ?? initialProfile?.about ?? '',
-            picture: parsed.picture ?? initialProfile?.picture ?? '',
-            banner: parsed.banner ?? initialProfile?.banner ?? '',
-            nip05: parsed.nip05 ?? initialProfile?.nip05 ?? '',
-            lud16: parsed.lud16 ?? initialProfile?.lud16 ?? '',
-            website: parsed.website ?? initialProfile?.website ?? '',
-          };
-          setProfile(nextProfile);
-          setProfilesMap((prev) => ({ ...prev, [pubkey]: nextProfile }));
-        } catch {
-          setProfile({ ...(initialProfile || {}), pubkey });
+        if (auth?.pubkey && auth.pubkey !== pubkey) {
+          queries.push(
+            pool.querySync(relays, {
+              kinds: [3],
+              authors: [auth.pubkey],
+              limit: 5,
+            } as any)
+          );
         }
-      } else {
-        setProfile({ ...(initialProfile || {}), pubkey });
-      }
 
-      setBadges(badgeResult.badges || []);
+        const results = await Promise.all(queries);
+        const profileEvents = results[0] || [];
+        const authoredEvents = results[1] || [];
+        const contactEvents = results[2] || [];
 
-      if (contactEvents.length > 0) {
-        const latest3 = [...contactEvents].sort((a, b) => b.created_at - a.created_at)[0];
-        setMyContactEvent(latest3);
-        const followed = latest3.tags.some((t) => t[0] === 'p' && t[1] === pubkey);
-        setIsFollowing(followed);
-      } else {
-        setMyContactEvent(null);
-        setIsFollowing(false);
-      }
+        if (!isMounted) return;
 
-      const dedupedPosts = Array.from(
-        new Map(kind1Events.map((ev) => [ev.id, ev])).values()
-      ).sort((a, b) => b.created_at - a.created_at);
-      setPosts(dedupedPosts);
+        if (contactEvents.length > 0) {
+          const latestContact = contactEvents.sort((a, b) => b.created_at - a.created_at)[0];
+          setLatestContactEvent(latestContact);
+          const followed = Array.isArray(latestContact.tags)
+            ? latestContact.tags.some((t) => t[0] === 'p' && t[1] === pubkey)
+            : false;
+          setIsFollowing(followed);
+        }
 
-      const extraPubkeys = new Set<string>([pubkey]);
-      for (const ev of dedupedPosts) {
-        extraPubkeys.add(ev.pubkey);
-        for (const tag of ev.tags || []) {
-          if (tag[0] === 'p' && tag[1]) {
-            extraPubkeys.add(tag[1]);
+        if (profileEvents.length > 0) {
+          const latest = profileEvents.sort((a, b) => b.created_at - a.created_at)[0];
+          try {
+            const parsed = JSON.parse(latest.content);
+            setRawContentObj(parsed);
+            setMetadata({
+              name: parsed.name,
+              display_name: parsed.display_name,
+              about: parsed.about,
+              picture: parsed.picture,
+              banner: parsed.banner,
+              nip05: parsed.nip05,
+              website: parsed.website,
+              lud16: parsed.lud16,
+            });
+          } catch (e) {
+            console.error('Kind 0 JSONパース失敗:', e);
           }
         }
-        if (ev.kind === 6 && ev.content) {
-          try {
-            const inner = JSON.parse(ev.content);
-            if (inner?.pubkey) extraPubkeys.add(inner.pubkey);
-          } catch {}
+
+        const { items: sortedItems, authors } = await buildFeedItemsFromEvents(
+          authoredEvents,
+          relays
+        );
+        if (!isMounted) return;
+
+        setFeedItems(sortedItems);
+        setAuthorsMap(authors);
+        setLoadingPosts(false);
+
+        if (authoredEvents.length > 0) {
+          const minRawCreatedAt = Math.min(...authoredEvents.map((ev) => ev.created_at));
+          setOldestPostCreatedAt(minRawCreatedAt);
+          setHasMorePosts(authoredEvents.length >= POST_FETCH_LIMIT);
+        } else {
+          setHasMorePosts(false);
+        }
+
+        const displayPosts = sortedItems.map((item) => item.displayEvent);
+        if (displayPosts.length > 0) {
+          await hydrateReactionsForPosts(displayPosts, relays, (rxMap, initialMine) => {
+            if (!isMounted) return;
+            setReactionsByPost(rxMap);
+            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+          });
+        }
+      } catch (e) {
+        console.error('プロフィール・投稿取得失敗:', e);
+      } finally {
+        if (isMounted) {
+          setLoadingProfile(false);
+          setLoadingPosts(false);
         }
       }
-      fetchProfilesForPubkeys(Array.from(extraPubkeys));
+    };
+
+    fetchProfileAndPosts();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, pubkey, auth?.pubkey]);
+
+  const handleModalScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const scrollTop = e.currentTarget.scrollTop || 0;
+    setShowScrollTop(!isEditing && scrollTop > SCROLL_TOP_THRESHOLD);
+  };
+
+  const handleScrollToTop = () => {
+    modalScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLoadMorePosts = async () => {
+    if (!pubkey || isLoadingMore || oldestPostCreatedAt === null) return;
+
+    setIsLoadingMore(true);
+    const relays = getReadTargetRelays();
+    const untilTs = oldestPostCreatedAt - 1;
+
+    try {
+      const olderEvents = await pool.querySync(relays, {
+        kinds: [1, 6, 16, 1111],
+        authors: [pubkey],
+        until: untilTs,
+        limit: POST_FETCH_LIMIT,
+      } as any);
+
+      const existingKeys = new Set(feedItems.map((i) => i.entryKey));
+      const { items: olderItems, authors: olderAuthors } = await buildFeedItemsFromEvents(
+        olderEvents,
+        relays
+      );
+
+      const newlyAddedItems = olderItems.filter((item) => !existingKeys.has(item.entryKey));
+      const mergedItems = [...feedItems, ...newlyAddedItems].sort(
+        (a, b) => b.sortTime - a.sortTime
+      );
+
+      setFeedItems(mergedItems);
+      setAuthorsMap((prev) => ({ ...prev, ...olderAuthors }));
+
+      if (olderEvents.length > 0) {
+        const minOlderTs = Math.min(...olderEvents.map((ev) => ev.created_at));
+        setOldestPostCreatedAt(minOlderTs);
+      }
+      setHasMorePosts(olderEvents.length >= POST_FETCH_LIMIT && newlyAddedItems.length > 0);
+
+      const newlyAddedPosts = newlyAddedItems.map((item) => item.displayEvent);
+      if (newlyAddedPosts.length > 0) {
+        await hydrateReactionsForPosts(newlyAddedPosts, relays, (rxMap, initialMine) => {
+          setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+          setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+        });
+      }
+    } catch (e) {
+      console.error('過去投稿の追加取得失敗:', e);
+      alert('過去投稿の読み込みに失敗しました。');
     } finally {
-      setIsLoadingProfile(false);
-      setIsLoadingPosts(false);
+      setIsLoadingMore(false);
     }
-  }, [isOpen, pubkey, auth?.pubkey, initialProfile, readRelays, fetchProfilesForPubkeys]);
-
-  useEffect(() => {
-    loadAllData();
-  }, [loadAllData]);
-
-  const startEditing = () => {
-    setEditName(profile?.name || '');
-    setEditDisplayName(profile?.display_name || profile?.displayName || '');
-    setEditAbout(profile?.about || '');
-    setEditPicture(profile?.picture || '');
-    setEditBanner(profile?.banner || '');
-    setEditNip05(profile?.nip05 || '');
-    setEditLud16(profile?.lud16 || '');
-    setEditWebsite(profile?.website || '');
-    setStatusMessage(null);
-    setIsEditing(true);
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!auth || !isOwnProfile || isSavingProfile) return;
-
-    setIsSavingProfile(true);
-    setStatusMessage(null);
-
-    try {
-      let baseContent: Record<string, any> = {};
-      if (profileEvent?.content) {
-        try {
-          baseContent = JSON.parse(profileEvent.content);
-        } catch {}
-      }
-
-      const updatedContent: Record<string, any> = {
-        ...baseContent,
-        name: editName.trim(),
-        display_name: editDisplayName.trim(),
-        about: editAbout,
-        picture: editPicture.trim(),
-        banner: editBanner.trim(),
-        nip05: editNip05.trim(),
-        lud16: editLud16.trim(),
-        website: editWebsite.trim(),
-      };
-
-      const template = {
-        kind: 0,
-        created_at: Math.floor(Date.now() / 1000),
-        tags: [buildClientTag()],
-        content: JSON.stringify(updatedContent),
-      };
-
-      const signed = await signNostrEvent(template, auth);
-      if (!signed) {
-        throw new Error('プロフィール更新イベントの署名に失敗しました。');
-      }
-
-      await Promise.allSettled(pool.publish(writeRelays, signed as any));
-
-      const nextProfile: ProfileModalUserProfile = {
-        pubkey: auth.pubkey,
-        name: updatedContent.name,
-        display_name: updatedContent.display_name,
-        about: updatedContent.about,
-        picture: updatedContent.picture,
-        banner: updatedContent.banner,
-        nip05: updatedContent.nip05,
-        lud16: updatedContent.lud16,
-        website: updatedContent.website,
-      };
-
-      setProfile(nextProfile);
-      setProfileEvent(signed as NostrEvent);
-      setProfilesMap((prev) => ({ ...prev, [auth.pubkey]: nextProfile }));
-      setIsEditing(false);
-      setStatusMessage({ type: 'success', text: 'プロフィールを更新しました。' });
-      onProfileUpdated?.(nextProfile);
-    } catch (err: any) {
-      setStatusMessage({
-        type: 'error',
-        text: err?.message || 'プロフィールの更新に失敗しました。',
-      });
-    } finally {
-      setIsSavingProfile(false);
-    }
-  };
-
-  const handleToggleFollow = async () => {
-    if (!auth || !pubkey || isOwnProfile || isUpdatingFollow) return;
-
-    setIsUpdatingFollow(true);
-    setStatusMessage(null);
-
-    try {
-      let latestContact = myContactEvent;
-      try {
-        const fetched = await pool.querySync(readRelays, {
-          kinds: [3],
-          authors: [auth.pubkey],
-          limit: 5,
-        } as any);
-        if (fetched.length > 0) {
-          latestContact = [...fetched].sort((a, b) => b.created_at - a.created_at)[0];
-        }
-      } catch {}
-
-      const existingTags = Array.isArray(latestContact?.tags) ? [...latestContact!.tags] : [];
-      const currentlyFollowing = existingTags.some((t) => t[0] === 'p' && t[1] === pubkey);
-
-      let nextTags: string[][];
-      if (currentlyFollowing) {
-        nextTags = existingTags.filter((t) => !(t[0] === 'p' && t[1] === pubkey));
-      } else {
-        nextTags = [...existingTags, ['p', pubkey, writeRelays[0] || DEFAULT_RELAYS[0], '']];
-      }
-
-      const template = {
-        kind: 3,
-        created_at: Math.floor(Date.now() / 1000),
-        tags: nextTags,
-        content: latestContact?.content ?? '',
-      };
-
-      const signed = await signNostrEvent(template, auth);
-      if (!signed) {
-        throw new Error('フォローリストの署名に失敗しました。');
-      }
-
-      await Promise.allSettled(pool.publish(writeRelays, signed as any));
-      setMyContactEvent(signed as NostrEvent);
-      setIsFollowing(!currentlyFollowing);
-      setStatusMessage({
-        type: 'success',
-        text: !currentlyFollowing ? 'フォローしました。' : 'フォローを解除しました。',
-      });
-    } catch (err: any) {
-      setStatusMessage({
-        type: 'error',
-        text: err?.message || 'フォロー状態の更新に失敗しました。',
-      });
-    } finally {
-      setIsUpdatingFollow(false);
-    }
-  };
-
-  const handleCopyNpub = async () => {
-    if (!npub) return;
-    try {
-      await navigator.clipboard.writeText(npub);
-      setCopiedNpub(true);
-      setTimeout(() => setCopiedNpub(false), 1800);
-    } catch {}
-  };
-
-  const handleCopyLink = async () => {
-    if (!npub) return;
-    try {
-      const shareUrl = `${window.location.origin}/?p=${npub}`;
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 1800);
-    } catch {}
   };
 
   if (!isOpen || !pubkey) return null;
 
-  const rawDisplayName = profile?.display_name || profile?.displayName || profile?.name || '';
-  const displayName = rawDisplayName.trim() || `${npub.slice(0, 12)}...`;
-  const userName = profile?.name?.trim();
-  const websiteHref =
-    profile?.website && /^https?:\/\//i.test(profile.website.trim())
-      ? profile.website.trim()
-      : profile?.website?.trim()
-      ? `https://${profile.website.trim()}`
-      : '';
+  const npub = (() => {
+    try {
+      return nip19.npubEncode(pubkey);
+    } catch {
+      return pubkey;
+    }
+  })();
+
+  const profileShareUrl = `${window.location.origin}/?npub=${encodeURIComponent(npub)}`;
+
+  const profileAuthor = toAuthorInfo(pubkey, metadata ?? undefined);
+  const displayName = profileAuthor.name;
+  const handle = profileAuthor.handle;
 
   const hasOverflowBadges = !isBadgesExpanded && badges.length > MAX_BADGE_SLOTS;
   const displayedBadges = hasOverflowBadges
@@ -498,527 +727,876 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     ? Math.min(99, badges.length - (MAX_BADGE_SLOTS - 1))
     : 0;
 
-  const PostCardAny = PostCard as React.ComponentType<any>;
+  const formatTime = (ts: number) => {
+    const d = new Date(ts * 1000);
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(
+      d.getDate()
+    ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+      d.getMinutes()
+    ).padStart(2, '0')}`;
+  };
+
+  const handleCopyNpub = async () => {
+    try {
+      await navigator.clipboard.writeText(npub);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {}
+  };
+
+  const handleCopyProfileLink = async () => {
+    try {
+      await navigator.clipboard.writeText(profileShareUrl);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1500);
+    } catch {}
+  };
+
+  const handleToggleFollow = async () => {
+    if (isGuest) {
+      promptGuestAction('フォローするにはログインまたは新規登録が必要です。');
+      return;
+    }
+    if (!auth?.pubkey || !pubkey || isOwnProfile || isTogglingFollow) {
+      return;
+    }
+
+    setIsTogglingFollow(true);
+    const nextFollowing = !isFollowing;
+    const prevTags = Array.isArray(latestContactEvent?.tags) ? latestContactEvent.tags : [];
+
+    try {
+      const nextTags = nextFollowing
+        ? prevTags.some((t) => t[0] === 'p' && t[1] === pubkey)
+          ? prevTags
+          : [...prevTags, ['p', pubkey]]
+        : prevTags.filter((t) => !(t[0] === 'p' && t[1] === pubkey));
+
+      const template = {
+        kind: 3,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: nextTags,
+        content: latestContactEvent?.content ?? '',
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('フォローリストイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setLatestContactEvent(signedEvent);
+      setIsFollowing(nextFollowing);
+    } catch (err) {
+      console.error('フォロー更新エラー:', err);
+      alert('フォロー状態の更新に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsTogglingFollow(false);
+    }
+  };
+
+  const handleReactionClick = async (targetEv: NostrEvent) => {
+    if (isGuest) {
+      promptGuestAction('リアクションを送るにはログインまたは新規登録が必要です。');
+      return;
+    }
+    if (reactingId === targetEv.id) return;
+
+    const picked = pickRandomCustomReaction(mode);
+    const nextReaction: StoredReactionInfo = {
+      shortcode: picked.shortcode,
+      content: picked.content,
+      url: picked.url,
+      localFallbackUrl: picked.localFallbackUrl,
+    };
+    const prevReaction = myReactionsMap[targetEv.id];
+
+    setReactingId(targetEv.id);
+    setMyReactionsMap((prev) => ({ ...prev, [targetEv.id]: nextReaction }));
+    try {
+      localStorage.setItem(`hinotr_reaction_${targetEv.id}`, serializeStoredReaction(nextReaction));
+    } catch {}
+
+    try {
+      const template = {
+        kind: 7,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', targetEv.id],
+          ['p', targetEv.pubkey],
+          ['emoji', picked.shortcode, picked.url],
+          buildClientTag(),
+        ],
+        content: picked.content,
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リアクションイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setReactionsByPost((prev) => ({
+        ...prev,
+        [targetEv.id]: [...(prev[targetEv.id] || []), signedEvent],
+      }));
+    } catch (e) {
+      console.error('リアクション失敗:', e);
+      setMyReactionsMap((prev) => {
+        const copy = { ...prev };
+        if (prevReaction) {
+          copy[targetEv.id] = prevReaction;
+        } else {
+          delete copy[targetEv.id];
+        }
+        return copy;
+      });
+      try {
+        if (prevReaction) {
+          localStorage.setItem(`hinotr_reaction_${targetEv.id}`, serializeStoredReaction(prevReaction));
+        } else {
+          localStorage.removeItem(`hinotr_reaction_${targetEv.id}`);
+        }
+      } catch {}
+      alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setReactingId(null);
+    }
+  };
+
+  const executeDirectRepost = async () => {
+    const targetEv = repostTargetEvent as TimelinePost | null;
+    if (!targetEv || repostingId === targetEv.id) return;
+
+    setRepostingId(targetEv.id);
+    try {
+      const template = {
+        kind: 6,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['e', targetEv.id],
+          ['p', targetEv.pubkey],
+          buildClientTag(),
+        ],
+        content: JSON.stringify(targetEv),
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('リポストイベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setRepostedMap((prev) => ({ ...prev, [targetEv.id]: true }));
+    } catch (e) {
+      console.error('リポスト失敗:', e);
+      alert('リポストに失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setRepostingId(null);
+    }
+  };
+
+  const renderFeedItem = (item: ProfileFeedItem) => {
+    const { entryKey, sortTime, displayEvent: ev, repostEvent } = item;
+    const isRepost = Boolean(repostEvent);
+
+    const authorInfo =
+      ev.pubkey === pubkey
+        ? profileAuthor
+        : authorsMap[ev.pubkey] || toAuthorInfo(ev.pubkey);
+
+    const evReactions = reactionsByPost[ev.id] || [];
+    const myReaction = myReactionsMap[ev.id];
+    const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
+    const reactionCount =
+      myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
+    const hasReposted = Boolean(repostedMap[ev.id]);
+    const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
+    const zappedSats = zappedCountByPost[ev.id] || 0;
+    const clientName = getClientName(ev.tags);
+
+    return (
+      <article
+        key={entryKey}
+        onClick={() => {
+          const selection = window.getSelection?.();
+          if (selection && selection.toString().trim().length > 0) return;
+          onOpenThread?.(ev);
+        }}
+        className={`p-4 border-b transition-colors cursor-pointer min-w-0 ${
+          isDark
+            ? 'border-slate-800/80 hover:bg-white/[0.04]'
+            : 'border-slate-200/80 hover:bg-black/[0.02]'
+        }`}
+      >
+        {isRepost && (
+          <div className="flex items-center gap-1.5 text-xs opacity-60 mb-2 pl-9 truncate">
+            <Repeat2 size={13} strokeWidth={1.8} className="text-green-500 flex-shrink-0" />
+            <span className="truncate">{displayName} さんがリポスト</span>
+          </div>
+        )}
+
+        <div className="flex items-start gap-3 min-w-0">
+          {authorInfo.picture ? (
+            <img
+              src={authorInfo.picture}
+              alt={authorInfo.name}
+              onClick={(e) => {
+                if (!onSelectUser) return;
+                e.stopPropagation();
+                onSelectUser(ev.pubkey);
+              }}
+              className={`w-10 h-10 rounded-full object-cover flex-shrink-0 ${
+                onSelectUser ? 'hover:opacity-85 cursor-pointer transition' : ''
+              }`}
+            />
+          ) : (
+            <div
+              onClick={(e) => {
+                if (!onSelectUser) return;
+                e.stopPropagation();
+                onSelectUser(ev.pubkey);
+              }}
+              className={`w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+                onSelectUser ? 'hover:opacity-85 cursor-pointer transition' : ''
+              }`}
+            >
+              {authorInfo.name.slice(0, 2).toUpperCase()}
+            </div>
+          )}
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 truncate">
+                <span className="font-bold text-sm truncate">{authorInfo.name}</span>
+                <span className="text-xs opacity-60 truncate">{authorInfo.handle}</span>
+              </div>
+              <span className="text-xs opacity-50 flex-shrink-0">
+                {formatTime(isRepost ? sortTime : ev.created_at)}
+              </span>
+            </div>
+
+            <div className="mt-1.5 text-sm">
+              <PostContent
+                content={ev.content}
+                tags={ev.tags}
+                onSelectHashtag={onSelectHashtag}
+                onOpenThread={onOpenThread as any}
+                onSelectUser={onSelectUser}
+              />
+            </div>
+
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
+            >
+              <div className="flex items-center min-w-0">
+                <div className="w-20 flex items-center flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isGuest) {
+                        promptGuestAction('返信するにはログインまたは新規登録が必要です。');
+                        return;
+                      }
+                      setComposerTargetEvent(ev);
+                      setComposerMode('reply');
+                    }}
+                    aria-label="返信"
+                    title="返信"
+                    className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0"
+                  >
+                    <MessageCircle size={14} strokeWidth={1.8} />
+                  </button>
+                </div>
+
+                <div className="w-20 flex items-center flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isGuest) {
+                        promptGuestAction('リポストするにはログインまたは新規登録が必要です。');
+                        return;
+                      }
+                      setRepostTargetEvent(ev);
+                    }}
+                    disabled={repostingId === ev.id}
+                    aria-label={hasReposted ? 'リポスト済' : 'リポスト'}
+                    title={hasReposted ? 'リポスト済' : 'リポスト'}
+                    className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors flex-shrink-0 ${
+                      hasReposted
+                        ? 'border-green-500 text-green-500 bg-green-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-green-500'
+                    }`}
+                  >
+                    <Repeat2 size={14} strokeWidth={1.8} />
+                  </button>
+                </div>
+
+                <div className="w-20 flex items-center flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleReactionClick(ev)}
+                    disabled={reactingId === ev.id}
+                    aria-label="リアクション"
+                    title="リアクション"
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                      hasReactionBadge ? 'gap-1.5 px-2.5' : 'w-8'
+                    } ${
+                      myReaction
+                        ? 'border-red-500 text-red-500 bg-red-500/10'
+                        : 'border-slate-700 hover:border-slate-500 hover:text-amber-400'
+                    }`}
+                  >
+                    {myReaction ? (
+                      myReaction.url || myReaction.localFallbackUrl ? (
+                        <img
+                          src={myReaction.url || myReaction.localFallbackUrl}
+                          alt={myReaction.content}
+                          className="w-4 h-4 object-contain"
+                          onError={(e) => {
+                            if (
+                              myReaction.localFallbackUrl &&
+                              e.currentTarget.src !==
+                                window.location.origin + myReaction.localFallbackUrl
+                            ) {
+                              e.currentTarget.src = myReaction.localFallbackUrl;
+                            }
+                          }}
+                        />
+                      ) : (
+                        <span className="leading-none">{myReaction.content}</span>
+                      )
+                    ) : (
+                      <Star size={14} strokeWidth={1.8} />
+                    )}
+                    {reactionCount > 0 && (
+                      <span className="text-xs font-bold leading-none">{reactionCount}</span>
+                    )}
+                  </button>
+                </div>
+
+                <div className="w-20 flex items-center flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isGuest) {
+                        promptGuestAction('Zap を送るにはログインまたは新規登録が必要です。');
+                        return;
+                      }
+                      setZapTargetEvent(ev);
+                    }}
+                    aria-label="Zap"
+                    title={authorInfo.lud16 ? `Zap (${authorInfo.lud16})` : 'Zap'}
+                    className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
+                      zappedSats > 0
+                        ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
+                        : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
+                    }`}
+                  >
+                    <Zap size={14} strokeWidth={1.9} />
+                    {zappedSats > 0 && (
+                      <span className="text-[11px] font-mono font-bold leading-none">
+                        {formatZapAmount(zappedSats)}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {clientName && (
+                <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
+                  via <span className="font-semibold">{clientName}</span>
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  const guestLoginBtnClass = isDark
+    ? 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30'
+    : 'bg-[#E3F8FE] hover:bg-[#CFF0FA] text-sky-950 border border-sky-200/90';
+
+  const guestCreateBtnClass = isDark
+    ? 'bg-orange-400/20 hover:bg-orange-400/30 text-orange-200 border border-orange-300/30'
+    : 'bg-[#FEE9D6] hover:bg-[#FDD8B5] text-orange-950 border border-orange-200/90';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4"
-      onClick={onClose}
+      ref={modalScrollRef}
+      onScroll={handleModalScroll}
+      className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
+        isDark ? 'bg-black text-white' : 'bg-white text-slate-900'
+      }`}
     >
       <div
-        className={`relative w-full max-w-2xl max-h-[92vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${
-          resolvedIsDark
-            ? 'bg-[#090d14] border-slate-800 text-slate-100'
-            : 'bg-white border-slate-200 text-slate-900'
+        className={`w-full max-w-xl min-h-screen flex flex-col border-x ${
+          isDark ? 'border-slate-800 bg-black' : 'border-slate-200 bg-white'
         }`}
-        onClick={(e) => e.stopPropagation()}
       >
         <div
-          className={`flex items-center justify-between px-4 py-3 border-b ${
-            resolvedIsDark ? 'border-slate-800 bg-[#0d131d]' : 'border-slate-200 bg-slate-50'
+          className={`sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b backdrop-blur-md ${
+            isDark
+              ? 'bg-black/90 border-slate-800 text-white'
+              : 'bg-white/90 border-slate-200 text-slate-900'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <User className="w-4 h-4 text-sky-400 shrink-0" />
-            <span className="font-bold text-sm truncate">{displayName}</span>
+            <button
+              type="button"
+              onClick={closeFromUi}
+              aria-label="戻る"
+              title="戻る"
+              className={`p-1.5 rounded-full transition flex items-center justify-center flex-shrink-0 ${
+                isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'
+              }`}
+            >
+              <ArrowLeft size={18} strokeWidth={2} />
+            </button>
+            <h2 className="text-base font-bold tracking-wide truncate">
+              {isEditing ? 'プロフィール編集' : displayName}
+            </h2>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={loadAllData}
-              title="再読み込み"
-              className={`p-1.5 rounded-full transition ${
-                resolvedIsDark
-                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
-              }`}
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${isLoadingProfile || isLoadingPosts ? 'animate-spin' : ''}`}
-              />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="閉じる"
-              className={`p-1.5 rounded-full transition ${
-                resolvedIsDark
-                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
-              }`}
-            >
-              <X className="w-4 h-4" />
-            </button>
+
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {isOwnProfile && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSettings();
+                }}
+                aria-label="設定"
+                title="設定"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-slate-700 hover:border-slate-500 transition"
+              >
+                <Settings size={14} strokeWidth={1.8} />
+                <span>設定</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto">
-          <div
-            className={`relative h-32 sm:h-40 w-full overflow-hidden ${
-              resolvedIsDark
-                ? 'bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900'
-                : 'bg-gradient-to-r from-sky-100 via-indigo-100 to-slate-200'
-            }`}
-          >
-            {profile?.banner && (
-              <img
-                src={profile.banner}
-                alt="バナー"
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
-              />
-            )}
-          </div>
+        {isEditing ? (
+          <ProfileEditForm
+            initialMetadata={metadata}
+            rawContentObj={rawContentObj}
+            auth={auth}
+            isDark={isDark}
+            onCancel={() => setIsEditing(false)}
+            onSaved={(nextMetadata, nextRawObj) => {
+              setMetadata(nextMetadata);
+              setRawContentObj(nextRawObj);
+              setIsEditing(false);
+            }}
+          />
+        ) : (
+          <div className="flex-1">
+            <div
+              className={`relative z-0 h-32 overflow-hidden ${
+                isDark ? 'bg-white/[0.04]' : 'bg-black/[0.04]'
+              }`}
+            >
+              {metadata?.banner && (
+                <img
+                  src={metadata.banner}
+                  alt="banner"
+                  className="w-full h-full object-cover block"
+                  onError={(e) => (e.currentTarget.style.display = 'none')}
+                />
+              )}
+            </div>
 
-          <div className="px-4 sm:px-6 pb-5">
-            <div className="flex items-end justify-between gap-3 -mt-11 sm:-mt-12 mb-3">
-              <div
-                className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 overflow-hidden shrink-0 flex items-center justify-center ${
-                  resolvedIsDark
-                    ? 'border-[#090d14] bg-slate-800'
-                    : 'border-white bg-slate-200'
-                }`}
-              >
-                {profile?.picture ? (
+            <div
+              className={`relative z-10 px-4 pb-4 border-b ${
+                isDark ? 'border-slate-800' : 'border-slate-200'
+              }`}
+            >
+              <div className="-mt-10 mb-3 flex items-end justify-between gap-2 flex-wrap">
+                {metadata?.picture ? (
                   <img
-                    src={profile.picture}
+                    src={metadata.picture}
                     alt={displayName}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
+                    className={`relative z-10 w-20 h-20 rounded-full object-cover flex-shrink-0 border-4 bg-slate-700 ${
+                      isDark ? 'border-black' : 'border-white'
+                    }`}
                   />
                 ) : (
-                  <User className="w-10 h-10 text-slate-400" />
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-12">
-                <button
-                  type="button"
-                  onClick={handleCopyNpub}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                    resolvedIsDark
-                      ? 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200'
-                      : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  {copiedNpub ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>npub</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                    resolvedIsDark
-                      ? 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200'
-                      : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  {copiedLink ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  )}
-                  <span>リンク</span>
-                </button>
-
-                {isOwnProfile ? (
-                  <button
-                    type="button"
-                    onClick={isEditing ? () => setIsEditing(false) : startEditing}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
-                      resolvedIsDark
-                        ? 'border-slate-600 bg-slate-900 hover:bg-slate-800 text-white'
-                        : 'border-slate-300 bg-slate-900 hover:bg-slate-800 text-white'
+                  <div
+                    className={`relative z-10 w-20 h-20 rounded-full flex-shrink-0 border-4 bg-slate-700 text-white flex items-center justify-center text-lg font-bold ${
+                      isDark ? 'border-black' : 'border-white'
                     }`}
                   >
-                    <Edit2 className="w-3.5 h-3.5" />
-                    <span>{isEditing ? '編集を閉じる' : 'プロフィールを編集'}</span>
+                    {displayName.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleCopyNpub}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition cursor-pointer"
+                  >
+                    {copied ? <Check size={12} /> : <Copy size={12} />}
+                    <span>{copied ? 'コピー済' : 'npub'}</span>
                   </button>
-                ) : (
-                  auth && (
+
+                  <button
+                    type="button"
+                    onClick={handleCopyProfileLink}
+                    title={profileShareUrl}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-slate-700 hover:border-slate-500 opacity-80 transition cursor-pointer"
+                  >
+                    {linkCopied ? <Check size={12} /> : <Link2 size={12} />}
+                    <span>{linkCopied ? 'リンクコピー済' : 'リンク'}</span>
+                  </button>
+
+                  {isOwnProfile ? (
                     <button
                       type="button"
-                      onClick={handleToggleFollow}
-                      disabled={isUpdatingFollow}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition disabled:opacity-50 ${
-                        isFollowing
-                          ? resolvedIsDark
-                            ? 'border border-slate-600 bg-slate-900 hover:bg-rose-950/50 hover:border-rose-500/50 text-slate-200'
-                            : 'border border-slate-300 bg-white hover:bg-rose-50 hover:border-rose-300 text-slate-800'
-                          : 'bg-sky-500 hover:bg-sky-400 text-white'
-                      }`}
+                      onClick={() => {
+                        setShowScrollTop(false);
+                        setIsEditing(true);
+                      }}
+                      className="flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border border-slate-700 hover:border-slate-500 transition cursor-pointer"
                     >
-                      {isUpdatingFollow ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : isFollowing ? (
-                        <UserCheck className="w-3.5 h-3.5 text-sky-400" />
-                      ) : (
-                        <UserPlus className="w-3.5 h-3.5" />
-                      )}
-                      <span>{isFollowing ? 'フォロー中' : 'フォローする'}</span>
+                      <SquarePen size={12} strokeWidth={1.8} />
+                      <span>プロフィールを編集</span>
                     </button>
-                  )
-                )}
-              </div>
-            </div>
-
-            {statusMessage && (
-              <div
-                className={`mb-3 px-3 py-2 rounded-xl text-xs flex items-center gap-2 border ${
-                  statusMessage.type === 'success'
-                    ? resolvedIsDark
-                      ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-300'
-                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : resolvedIsDark
-                    ? 'bg-rose-950/40 border-rose-700/50 text-rose-300'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
-                }`}
-              >
-                {statusMessage.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                )}
-                <span>{statusMessage.text}</span>
-              </div>
-            )}
-
-            {isEditing ? (
-              <form
-                onSubmit={handleSaveProfile}
-                className={`space-y-3 p-4 rounded-2xl border mb-4 ${
-                  resolvedIsDark
-                    ? 'bg-slate-900/60 border-slate-800'
-                    : 'bg-slate-50 border-slate-200'
-                }`}
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">
-                      表示名（display_name）
-                    </label>
-                    <input
-                      type="text"
-                      value={editDisplayName}
-                      onChange={(e) => setEditDisplayName(e.target.value)}
-                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        resolvedIsDark
-                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">
-                      ユーザー名（name）
-                    </label>
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        resolvedIsDark
-                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">
-                    自己紹介（about）
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={editAbout}
-                    onChange={(e) => setEditAbout(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                      resolvedIsDark
-                        ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                        : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                    }`}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="flex items-center gap-1 text-xs font-medium text-slate-400 mb-1">
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>アイコン画像URL（picture）</span>
-                    </label>
-                    <input
-                      type="url"
-                      value={editPicture}
-                      onChange={(e) => setEditPicture(e.target.value)}
-                      placeholder="https://..."
-                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        resolvedIsDark
-                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-1 text-xs font-medium text-slate-400 mb-1">
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      <span>バナー画像URL（banner）</span>
-                    </label>
-                    <input
-                      type="url"
-                      value={editBanner}
-                      onChange={(e) => setEditBanner(e.target.value)}
-                      placeholder="https://..."
-                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        resolvedIsDark
-                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">
-                      NIP-05認証
-                    </label>
-                    <input
-                      type="text"
-                      value={editNip05}
-                      onChange={(e) => setEditNip05(e.target.value)}
-                      placeholder="name@example.com"
-                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        resolvedIsDark
-                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">
-                      Lightningアドレス（lud16）
-                    </label>
-                    <input
-                      type="text"
-                      value={editLud16}
-                      onChange={(e) => setEditLud16(e.target.value)}
-                      placeholder="you@walletofsatoshi.com"
-                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        resolvedIsDark
-                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">
-                      Webサイト
-                    </label>
-                    <input
-                      type="text"
-                      value={editWebsite}
-                      onChange={(e) => setEditWebsite(e.target.value)}
-                      placeholder="https://..."
-                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        resolvedIsDark
-                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
-                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsEditing(false)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-medium border ${
-                      resolvedIsDark
-                        ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                        : 'border-slate-300 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    キャンセル
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingProfile}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-white disabled:opacity-50"
-                  >
-                    {isSavingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>保存する</span>
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="space-y-2.5">
-                <div>
-                  <h2 className="text-lg sm:text-xl font-extrabold leading-tight">{displayName}</h2>
-                  {userName && <p className="text-xs sm:text-sm text-slate-400">@{userName}</p>}
-                  {profile?.nip05 && (
-                    <p className="text-xs sm:text-sm text-sky-400 break-all mt-0.5">
-                      {profile.nip05}
-                    </p>
-                  )}
-                  {profile?.lud16 && (
-                    <p className="inline-flex items-center gap-1 text-xs sm:text-sm text-amber-400 break-all mt-0.5">
-                      <Zap className="w-3.5 h-3.5 shrink-0 fill-amber-400" />
-                      <span>{profile.lud16}</span>
-                    </p>
+                  ) : (
+                    auth?.pubkey && (
+                      <button
+                        type="button"
+                        onClick={handleToggleFollow}
+                        disabled={isTogglingFollow}
+                        className={`flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold border transition disabled:opacity-50 cursor-pointer ${
+                          isFollowing
+                            ? 'border-blue-500 bg-blue-600/20 text-blue-300 hover:border-red-500 hover:bg-red-500/15 hover:text-red-300'
+                            : 'border-blue-500 bg-blue-600 text-white hover:bg-blue-500'
+                        }`}
+                      >
+                        {isFollowing ? (
+                          <>
+                            <UserCheck size={12} strokeWidth={2} />
+                            <span>フォロー中</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus size={12} strokeWidth={2} />
+                            <span>フォロー</span>
+                          </>
+                        )}
+                      </button>
+                    )
                   )}
                 </div>
+              </div>
 
-                {profile?.about && (
-                  <p
-                    className={`text-sm whitespace-pre-wrap break-words leading-relaxed ${
-                      resolvedIsDark ? 'text-slate-200' : 'text-slate-800'
-                    }`}
-                  >
-                    {profile.about}
-                  </p>
-                )}
-
-                {websiteHref && (
-                  <div className="pt-0.5">
-                    <a
-                      href={websiteHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs sm:text-sm text-sky-400 hover:underline break-all"
-                    >
-                      <Globe className="w-3.5 h-3.5 shrink-0" />
-                      <span>{profile?.website}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
+              {loadingProfile && !metadata ? (
+                <div className="py-3 text-xs opacity-60">プロフィールを読み込み中...</div>
+              ) : (
+                <div className="space-y-2">
+                  <div>
+                    <div className="text-lg font-bold leading-snug">{displayName}</div>
+                    <div className="text-xs opacity-60">{handle}</div>
+                    {metadata?.nip05 && (
+                      <div className="text-xs text-blue-400 mt-0.5">{metadata.nip05}</div>
+                    )}
+                    {metadata?.lud16 && (
+                      <div className="inline-flex items-center gap-1 text-xs text-amber-400 font-mono break-all mt-0.5">
+                        <Zap size={12} strokeWidth={2.2} className="flex-shrink-0" />
+                        <span>{metadata.lud16}</span>
+                      </div>
+                    )}
                   </div>
-                )}
 
-                {badges.length > 0 && (
-                  <div className="pt-2">
-                    <div className="grid grid-cols-11 gap-1.5 items-center">
-                      {displayedBadges.map((b) => {
-                        const imgSrc = b.definition.thumb || b.definition.image;
-                        const href = getYakitofuUrl(b.definition);
+                  {metadata?.about && (
+                    <div className="text-sm leading-relaxed whitespace-pre-wrap break-words opacity-90">
+                      {renderAboutText(metadata.about, {
+                        onSelectUser: onSelectUser ? (pk) => onSelectUser(pk) : undefined,
+                        onOpenThread,
+                        onSelectHashtag,
+                      })}
+                    </div>
+                  )}
+
+                  {metadata?.website &&
+                    (() => {
+                      const websiteHref = normalizeHttpUrl(metadata.website);
+                      if (!websiteHref) {
                         return (
-                          <a
-                            key={b.coordinate}
-                            href={href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            aria-label={b.definition.name}
-                            title={
-                              b.definition.description
-                                ? `${b.definition.name} - ${b.definition.description}（Yakitofuで開く）`
-                                : `${b.definition.name}（Yakitofuで開く）`
-                            }
-                            className={`aspect-square w-full rounded-full overflow-hidden border flex items-center justify-center transition hover:scale-105 ${
-                              resolvedIsDark
-                                ? 'bg-purple-500/15 border-purple-400/35 text-purple-200'
-                                : 'bg-purple-50 border-purple-200 text-purple-900'
+                          <span className="inline-flex items-center gap-1 text-xs opacity-75 break-all">
+                            {metadata.website}
+                          </span>
+                        );
+                      }
+                      return (
+                        <a
+                          href={websiteHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline break-all"
+                        >
+                          <span>{metadata.website}</span>
+                          <ExternalLink size={12} />
+                        </a>
+                      );
+                    })()}
+
+                  {badges.length > 0 && (
+                    <div className="pt-2">
+                      <div className="grid grid-cols-11 gap-1.5 items-center">
+                        {displayedBadges.map((b) => {
+                          const imgSrc = b.definition.thumb || b.definition.image;
+                          const href = getYakitofuUrl(b.definition);
+                          return (
+                            <a
+                              key={b.coordinate}
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={b.definition.name}
+                              title={
+                                b.definition.description
+                                  ? `${b.definition.name} - ${b.definition.description}（Yakitofuで開く）`
+                                  : `${b.definition.name}（Yakitofuで開く）`
+                              }
+                              className={`aspect-square w-full rounded-full overflow-hidden border flex items-center justify-center transition hover:scale-105 ${
+                                isDark
+                                  ? 'bg-purple-500/15 border-purple-400/35 text-purple-200'
+                                  : 'bg-purple-50 border-purple-200 text-purple-900'
+                              }`}
+                            >
+                              {imgSrc ? (
+                                <img
+                                  src={imgSrc}
+                                  alt={b.definition.name}
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                  }}
+                                />
+                              ) : (
+                                <Award className="w-3/5 h-3/5 text-purple-400" />
+                              )}
+                            </a>
+                          );
+                        })}
+
+                        {hasOverflowBadges && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIsBadgesExpanded(true);
+                            }}
+                            aria-label={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジを2行目以降に表示`}
+                            title={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジを表示`}
+                            className={`aspect-square w-full rounded-full border flex items-center justify-center font-mono font-bold leading-none select-none transition hover:scale-105 cursor-pointer ${
+                              overflowBadgeCount >= 10
+                                ? 'text-[9px] sm:text-[10px]'
+                                : 'text-[11px] sm:text-xs'
+                            } ${
+                              isDark
+                                ? 'bg-white/[0.06] hover:bg-white/[0.12] border-slate-600 text-slate-200'
+                                : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
                             }`}
                           >
-                            {imgSrc ? (
-                              <img
-                                src={imgSrc}
-                                alt={b.definition.name}
-                                className="w-full h-full object-cover"
-                                onError={(e) => {
-                                  e.currentTarget.style.display = 'none';
-                                }}
-                              />
-                            ) : (
-                              <Award className="w-3/5 h-3/5 text-purple-400" />
-                            )}
-                          </a>
-                        );
-                      })}
+                            +{overflowBadgeCount}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
-                      {hasOverflowBadges && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIsBadgesExpanded(true);
-                          }}
-                          aria-label={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジを2行目以降に表示`}
-                          title={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジを表示`}
-                          className={`aspect-square w-full rounded-full border flex items-center justify-center font-mono font-bold leading-none select-none transition hover:scale-105 cursor-pointer ${
-                            overflowBadgeCount >= 10
-                              ? 'text-[9px] sm:text-[10px]'
-                              : 'text-[11px] sm:text-xs'
-                          } ${
-                            resolvedIsDark
-                              ? 'bg-white/[0.06] hover:bg-white/[0.12] border-slate-600 text-slate-200'
-                              : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
-                          }`}
-                        >
-                          +{overflowBadgeCount}
-                        </button>
-                      )}
+                  <div className="pt-1 text-[11px] font-mono opacity-50 break-all">
+                    {npub}
+                  </div>
+                </div>
+              )}
+
+              {isGuest && (
+                <div
+                  className={`mt-4 p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isDark
+                      ? 'bg-white/[0.03] border-slate-800 text-slate-200'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src="/Illumination.png"
+                      alt="hinotr"
+                      className="w-9 h-9 object-contain flex-shrink-0 select-none pointer-events-none"
+                    />
+                    <div className="text-left min-w-0">
+                      <div className="text-xs font-bold">
+                        {guestPromptMsg || 'hinotr で Nostr を始めてみませんか？'}
+                      </div>
+                      <div className="text-[11px] opacity-70">
+                        A Nostr client by B&apos;z fans, for B&apos;z fans.
+                      </div>
                     </div>
                   </div>
-                )}
 
-                <p className="text-[11px] font-mono text-slate-500 break-all pt-1">{npub}</p>
-              </div>
-            )}
-          </div>
-
-          <div className={`border-t ${resolvedIsDark ? 'border-slate-800' : 'border-slate-200'}`}>
-            <div
-              className={`px-4 sm:px-6 py-2.5 text-xs font-bold border-b ${
-                resolvedIsDark
-                  ? 'border-slate-800 bg-[#0d131d] text-slate-300'
-                  : 'border-slate-200 bg-slate-50 text-slate-700'
-              }`}
-            >
-              投稿一覧
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenLogin?.()}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${guestLoginBtnClass}`}
+                    >
+                      ログイン
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateAccount?.()}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${guestCreateBtnClass}`}
+                    >
+                      新しく始める
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {isLoadingPosts ? (
-              <div className="py-10 flex items-center justify-center text-slate-400 gap-2 text-sm">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>投稿を読み込み中...</span>
-              </div>
-            ) : posts.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-500">
-                投稿が見つかりませんでした。
-              </div>
-            ) : (
+            <div>
               <div
-                className={`divide-y ${resolvedIsDark ? 'divide-slate-800/80' : 'divide-slate-200'}`}
+                className={`px-4 py-2.5 text-xs font-bold opacity-75 border-b ${
+                  isDark
+                    ? 'border-slate-800/80 bg-white/[0.02]'
+                    : 'border-slate-200 bg-black/[0.02]'
+                }`}
               >
-                {posts.map((post) => (
-                  <PostCardAny
-                    key={post.id}
-                    event={post}
-                    post={post}
-                    profiles={profilesMap}
-                    auth={auth}
-                    theme={resolvedTheme}
-                    isDark={resolvedIsDark}
-                    onOpenProfile={onOpenProfile}
-                    onReply={onReply}
-                    onSelectTag={onSelectTag}
-                    onQuotePost={onQuotePost}
-                  />
-                ))}
+                投稿一覧
               </div>
-            )}
+
+              {loadingPosts && feedItems.length === 0 ? (
+                <div className="p-8 text-center text-xs opacity-60">投稿を読み込み中...</div>
+              ) : feedItems.length === 0 ? (
+                <div className="p-8 text-center text-xs opacity-50">投稿はまだありません</div>
+              ) : (
+                <>
+                  {feedItems.map(renderFeedItem)}
+                  {hasMorePosts && (
+                    <div className="p-4 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={handleLoadMorePosts}
+                        disabled={isLoadingMore}
+                        className={`flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold border transition disabled:opacity-50 ${
+                          isDark
+                            ? 'border-slate-700 bg-transparent hover:bg-white/[0.04] text-slate-200'
+                            : 'border-slate-300 bg-transparent hover:bg-black/[0.02] text-slate-800'
+                        }`}
+                      >
+                        {isLoadingMore ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" />
+                            <span>読み込み中...</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown size={14} />
+                            <span>もっと読み込む</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
+
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={handleScrollToTop}
+          aria-label="一番上へ戻る"
+          title="一番上へ戻る"
+          className="fixed bottom-6 right-6 lg:right-auto lg:left-[calc(50%+20rem)] lg:bottom-6 w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl overflow-hidden flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105 z-40"
+        >
+          <img
+            src="/tak.png"
+            alt=""
+            className="w-full h-full object-cover rounded-full pointer-events-none select-none"
+          />
+        </button>
+      )}
+
+      {zapTargetEvent && (
+        <ZapModal
+          isOpen={Boolean(zapTargetEvent)}
+          onClose={() => setZapTargetEvent(null)}
+          recipientPubkey={zapTargetEvent.pubkey}
+          recipientName={
+            zapTargetEvent.pubkey === pubkey
+              ? displayName
+              : authorsMap[zapTargetEvent.pubkey]?.name || displayName
+          }
+          recipientLud16={
+            zapTargetEvent.pubkey === pubkey
+              ? metadata?.lud16
+              : authorsMap[zapTargetEvent.pubkey]?.lud16 || metadata?.lud16
+          }
+          targetEvent={zapTargetEvent}
+          auth={auth}
+          isDark={isDark}
+          onSuccess={(amountSats) => {
+            setZappedCountByPost((prev) => ({
+              ...prev,
+              [zapTargetEvent.id]: (prev[zapTargetEvent.id] || 0) + amountSats,
+            }));
+          }}
+        />
+      )}
+
+      <RepostChoiceModal
+        isOpen={Boolean(repostTargetEvent)}
+        onClose={() => setRepostTargetEvent(null)}
+        onDirectRepost={async () => {
+          await executeDirectRepost();
+          setRepostTargetEvent(null);
+        }}
+        onQuoteRepost={() => {
+          const target = repostTargetEvent;
+          setRepostTargetEvent(null);
+          if (target) {
+            setComposerTargetEvent(target);
+            setComposerMode('quote');
+          }
+        }}
+      />
+
+      <PostComposerModal
+        composerMode={composerMode}
+        targetEvent={composerMode ? (composerTargetEvent as TimelinePost | null) : null}
+        targetDisplayName={
+          composerTargetEvent
+            ? composerTargetEvent.pubkey === pubkey
+              ? displayName
+              : authorsMap[composerTargetEvent.pubkey]?.name || displayName
+            : displayName
+        }
+        mode={mode}
+        auth={auth}
+        onClose={() => {
+          setComposerMode(null);
+          setComposerTargetEvent(null);
+        }}
+        onPublished={({ composerMode: sentMode, targetEvent: sentTarget }) => {
+          if (sentMode === 'quote' && sentTarget?.id) {
+            setRepostedMap((prev) => ({ ...prev, [sentTarget.id]: true }));
+          }
+        }}
+      />
     </div>
   );
-};
+}
