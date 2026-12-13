@@ -1,7 +1,13 @@
-import React from 'react';
-import { MessageCircle, Repeat2, Star, Sparkles } from 'lucide-react';
+import React, { useState } from 'react';
+import { MessageCircle, Repeat2, Star, Sparkles, Award, Check, Loader2, ExternalLink } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import type { NotificationItem } from '../hooks/useNostrNotifications';
+import type { StoredAuth } from '../lib/nostr';
+import {
+  extractBadgeCoordinateFromEvent,
+  getYakitofuUrl,
+  publishBadgeToProfile,
+} from '../lib/badges';
 import { nip19 } from 'nostr-tools';
 import { ParsedContent } from './EmojiParser';
 
@@ -12,6 +18,8 @@ interface NotificationsModalProps {
   notifications: NotificationItem[];
   loading: boolean;
   onSelectNotification?: (item: NotificationItem) => void;
+  auth?: StoredAuth | null;
+  onBadgeAssigned?: () => void;
 }
 
 const IMAGE_URL_REGEX = /(https?:\/\/[^\s]+\.(?:png|jpe?g|gif|webp|avif)(?:\?[^\s]*)?)/i;
@@ -29,7 +37,13 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   notifications,
   loading,
   onSelectNotification,
+  auth,
+  onBadgeAssigned,
 }) => {
+  const [equippingId, setEquippingId] = useState<string | null>(null);
+  const [equippedIds, setEquippedIds] = useState<Record<string, boolean>>({});
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
   if (!isOpen) return null;
 
   const isDark = theme === 'dark';
@@ -64,6 +78,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           label: 'リアクション',
           color: 'text-amber-400 bg-amber-400/10',
         };
+      case 8:
+        return {
+          icon: <Award size={14} strokeWidth={1.8} />,
+          label: 'バッジ授与',
+          color: 'text-purple-400 bg-purple-500/15',
+        };
       default:
         return {
           icon: <Sparkles size={14} strokeWidth={1.8} />,
@@ -73,7 +93,45 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     }
   };
 
+  const handleEquipBadge = async (e: React.MouseEvent, item: NotificationItem) => {
+    e.stopPropagation();
+
+    if (!auth?.pubkey) {
+      setStatusMessage('バッジをプロフィールにセットするにはログインが必要です。');
+      return;
+    }
+
+    const coordinate = item.badgeCoordinate || extractBadgeCoordinateFromEvent(item);
+    if (!coordinate || equippingId === item.id) return;
+
+    setEquippingId(item.id);
+    setStatusMessage(null);
+
+    try {
+      await publishBadgeToProfile({
+        auth,
+        coordinate,
+        awardEventId: item.id,
+      });
+      setEquippedIds((prev) => ({ ...prev, [item.id]: true }));
+      setStatusMessage(
+        `バッジ「${item.badgeInfo?.name || coordinate.split(':')[2] || 'Badge'}」をプロフィールにセットしました。`
+      );
+      onBadgeAssigned?.();
+    } catch (err) {
+      console.error('バッジセット失敗:', err);
+      setStatusMessage('バッジのセットに失敗しました。ログイン状態やリレー接続を確認してください。');
+    } finally {
+      setEquippingId(null);
+    }
+  };
+
   const handleCardActivate = (item: NotificationItem) => {
+    if (item.kind === 8) {
+      window.open(getYakitofuUrl(item.badgeInfo), '_blank', 'noopener,noreferrer');
+      onClose();
+      return;
+    }
     onSelectNotification?.(item);
     onClose();
   };
@@ -107,6 +165,18 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           </button>
         </div>
 
+        {statusMessage && (
+          <div
+            className={`px-3 py-2 rounded-xl text-xs border ${
+              isDark
+                ? 'bg-purple-500/15 border-purple-400/30 text-purple-200'
+                : 'bg-purple-50 border-purple-200 text-purple-900'
+            }`}
+          >
+            {statusMessage}
+          </div>
+        )}
+
         <div className="space-y-3 overflow-y-auto flex-1 pr-1 min-w-0">
           {loading && notifications.length === 0 && (
             <div className="py-8 text-center text-xs opacity-60">
@@ -130,6 +200,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             const badge = getNotificationBadge(item.kind);
             const profile = item.userProfile;
             const isReply = item.kind === 1 || item.kind === 1111;
+            const isBadgeAward = item.kind === 8;
+            const badgeImage = item.badgeInfo?.thumb || item.badgeInfo?.image;
+            const isEquipping = equippingId === item.id;
+            const isEquipped = Boolean(equippedIds[item.id]);
 
             return (
               <div
@@ -170,6 +244,71 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {isBadgeAward && (
+                  <div
+                    className={`p-3 rounded-xl border flex items-center justify-between gap-3 min-w-0 ${
+                      isDark
+                        ? 'bg-black/30 border-purple-400/20 text-gray-100'
+                        : 'bg-white border-purple-200 text-gray-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {badgeImage ? (
+                        <img
+                          src={badgeImage}
+                          alt={item.badgeInfo?.name || 'Badge'}
+                          className="w-10 h-10 rounded-lg object-cover flex-shrink-0 bg-purple-500/10"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg bg-purple-500/15 text-purple-400 flex items-center justify-center flex-shrink-0">
+                          <Award size={18} />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate flex items-center gap-1">
+                          <span>{item.badgeInfo?.name || item.badgeCoordinate || 'バッジ'}</span>
+                          <ExternalLink size={11} className="opacity-60 flex-shrink-0" />
+                        </div>
+                        {item.badgeInfo?.description && (
+                          <div className="text-[11px] opacity-70 line-clamp-1">
+                            {item.badgeInfo.description}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isEquipping || isEquipped || !auth?.pubkey}
+                      onClick={(e) => handleEquipBadge(e, item)}
+                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-bold border transition flex-shrink-0 cursor-pointer disabled:opacity-60 ${
+                        isEquipped
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                          : isDark
+                            ? 'bg-purple-500/20 hover:bg-purple-500/30 border-purple-400/40 text-purple-200'
+                            : 'bg-purple-100 hover:bg-purple-200 border-purple-300 text-purple-900'
+                      }`}
+                    >
+                      {isEquipping ? (
+                        <>
+                          <Loader2 size={12} className="animate-spin" />
+                          <span>セット中</span>
+                        </>
+                      ) : isEquipped ? (
+                        <>
+                          <Check size={12} />
+                          <span>セット済</span>
+                        </>
+                      ) : (
+                        <span>セットする</span>
+                      )}
+                    </button>
+                  </div>
+                )}
 
                 {isReply && item.content && (
                   <div className="text-sm whitespace-pre-wrap break-words opacity-90 font-medium min-w-0">
