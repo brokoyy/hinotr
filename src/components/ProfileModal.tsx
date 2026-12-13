@@ -29,24 +29,43 @@ import {
   signNostrEvent,
   buildClientTag,
   type StoredAuth,
-  type UserProfile,
 } from '../lib/nostr';
 import {
   fetchUserProfileBadges,
   getYakitofuUrl,
   type ProfileBadgeItem,
 } from '../lib/badges';
-import { PostCard, type ReplyTarget } from './PostCard';
+import { PostCard } from './PostCard';
 
-interface ProfileModalProps {
+export interface ProfileModalUserProfile {
+  pubkey?: string;
+  name?: string;
+  display_name?: string;
+  displayName?: string;
+  about?: string;
+  picture?: string;
+  banner?: string;
+  nip05?: string;
+  lud16?: string;
+  website?: string;
+  [key: string]: any;
+}
+
+export interface ProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   pubkey: string | null;
   auth: StoredAuth | null;
-  theme: 'dark' | 'light';
-  onOpenProfile?: (pubkey: string) => void;
-  onReply?: (target: ReplyTarget) => void;
-  onProfileUpdated?: (profile: UserProfile) => void;
+  theme?: 'dark' | 'light';
+  isDark?: boolean;
+  mode?: any;
+  initialProfile?: ProfileModalUserProfile | null;
+  onOpenProfile?: (pubkey: string, profile?: any) => void;
+  onReply?: (target: any) => void;
+  onSelectTag?: (tag: string) => void;
+  onQuotePost?: (post: any) => void;
+  onProfileUpdated?: (profile: ProfileModalUserProfile) => void;
+  [key: string]: any;
 }
 
 const MAX_BADGE_SLOTS = 11;
@@ -65,20 +84,25 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   pubkey,
   auth,
   theme,
+  isDark: isDarkProp,
+  initialProfile,
   onOpenProfile,
   onReply,
+  onSelectTag,
+  onQuotePost,
   onProfileUpdated,
 }) => {
-  const isDark = theme === 'dark';
+  const resolvedIsDark = typeof isDarkProp === 'boolean' ? isDarkProp : theme !== 'light';
+  const resolvedTheme: 'dark' | 'light' = resolvedIsDark ? 'dark' : 'light';
   const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
 
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profile, setProfile] = useState<ProfileModalUserProfile | null>(null);
   const [profileEvent, setProfileEvent] = useState<NostrEvent | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
 
   const [posts, setPosts] = useState<NostrEvent[]>([]);
   const [isLoadingPosts, setIsLoadingPosts] = useState(false);
-  const [profilesMap, setProfilesMap] = useState<Record<string, UserProfile>>({});
+  const [profilesMap, setProfilesMap] = useState<Record<string, ProfileModalUserProfile>>({});
 
   const [badges, setBadges] = useState<ProfileBadgeItem[]>([]);
   const [isBadgesExpanded, setIsBadgesExpanded] = useState(false);
@@ -110,12 +134,18 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const npub = useMemo(() => (pubkey ? encodeNpubSafe(pubkey) : ''), [pubkey]);
 
   const readRelays = useMemo(
-    () => Array.from(new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))),
+    () =>
+      Array.from(
+        new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+      ),
     []
   );
 
   const writeRelays = useMemo(
-    () => Array.from(new Set([...getWriteRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))),
+    () =>
+      Array.from(
+        new Set([...getWriteRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+      ),
     []
   );
 
@@ -143,7 +173,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           }
         }
 
-        const nextMap: Record<string, UserProfile> = {};
+        const nextMap: Record<string, ProfileModalUserProfile> = {};
         for (const [pk, ev] of latestByPubkey.entries()) {
           try {
             const parsed = JSON.parse(ev.content || '{}');
@@ -177,7 +207,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     setIsLoadingProfile(true);
     setIsLoadingPosts(true);
     setStatusMessage(null);
-    setProfile(null);
+    setProfile(initialProfile ? { ...initialProfile, pubkey } : null);
     setProfileEvent(null);
     setPosts([]);
     setBadges([]);
@@ -220,24 +250,30 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         setProfileEvent(latest0);
         try {
           const parsed = JSON.parse(latest0.content || '{}');
-          const nextProfile: UserProfile = {
+          const nextProfile: ProfileModalUserProfile = {
+            ...(initialProfile || {}),
             pubkey,
-            name: parsed.name || '',
-            display_name: parsed.display_name || parsed.displayName || '',
-            about: parsed.about || '',
-            picture: parsed.picture || '',
-            banner: parsed.banner || '',
-            nip05: parsed.nip05 || '',
-            lud16: parsed.lud16 || '',
-            website: parsed.website || '',
+            name: parsed.name ?? initialProfile?.name ?? '',
+            display_name:
+              parsed.display_name ??
+              parsed.displayName ??
+              initialProfile?.display_name ??
+              initialProfile?.displayName ??
+              '',
+            about: parsed.about ?? initialProfile?.about ?? '',
+            picture: parsed.picture ?? initialProfile?.picture ?? '',
+            banner: parsed.banner ?? initialProfile?.banner ?? '',
+            nip05: parsed.nip05 ?? initialProfile?.nip05 ?? '',
+            lud16: parsed.lud16 ?? initialProfile?.lud16 ?? '',
+            website: parsed.website ?? initialProfile?.website ?? '',
           };
           setProfile(nextProfile);
           setProfilesMap((prev) => ({ ...prev, [pubkey]: nextProfile }));
         } catch {
-          setProfile({ pubkey });
+          setProfile({ ...(initialProfile || {}), pubkey });
         }
       } else {
-        setProfile({ pubkey });
+        setProfile({ ...(initialProfile || {}), pubkey });
       }
 
       setBadges(badgeResult.badges || []);
@@ -277,7 +313,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setIsLoadingProfile(false);
       setIsLoadingPosts(false);
     }
-  }, [isOpen, pubkey, auth?.pubkey, readRelays, fetchProfilesForPubkeys]);
+  }, [isOpen, pubkey, auth?.pubkey, initialProfile, readRelays, fetchProfilesForPubkeys]);
 
   useEffect(() => {
     loadAllData();
@@ -285,7 +321,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const startEditing = () => {
     setEditName(profile?.name || '');
-    setEditDisplayName(profile?.display_name || '');
+    setEditDisplayName(profile?.display_name || profile?.displayName || '');
     setEditAbout(profile?.about || '');
     setEditPicture(profile?.picture || '');
     setEditBanner(profile?.banner || '');
@@ -337,7 +373,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
       await Promise.allSettled(pool.publish(writeRelays, signed as any));
 
-      const nextProfile: UserProfile = {
+      const nextProfile: ProfileModalUserProfile = {
         pubkey: auth.pubkey,
         name: updatedContent.name,
         display_name: updatedContent.display_name,
@@ -444,8 +480,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   if (!isOpen || !pubkey) return null;
 
-  const displayName =
-    profile?.display_name?.trim() || profile?.name?.trim() || `${npub.slice(0, 12)}...`;
+  const rawDisplayName = profile?.display_name || profile?.displayName || profile?.name || '';
+  const displayName = rawDisplayName.trim() || `${npub.slice(0, 12)}...`;
   const userName = profile?.name?.trim();
   const websiteHref =
     profile?.website && /^https?:\/\//i.test(profile.website.trim())
@@ -462,6 +498,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     ? Math.min(99, badges.length - (MAX_BADGE_SLOTS - 1))
     : 0;
 
+  const PostCardAny = PostCard as React.ComponentType<any>;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4"
@@ -469,7 +507,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     >
       <div
         className={`relative w-full max-w-2xl max-h-[92vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${
-          isDark
+          resolvedIsDark
             ? 'bg-[#090d14] border-slate-800 text-slate-100'
             : 'bg-white border-slate-200 text-slate-900'
         }`}
@@ -477,7 +515,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       >
         <div
           className={`flex items-center justify-between px-4 py-3 border-b ${
-            isDark ? 'border-slate-800 bg-[#0d131d]' : 'border-slate-200 bg-slate-50'
+            resolvedIsDark ? 'border-slate-800 bg-[#0d131d]' : 'border-slate-200 bg-slate-50'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -490,7 +528,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               onClick={loadAllData}
               title="再読み込み"
               className={`p-1.5 rounded-full transition ${
-                isDark
+                resolvedIsDark
                   ? 'text-slate-400 hover:text-white hover:bg-slate-800'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
               }`}
@@ -504,7 +542,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               onClick={onClose}
               aria-label="閉じる"
               className={`p-1.5 rounded-full transition ${
-                isDark
+                resolvedIsDark
                   ? 'text-slate-400 hover:text-white hover:bg-slate-800'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
               }`}
@@ -517,7 +555,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         <div className="flex-1 overflow-y-auto">
           <div
             className={`relative h-32 sm:h-40 w-full overflow-hidden ${
-              isDark
+              resolvedIsDark
                 ? 'bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900'
                 : 'bg-gradient-to-r from-sky-100 via-indigo-100 to-slate-200'
             }`}
@@ -538,7 +576,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <div className="flex items-end justify-between gap-3 -mt-11 sm:-mt-12 mb-3">
               <div
                 className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 overflow-hidden shrink-0 flex items-center justify-center ${
-                  isDark
+                  resolvedIsDark
                     ? 'border-[#090d14] bg-slate-800'
                     : 'border-white bg-slate-200'
                 }`}
@@ -562,7 +600,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   type="button"
                   onClick={handleCopyNpub}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                    isDark
+                    resolvedIsDark
                       ? 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200'
                       : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
                   }`}
@@ -579,7 +617,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   type="button"
                   onClick={handleCopyLink}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                    isDark
+                    resolvedIsDark
                       ? 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200'
                       : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
                   }`}
@@ -597,7 +635,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     type="button"
                     onClick={isEditing ? () => setIsEditing(false) : startEditing}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
-                      isDark
+                      resolvedIsDark
                         ? 'border-slate-600 bg-slate-900 hover:bg-slate-800 text-white'
                         : 'border-slate-300 bg-slate-900 hover:bg-slate-800 text-white'
                     }`}
@@ -613,7 +651,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       disabled={isUpdatingFollow}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition disabled:opacity-50 ${
                         isFollowing
-                          ? isDark
+                          ? resolvedIsDark
                             ? 'border border-slate-600 bg-slate-900 hover:bg-rose-950/50 hover:border-rose-500/50 text-slate-200'
                             : 'border border-slate-300 bg-white hover:bg-rose-50 hover:border-rose-300 text-slate-800'
                           : 'bg-sky-500 hover:bg-sky-400 text-white'
@@ -637,10 +675,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <div
                 className={`mb-3 px-3 py-2 rounded-xl text-xs flex items-center gap-2 border ${
                   statusMessage.type === 'success'
-                    ? isDark
+                    ? resolvedIsDark
                       ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-300'
                       : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : isDark
+                    : resolvedIsDark
                     ? 'bg-rose-950/40 border-rose-700/50 text-rose-300'
                     : 'bg-rose-50 border-rose-200 text-rose-800'
                 }`}
@@ -658,7 +696,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <form
                 onSubmit={handleSaveProfile}
                 className={`space-y-3 p-4 rounded-2xl border mb-4 ${
-                  isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'
+                  resolvedIsDark
+                    ? 'bg-slate-900/60 border-slate-800'
+                    : 'bg-slate-50 border-slate-200'
                 }`}
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -671,7 +711,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       value={editDisplayName}
                       onChange={(e) => setEditDisplayName(e.target.value)}
                       className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        isDark
+                        resolvedIsDark
                           ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                           : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                       }`}
@@ -686,7 +726,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
                       className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        isDark
+                        resolvedIsDark
                           ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                           : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                       }`}
@@ -703,7 +743,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     value={editAbout}
                     onChange={(e) => setEditAbout(e.target.value)}
                     className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                      isDark
+                      resolvedIsDark
                         ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                         : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                     }`}
@@ -722,7 +762,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       onChange={(e) => setEditPicture(e.target.value)}
                       placeholder="https://..."
                       className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        isDark
+                        resolvedIsDark
                           ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                           : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                       }`}
@@ -739,7 +779,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       onChange={(e) => setEditBanner(e.target.value)}
                       placeholder="https://..."
                       className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        isDark
+                        resolvedIsDark
                           ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                           : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                       }`}
@@ -758,7 +798,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       onChange={(e) => setEditNip05(e.target.value)}
                       placeholder="name@example.com"
                       className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        isDark
+                        resolvedIsDark
                           ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                           : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                       }`}
@@ -774,7 +814,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       onChange={(e) => setEditLud16(e.target.value)}
                       placeholder="you@walletofsatoshi.com"
                       className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        isDark
+                        resolvedIsDark
                           ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                           : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                       }`}
@@ -790,7 +830,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       onChange={(e) => setEditWebsite(e.target.value)}
                       placeholder="https://..."
                       className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
-                        isDark
+                        resolvedIsDark
                           ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
                           : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
                       }`}
@@ -803,7 +843,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     type="button"
                     onClick={() => setIsEditing(false)}
                     className={`px-4 py-1.5 rounded-full text-xs font-medium border ${
-                      isDark
+                      resolvedIsDark
                         ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
                         : 'border-slate-300 text-slate-700 hover:bg-slate-100'
                     }`}
@@ -841,7 +881,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 {profile?.about && (
                   <p
                     className={`text-sm whitespace-pre-wrap break-words leading-relaxed ${
-                      isDark ? 'text-slate-200' : 'text-slate-800'
+                      resolvedIsDark ? 'text-slate-200' : 'text-slate-800'
                     }`}
                   >
                     {profile.about}
@@ -883,7 +923,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                                 : `${b.definition.name}（Yakitofuで開く）`
                             }
                             className={`aspect-square w-full rounded-full overflow-hidden border flex items-center justify-center transition hover:scale-105 ${
-                              isDark
+                              resolvedIsDark
                                 ? 'bg-purple-500/15 border-purple-400/35 text-purple-200'
                                 : 'bg-purple-50 border-purple-200 text-purple-900'
                             }`}
@@ -918,7 +958,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               ? 'text-[9px] sm:text-[10px]'
                               : 'text-[11px] sm:text-xs'
                           } ${
-                            isDark
+                            resolvedIsDark
                               ? 'bg-white/[0.06] hover:bg-white/[0.12] border-slate-600 text-slate-200'
                               : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
                           }`}
@@ -935,10 +975,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             )}
           </div>
 
-          <div className={`border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+          <div className={`border-t ${resolvedIsDark ? 'border-slate-800' : 'border-slate-200'}`}>
             <div
               className={`px-4 sm:px-6 py-2.5 text-xs font-bold border-b ${
-                isDark
+                resolvedIsDark
                   ? 'border-slate-800 bg-[#0d131d] text-slate-300'
                   : 'border-slate-200 bg-slate-50 text-slate-700'
               }`}
@@ -956,16 +996,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 投稿が見つかりませんでした。
               </div>
             ) : (
-              <div className={`divide-y ${isDark ? 'divide-slate-800/80' : 'divide-slate-200'}`}>
+              <div
+                className={`divide-y ${resolvedIsDark ? 'divide-slate-800/80' : 'divide-slate-200'}`}
+              >
                 {posts.map((post) => (
-                  <PostCard
+                  <PostCardAny
                     key={post.id}
                     event={post}
+                    post={post}
                     profiles={profilesMap}
                     auth={auth}
-                    theme={theme}
+                    theme={resolvedTheme}
+                    isDark={resolvedIsDark}
                     onOpenProfile={onOpenProfile}
                     onReply={onReply}
+                    onSelectTag={onSelectTag}
+                    onQuotePost={onQuotePost}
                   />
                 ))}
               </div>
