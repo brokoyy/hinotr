@@ -1,4 +1,25 @@
-import type { Event as NostrEvent, Filter } from 'nostr-tools';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import {
+  X,
+  User,
+  Edit2,
+  Check,
+  Copy,
+  CheckCircle2,
+  ExternalLink,
+  AlertCircle,
+  Loader2,
+  UserPlus,
+  UserCheck,
+  Zap,
+  Globe,
+  RefreshCw,
+  Award,
+  Camera,
+  Image as ImageIcon,
+} from 'lucide-react';
+import { nip19 } from 'nostr-tools';
+import type { Event as NostrEvent } from 'nostr-tools';
 import {
   pool,
   DEFAULT_RELAYS,
@@ -8,454 +29,963 @@ import {
   signNostrEvent,
   buildClientTag,
   type StoredAuth,
-} from './nostr';
+  type UserProfile,
+} from '../lib/nostr';
+import {
+  fetchUserProfileBadges,
+  getYakitofuUrl,
+  type ProfileBadgeItem,
+} from '../lib/badges';
+import { PostCard, type ReplyTarget } from './PostCard';
 
-export const YAKITOFU_BASE_URL = 'https://yakitofu.org/';
-export const PROFILE_BADGES_KIND = 10008;
-export const LEGACY_PROFILE_BADGES_KIND = 30008;
-export const LEGACY_PROFILE_BADGES_IDENTIFIER = 'profile_badges';
-
-const BADGE_DISCOVERY_RELAYS = [
-  'wss://yabu.me',
-  'wss://relay.damus.io',
-  'wss://r.kojira.io',
-  'wss://nostr.bitcoiner.social',
-  'wss://nos.lol',
-  'wss://relay.nostr.band',
-  'wss://relay.primal.net',
-  'wss://relay-jp.nostr.wirednet.jp',
-];
-
-export interface BadgeDefinition {
-  coordinate: string; // "30009:<issuerPubkey>:<dTag>"
-  issuerPubkey: string;
-  dTag: string;
-  name: string;
-  description?: string;
-  image?: string;
-  thumb?: string;
-  event?: NostrEvent;
+interface ProfileModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  pubkey: string | null;
+  auth: StoredAuth | null;
+  theme: 'dark' | 'light';
+  onOpenProfile?: (pubkey: string) => void;
+  onReply?: (target: ReplyTarget) => void;
+  onProfileUpdated?: (profile: UserProfile) => void;
 }
 
-export interface ProfileBadgeItem {
-  coordinate: string;
-  awardEventId?: string;
-  relayHint?: string;
-  definition: BadgeDefinition;
-  awardEvent?: NostrEvent;
-}
+const MAX_BADGE_SLOTS = 11;
 
-export function getBadgeReadRelays(extraRelays: string[] = []): string[] {
-  return Array.from(
-    new Set(
-      [...getReadRelays(), ...DEFAULT_RELAYS, ...BADGE_DISCOVERY_RELAYS, ...extraRelays]
-        .map(normalizeRelayUrl)
-        .filter(Boolean)
-    )
-  );
-}
-
-export function getBadgeWriteRelays(): string[] {
-  return Array.from(
-    new Set(
-      [
-        ...getWriteRelays(),
-        ...DEFAULT_RELAYS,
-        'wss://yabu.me',
-        'wss://relay.damus.io',
-        'wss://r.kojira.io',
-        'wss://nostr.bitcoiner.social',
-      ]
-        .map(normalizeRelayUrl)
-        .filter(Boolean)
-    )
-  );
-}
-
-export function getYakitofuUrl(_badge?: Partial<BadgeDefinition> | null): string {
-  return YAKITOFU_BASE_URL;
-}
-
-function isValidUrl(raw?: string): boolean {
-  if (!raw) return false;
+function encodeNpubSafe(pubkey: string): string {
   try {
-    const parsed = new URL(raw);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    return nip19.npubEncode(pubkey);
   } catch {
-    return false;
+    return pubkey;
   }
 }
 
-function isLegacyProfileBadgesEvent(ev: NostrEvent): boolean {
-  return (
-    ev.kind === LEGACY_PROFILE_BADGES_KIND &&
-    Array.isArray(ev.tags) &&
-    ev.tags.some(([name, value]) => name === 'd' && value === LEGACY_PROFILE_BADGES_IDENTIFIER)
+export const ProfileModal: React.FC<ProfileModalProps> = ({
+  isOpen,
+  onClose,
+  pubkey,
+  auth,
+  theme,
+  onOpenProfile,
+  onReply,
+  onProfileUpdated,
+}) => {
+  const isDark = theme === 'dark';
+  const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
+
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileEvent, setProfileEvent] = useState<NostrEvent | null>(null);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+
+  const [posts, setPosts] = useState<NostrEvent[]>([]);
+  const [isLoadingPosts, setIsLoadingPosts] = useState(false);
+  const [profilesMap, setProfilesMap] = useState<Record<string, UserProfile>>({});
+
+  const [badges, setBadges] = useState<ProfileBadgeItem[]>([]);
+  const [isBadgesExpanded, setIsBadgesExpanded] = useState(false);
+
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [isUpdatingFollow, setIsUpdatingFollow] = useState(false);
+  const [myContactEvent, setMyContactEvent] = useState<NostrEvent | null>(null);
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editAbout, setEditAbout] = useState('');
+  const [editPicture, setEditPicture] = useState('');
+  const [editBanner, setEditBanner] = useState('');
+  const [editNip05, setEditNip05] = useState('');
+  const [editLud16, setEditLud16] = useState('');
+  const [editWebsite, setEditWebsite] = useState('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  const [copiedNpub, setCopiedNpub] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const fetchedPubkeysRef = useRef<Set<string>>(new Set());
+
+  const npub = useMemo(() => (pubkey ? encodeNpubSafe(pubkey) : ''), [pubkey]);
+
+  const readRelays = useMemo(
+    () => Array.from(new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))),
+    []
   );
-}
 
-export function isProfileBadgesEvent(ev: NostrEvent): boolean {
-  return Boolean(ev && (ev.kind === PROFILE_BADGES_KIND || isLegacyProfileBadgesEvent(ev)));
-}
+  const writeRelays = useMemo(
+    () => Array.from(new Set([...getWriteRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))),
+    []
+  );
 
-function isPreferredProfileBadgesEvent(candidate: NostrEvent, current: NostrEvent): boolean {
-  if (candidate.created_at !== current.created_at) {
-    return candidate.created_at > current.created_at;
-  }
-  if (candidate.kind !== current.kind) {
-    return candidate.kind === PROFILE_BADGES_KIND;
-  }
-  return candidate.id < current.id;
-}
+  const fetchProfilesForPubkeys = useCallback(
+    async (targetPubkeys: string[]) => {
+      const missing = Array.from(new Set(targetPubkeys)).filter(
+        (pk) => pk && !fetchedPubkeysRef.current.has(pk)
+      );
+      if (missing.length === 0) return;
 
-export function selectProfileBadgesEvent(
-  first: NostrEvent | undefined,
-  second: NostrEvent | undefined
-): NostrEvent | undefined {
-  if (first === undefined) return second;
-  if (second === undefined) return first;
-  return isPreferredProfileBadgesEvent(second, first) ? second : first;
-}
+      missing.forEach((pk) => fetchedPubkeysRef.current.add(pk));
 
-async function queryAllRelaysIndividually(
-  relays: string[],
-  filter: Filter,
-  timeoutMs = 3500
-): Promise<NostrEvent[]> {
-  const uniqueRelays = Array.from(new Set(relays.map(normalizeRelayUrl).filter(Boolean)));
-  if (uniqueRelays.length === 0) return [];
+      try {
+        const events = await pool.querySync(readRelays, {
+          kinds: [0],
+          authors: missing,
+          limit: missing.length * 2,
+        } as any);
 
-  const tasks = uniqueRelays.map(async (relayUrl) => {
+        const latestByPubkey = new Map<string, NostrEvent>();
+        for (const ev of events) {
+          const prev = latestByPubkey.get(ev.pubkey);
+          if (!prev || ev.created_at > prev.created_at) {
+            latestByPubkey.set(ev.pubkey, ev);
+          }
+        }
+
+        const nextMap: Record<string, UserProfile> = {};
+        for (const [pk, ev] of latestByPubkey.entries()) {
+          try {
+            const parsed = JSON.parse(ev.content || '{}');
+            nextMap[pk] = {
+              pubkey: pk,
+              name: parsed.name || '',
+              display_name: parsed.display_name || parsed.displayName || '',
+              about: parsed.about || '',
+              picture: parsed.picture || '',
+              banner: parsed.banner || '',
+              nip05: parsed.nip05 || '',
+              lud16: parsed.lud16 || '',
+              website: parsed.website || '',
+            };
+          } catch {}
+        }
+
+        if (Object.keys(nextMap).length > 0) {
+          setProfilesMap((prev) => ({ ...prev, ...nextMap }));
+        }
+      } catch (err) {
+        console.error('関連プロフィール取得失敗:', err);
+      }
+    },
+    [readRelays]
+  );
+
+  const loadAllData = useCallback(async () => {
+    if (!isOpen || !pubkey) return;
+
+    setIsLoadingProfile(true);
+    setIsLoadingPosts(true);
+    setStatusMessage(null);
+    setProfile(null);
+    setProfileEvent(null);
+    setPosts([]);
+    setBadges([]);
+    setIsBadgesExpanded(false);
+    setIsEditing(false);
+
     try {
-      const queryPromise = pool.querySync([relayUrl], filter as any);
-      const timeoutPromise = new Promise<NostrEvent[]>((resolve) =>
-        setTimeout(() => resolve([]), timeoutMs)
-      );
-      const res = await Promise.race([queryPromise, timeoutPromise]);
-      return Array.isArray(res) ? res : [];
-    } catch {
-      return [];
-    }
-  });
+      const [kind0Events, kind1Events, badgeResult, contactEvents] = await Promise.all([
+        pool
+          .querySync(readRelays, {
+            kinds: [0],
+            authors: [pubkey],
+            limit: 5,
+          } as any)
+          .catch(() => [] as NostrEvent[]),
+        pool
+          .querySync(readRelays, {
+            kinds: [1, 6],
+            authors: [pubkey],
+            limit: 30,
+          } as any)
+          .catch(() => [] as NostrEvent[]),
+        fetchUserProfileBadges(pubkey, readRelays).catch(() => ({
+          badges: [] as ProfileBadgeItem[],
+          profileBadgesEvent: null,
+        })),
+        auth?.pubkey && auth.pubkey !== pubkey
+          ? pool
+              .querySync(readRelays, {
+                kinds: [3],
+                authors: [auth.pubkey],
+                limit: 5,
+              } as any)
+              .catch(() => [] as NostrEvent[])
+          : Promise.resolve([] as NostrEvent[]),
+      ]);
 
-  const settled = await Promise.allSettled(tasks);
-  const byId = new Map<string, NostrEvent>();
-
-  for (const item of settled) {
-    if (item.status !== 'fulfilled') continue;
-    for (const ev of item.value) {
-      if (ev?.id && !byId.has(ev.id)) {
-        byId.set(ev.id, ev);
+      // kind: 0
+      if (kind0Events.length > 0) {
+        const latest0 = [...kind0Events].sort((a, b) => b.created_at - a.created_at)[0];
+        setProfileEvent(latest0);
+        try {
+          const parsed = JSON.parse(latest0.content || '{}');
+          const nextProfile: UserProfile = {
+            pubkey,
+            name: parsed.name || '',
+            display_name: parsed.display_name || parsed.displayName || '',
+            about: parsed.about || '',
+            picture: parsed.picture || '',
+            banner: parsed.banner || '',
+            nip05: parsed.nip05 || '',
+            lud16: parsed.lud16 || '',
+            website: parsed.website || '',
+          };
+          setProfile(nextProfile);
+          setProfilesMap((prev) => ({ ...prev, [pubkey]: nextProfile }));
+        } catch {
+          setProfile({ pubkey });
+        }
+      } else {
+        setProfile({ pubkey });
       }
+
+      // バッジ
+      setBadges(badgeResult.badges || []);
+
+      // フォロー状態
+      if (contactEvents.length > 0) {
+        const latest3 = [...contactEvents].sort((a, b) => b.created_at - a.created_at)[0];
+        setMyContactEvent(latest3);
+        const followed = latest3.tags.some((t) => t[0] === 'p' && t[1] === pubkey);
+        setIsFollowing(followed);
+      } else {
+        setMyContactEvent(null);
+        setIsFollowing(false);
+      }
+
+      // 投稿一覧
+      const dedupedPosts = Array.from(
+        new Map(kind1Events.map((ev) => [ev.id, ev])).values()
+      ).sort((a, b) => b.created_at - a.created_at);
+      setPosts(dedupedPosts);
+
+      // リポスト元やメンション先のプロフィールも取得
+      const extraPubkeys = new Set<string>([pubkey]);
+      for (const ev of dedupedPosts) {
+        extraPubkeys.add(ev.pubkey);
+        for (const tag of ev.tags || []) {
+          if (tag[0] === 'p' && tag[1]) {
+            extraPubkeys.add(tag[1]);
+          }
+        }
+        if (ev.kind === 6 && ev.content) {
+          try {
+            const inner = JSON.parse(ev.content);
+            if (inner?.pubkey) extraPubkeys.add(inner.pubkey);
+          } catch {}
+        }
+      }
+      fetchProfilesForPubkeys(Array.from(extraPubkeys));
+    } finally {
+      setIsLoadingProfile(false);
+      setIsLoadingPosts(false);
     }
-  }
+  }, [isOpen, pubkey, auth?.pubkey, readRelays, fetchProfilesForPubkeys]);
 
-  return Array.from(byId.values());
-}
+  useEffect(() => {
+    loadAllData();
+  }, [loadAllData]);
 
-export function parseBadgeCoordinate(
-  coord: string | undefined
-): { kind: number; pubkey: string; dTag: string } | null {
-  if (!coord) return null;
-  const parts = coord.split(':');
-  if (parts.length < 3) return null;
-  const kind = Number(parts[0]);
-  const pubkey = parts[1];
-  const dTag = parts.slice(2).join(':');
-  if (!Number.isFinite(kind) || !pubkey || !dTag) return null;
-  return { kind, pubkey, dTag };
-}
+  const startEditing = () => {
+    setEditName(profile?.name || '');
+    setEditDisplayName(profile?.display_name || '');
+    setEditAbout(profile?.about || '');
+    setEditPicture(profile?.picture || '');
+    setEditBanner(profile?.banner || '');
+    setEditNip05(profile?.nip05 || '');
+    setEditLud16(profile?.lud16 || '');
+    setEditWebsite(profile?.website || '');
+    setStatusMessage(null);
+    setIsEditing(true);
+  };
 
-export function extractBadgeCoordinateFromEvent(ev: NostrEvent): string | null {
-  if (!Array.isArray(ev?.tags)) return null;
-  const aTag = ev.tags.find(
-    (t) => t[0] === 'a' && typeof t[1] === 'string' && t[1].startsWith('30009:')
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!auth || !isOwnProfile || isSavingProfile) return;
+
+    setIsSavingProfile(true);
+    setStatusMessage(null);
+
+    try {
+      let baseContent: Record<string, any> = {};
+      if (profileEvent?.content) {
+        try {
+          baseContent = JSON.parse(profileEvent.content);
+        } catch {}
+      }
+
+      const updatedContent: Record<string, any> = {
+        ...baseContent,
+        name: editName.trim(),
+        display_name: editDisplayName.trim(),
+        about: editAbout,
+        picture: editPicture.trim(),
+        banner: editBanner.trim(),
+        nip05: editNip05.trim(),
+        lud16: editLud16.trim(),
+        website: editWebsite.trim(),
+      };
+
+      const template = {
+        kind: 0,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [buildClientTag()],
+        content: JSON.stringify(updatedContent),
+      };
+
+      const signed = await signNostrEvent(template, auth);
+      if (!signed) {
+        throw new Error('プロフィール更新イベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(writeRelays, signed as any));
+
+      const nextProfile: UserProfile = {
+        pubkey: auth.pubkey,
+        name: updatedContent.name,
+        display_name: updatedContent.display_name,
+        about: updatedContent.about,
+        picture: updatedContent.picture,
+        banner: updatedContent.banner,
+        nip05: updatedContent.nip05,
+        lud16: updatedContent.lud16,
+        website: updatedContent.website,
+      };
+
+      setProfile(nextProfile);
+      setProfileEvent(signed as NostrEvent);
+      setProfilesMap((prev) => ({ ...prev, [auth.pubkey]: nextProfile }));
+      setIsEditing(false);
+      setStatusMessage({ type: 'success', text: 'プロフィールを更新しました。' });
+      onProfileUpdated?.(nextProfile);
+    } catch (err: any) {
+      setStatusMessage({
+        type: 'error',
+        text: err?.message || 'プロフィールの更新に失敗しました。',
+      });
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  const handleToggleFollow = async () => {
+    if (!auth || !pubkey || isOwnProfile || isUpdatingFollow) return;
+
+    setIsUpdatingFollow(true);
+    setStatusMessage(null);
+
+    try {
+      let latestContact = myContactEvent;
+      try {
+        const fetched = await pool.querySync(readRelays, {
+          kinds: [3],
+          authors: [auth.pubkey],
+          limit: 5,
+        } as any);
+        if (fetched.length > 0) {
+          latestContact = [...fetched].sort((a, b) => b.created_at - a.created_at)[0];
+        }
+      } catch {}
+
+      const existingTags = Array.isArray(latestContact?.tags) ? [...latestContact!.tags] : [];
+      const currentlyFollowing = existingTags.some((t) => t[0] === 'p' && t[1] === pubkey);
+
+      let nextTags: string[][];
+      if (currentlyFollowing) {
+        nextTags = existingTags.filter((t) => !(t[0] === 'p' && t[1] === pubkey));
+      } else {
+        nextTags = [...existingTags, ['p', pubkey, writeRelays[0] || DEFAULT_RELAYS[0], '']];
+      }
+
+      const template = {
+        kind: 3,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: nextTags,
+        content: latestContact?.content ?? '',
+      };
+
+      const signed = await signNostrEvent(template, auth);
+      if (!signed) {
+        throw new Error('フォローリストの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(writeRelays, signed as any));
+      setMyContactEvent(signed as NostrEvent);
+      setIsFollowing(!currentlyFollowing);
+      setStatusMessage({
+        type: 'success',
+        text: !currentlyFollowing ? 'フォローしました。' : 'フォローを解除しました。',
+      });
+    } catch (err: any) {
+      setStatusMessage({
+        type: 'error',
+        text: err?.message || 'フォロー状態の更新に失敗しました。',
+      });
+    } finally {
+      setIsUpdatingFollow(false);
+    }
+  };
+
+  const handleCopyNpub = async () => {
+    if (!npub) return;
+    try {
+      await navigator.clipboard.writeText(npub);
+      setCopiedNpub(true);
+      setTimeout(() => setCopiedNpub(false), 1800);
+    } catch {}
+  };
+
+  const handleCopyLink = async () => {
+    if (!npub) return;
+    try {
+      const shareUrl = `${window.location.origin}/?p=${npub}`;
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1800);
+    } catch {}
+  };
+
+  if (!isOpen || !pubkey) return null;
+
+  const displayName =
+    profile?.display_name?.trim() || profile?.name?.trim() || `${npub.slice(0, 12)}...`;
+  const userName = profile?.name?.trim();
+  const websiteHref =
+    profile?.website && /^https?:\/\//i.test(profile.website.trim())
+      ? profile.website.trim()
+      : profile?.website?.trim()
+      ? `https://${profile.website.trim()}`
+      : '';
+
+  const hasOverflowBadges = !isBadgesExpanded && badges.length > MAX_BADGE_SLOTS;
+  const displayedBadges = hasOverflowBadges
+    ? badges.slice(0, MAX_BADGE_SLOTS - 1)
+    : badges;
+  const overflowBadgeCount = hasOverflowBadges
+    ? Math.min(99, badges.length - (MAX_BADGE_SLOTS - 1))
+    : 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className={`relative w-full max-w-2xl max-h-[92vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${
+          isDark
+            ? 'bg-[#090d14] border-slate-800 text-slate-100'
+            : 'bg-white border-slate-200 text-slate-900'
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* ヘッダーバー */}
+        <div
+          className={`flex items-center justify-between px-4 py-3 border-b ${
+            isDark ? 'border-slate-800 bg-[#0d131d]' : 'border-slate-200 bg-slate-50'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <User className="w-4 h-4 text-sky-400 shrink-0" />
+            <span className="font-bold text-sm truncate">{displayName}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={loadAllData}
+              title="再読み込み"
+              className={`p-1.5 rounded-full transition ${
+                isDark
+                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
+              }`}
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${isLoadingProfile || isLoadingPosts ? 'animate-spin' : ''}`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="閉じる"
+              className={`p-1.5 rounded-full transition ${
+                isDark
+                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
+              }`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* スクロール本体 */}
+        <div className="flex-1 overflow-y-auto">
+          {/* バナー */}
+          <div
+            className={`relative h-32 sm:h-40 w-full overflow-hidden ${
+              isDark
+                ? 'bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900'
+                : 'bg-gradient-to-r from-sky-100 via-indigo-100 to-slate-200'
+            }`}
+          >
+            {profile?.banner && (
+              <img
+                src={profile.banner}
+                alt="バナー"
+                className="w-full h-full object-cover"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+            )}
+          </div>
+
+          <div className="px-4 sm:px-6 pb-5">
+            {/* アバター + アクションボタン */}
+            <div className="flex items-end justify-between gap-3 -mt-11 sm:-mt-12 mb-3">
+              <div
+                className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 overflow-hidden shrink-0 flex items-center justify-center ${
+                  isDark
+                    ? 'border-[#090d14] bg-slate-800'
+                    : 'border-white bg-slate-200'
+                }`}
+              >
+                {profile?.picture ? (
+                  <img
+                    src={profile.picture}
+                    alt={displayName}
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  <User className="w-10 h-10 text-slate-400" />
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-12">
+                <button
+                  type="button"
+                  onClick={handleCopyNpub}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+                    isDark
+                      ? 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200'
+                      : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {copiedNpub ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>npub</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+                    isDark
+                      ? 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200'
+                      : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {copiedLink ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  )}
+                  <span>リンク</span>
+                </button>
+
+                {isOwnProfile ? (
+                  <button
+                    type="button"
+                    onClick={isEditing ? () => setIsEditing(false) : startEditing}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
+                      isDark
+                        ? 'border-slate-600 bg-slate-900 hover:bg-slate-800 text-white'
+                        : 'border-slate-300 bg-slate-900 hover:bg-slate-800 text-white'
+                    }`}
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>{isEditing ? '編集を閉じる' : 'プロフィールを編集'}</span>
+                  </button>
+                ) : (
+                  auth && (
+                    <button
+                      type="button"
+                      onClick={handleToggleFollow}
+                      disabled={isUpdatingFollow}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition disabled:opacity-50 ${
+                        isFollowing
+                          ? isDark
+                            ? 'border border-slate-600 bg-slate-900 hover:bg-rose-950/50 hover:border-rose-500/50 text-slate-200'
+                            : 'border border-slate-300 bg-white hover:bg-rose-50 hover:border-rose-300 text-slate-800'
+                          : 'bg-sky-500 hover:bg-sky-400 text-white'
+                      }`}
+                    >
+                      {isUpdatingFollow ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : isFollowing ? (
+                        <UserCheck className="w-3.5 h-3.5 text-sky-400" />
+                      ) : (
+                        <UserPlus className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isFollowing ? 'フォロー中' : 'フォローする'}</span>
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {/* ステータスメッセージ */}
+            {statusMessage && (
+              <div
+                className={`mb-3 px-3 py-2 rounded-xl text-xs flex items-center gap-2 border ${
+                  statusMessage.type === 'success'
+                    ? isDark
+                      ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-300'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : isDark
+                    ? 'bg-rose-950/40 border-rose-700/50 text-rose-300'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {statusMessage.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{statusMessage.text}</span>
+              </div>
+            )}
+
+            {/* 編集フォーム or プロフィール表示 */}
+            {isEditing ? (
+              <form
+                onSubmit={handleSaveProfile}
+                className={`space-y-3 p-4 rounded-2xl border mb-4 ${
+                  isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      表示名（display_name）
+                    </label>
+                    <input
+                      type="text"
+                      value={editDisplayName}
+                      onChange={(e) => setEditDisplayName(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      ユーザー名（name）
+                    </label>
+                    <input
+                      type="text"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    自己紹介（about）
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={editAbout}
+                    onChange={(e) => setEditAbout(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                      isDark
+                        ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                        : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                    }`}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="flex items-center gap-1 text-xs font-medium text-slate-400 mb-1">
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>アイコン画像URL（picture）</span>
+                    </label>
+                    <input
+                      type="url"
+                      value={editPicture}
+                      onChange={(e) => setEditPicture(e.target.value)}
+                      placeholder="https://..."
+                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="flex items-center gap-1 text-xs font-medium text-slate-400 mb-1">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>バナー画像URL（banner）</span>
+                    </label>
+                    <input
+                      type="url"
+                      value={editBanner}
+                      onChange={(e) => setEditBanner(e.target.value)}
+                      placeholder="https://..."
+                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      NIP-05認証
+                    </label>
+                    <input
+                      type="text"
+                      value={editNip05}
+                      onChange={(e) => setEditNip05(e.target.value)}
+                      placeholder="name@example.com"
+                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Lightningアドレス（lud16）
+                    </label>
+                    <input
+                      type="text"
+                      value={editLud16}
+                      onChange={(e) => setEditLud16(e.target.value)}
+                      placeholder="you@walletofsatoshi.com"
+                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Webサイト
+                    </label>
+                    <input
+                      type="text"
+                      value={editWebsite}
+                      onChange={(e) => setEditWebsite(e.target.value)}
+                      placeholder="https://..."
+                      className={`w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-sky-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(false)}
+                    className={`px-4 py-1.5 rounded-full text-xs font-medium border ${
+                      isDark
+                        ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                        : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingProfile}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-white disabled:opacity-50"
+                  >
+                    {isSavingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>保存する</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-2.5">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-extrabold leading-tight">{displayName}</h2>
+                  {userName && <p className="text-xs sm:text-sm text-slate-400">@{userName}</p>}
+                  {profile?.nip05 && (
+                    <p className="text-xs sm:text-sm text-sky-400 break-all mt-0.5">
+                      {profile.nip05}
+                    </p>
+                  )}
+                  {profile?.lud16 && (
+                    <p className="inline-flex items-center gap-1 text-xs sm:text-sm text-amber-400 break-all mt-0.5">
+                      <Zap className="w-3.5 h-3.5 shrink-0 fill-amber-400" />
+                      <span>{profile.lud16}</span>
+                    </p>
+                  )}
+                </div>
+
+                {profile?.about && (
+                  <p
+                    className={`text-sm whitespace-pre-wrap break-words leading-relaxed ${
+                      isDark ? 'text-slate-200' : 'text-slate-800'
+                    }`}
+                  >
+                    {profile.about}
+                  </p>
+                )}
+
+                {websiteHref && (
+                  <div className="pt-0.5">
+                    <a
+                      href={websiteHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs sm:text-sm text-sky-400 hover:underline break-all"
+                    >
+                      <Globe className="w-3.5 h-3.5 shrink-0" />
+                      <span>{profile?.website}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  </div>
+                )}
+
+                {/* プロフィールバッジ一覧（横11列・丸形統一・+数字クリックで2行目以降を展開） */}
+                {badges.length > 0 && (
+                  <div className="pt-2">
+                    <div className="grid grid-cols-11 gap-1.5 items-center">
+                      {displayedBadges.map((b) => {
+                        const imgSrc = b.definition.thumb || b.definition.image;
+                        const href = getYakitofuUrl(b.definition);
+                        return (
+                          <a
+                            key={b.coordinate}
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={b.definition.name}
+                            title={
+                              b.definition.description
+                                ? `${b.definition.name} - ${b.definition.description}（Yakitofuで開く）`
+                                : `${b.definition.name}（Yakitofuで開く）`
+                            }
+                            className={`aspect-square w-full rounded-full overflow-hidden border flex items-center justify-center transition hover:scale-105 ${
+                              isDark
+                                ? 'bg-purple-500/15 border-purple-400/35 text-purple-200'
+                                : 'bg-purple-50 border-purple-200 text-purple-900'
+                            }`}
+                          >
+                            {imgSrc ? (
+                              <img
+                                src={imgSrc}
+                                alt={b.definition.name}
+                                className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                }}
+                              />
+                            ) : (
+                              <Award className="w-3/5 h-3/5 text-purple-400" />
+                            )}
+                          </a>
+                        );
+                      })}
+
+                      {hasOverflowBadges && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsBadgesExpanded(true);
+                          }}
+                          aria-label={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジを表示`}
+                          title={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジを表示`}
+                          className={`aspect-square w-full rounded-full border flex items-center justify-center font-mono font-bold leading-none select-none transition hover:scale-105 cursor-pointer ${
+                            overflowBadgeCount >= 10
+                              ? 'text-[9px] sm:text-[10px]'
+                              : 'text-[11px] sm:text-xs'
+                          } ${
+                            isDark
+                              ? 'bg-white/[0.06] hover:bg-white/[0.12] border-slate-600 text-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                          }`}
+                        >
+                          +{overflowBadgeCount}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] font-mono text-slate-500 break-all pt-1">{npub}</p>
+              </div>
+            )}
+          </div>
+
+          {/* 投稿一覧 */}
+          <div className={`border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+            <div
+              className={`px-4 sm:px-6 py-2.5 text-xs font-bold border-b ${
+                isDark
+                  ? 'border-slate-800 bg-[#0d131d] text-slate-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-700'
+              }`}
+            >
+              投稿一覧
+            </div>
+
+            {isLoadingPosts ? (
+              <div className="py-10 flex items-center justify-center text-slate-400 gap-2 text-sm">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>投稿を読み込み中...</span>
+              </div>
+            ) : posts.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500">
+                投稿が見つかりませんでした。
+              </div>
+            ) : (
+              <div className={`divide-y ${isDark ? 'divide-slate-800/80' : 'divide-slate-200'}`}>
+                {posts.map((post) => (
+                  <PostCard
+                    key={post.id}
+                    event={post}
+                    profiles={profilesMap}
+                    auth={auth}
+                    theme={theme}
+                    onOpenProfile={onOpenProfile}
+                    onReply={onReply}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   );
-  return aTag ? aTag[1] : null;
-}
-
-export function parseBadgeDefinitionEvent(ev: NostrEvent): BadgeDefinition | null {
-  if (!ev || ev.kind !== 30009) return null;
-  const dTag = ev.tags?.find((t) => t[0] === 'd')?.[1] || '';
-  if (!dTag) return null;
-
-  const coordinate = `30009:${ev.pubkey}:${dTag}`;
-  const nameTag = ev.tags?.find((t) => t[0] === 'name')?.[1]?.trim();
-  const descTag = ev.tags?.find((t) => t[0] === 'description')?.[1]?.trim();
-  const imageTag = ev.tags?.find((t) => t[0] === 'image')?.[1]?.trim();
-  const thumbTag = ev.tags?.find((t) => t[0] === 'thumb')?.[1]?.trim();
-
-  const validImage = isValidUrl(imageTag) ? imageTag : undefined;
-  const validThumb = isValidUrl(thumbTag) ? thumbTag : undefined;
-
-  return {
-    coordinate,
-    issuerPubkey: ev.pubkey,
-    dTag,
-    name: nameTag || dTag,
-    description: descTag,
-    image: validImage,
-    thumb: validThumb || validImage,
-    event: ev,
-  };
-}
-
-export function extractProfileBadgePairs(
-  profileBadgesEvent: NostrEvent | null | undefined
-): Array<{ coordinate: string; awardEventId?: string; relayHint?: string }> {
-  if (!profileBadgesEvent || !Array.isArray(profileBadgesEvent.tags)) return [];
-
-  const pairs: Array<{ coordinate: string; awardEventId?: string; relayHint?: string }> = [];
-  const tags = profileBadgesEvent.tags;
-  const eTags = tags.filter((t) => t[0] === 'e' && typeof t[1] === 'string' && t[1]);
-
-  for (let i = 0; i < tags.length; i++) {
-    const tag = tags[i];
-    if (tag[0] === 'a' && typeof tag[1] === 'string' && tag[1].startsWith('30009:')) {
-      const coordinate = tag[1];
-      const relayHint = tag[2] || undefined;
-      const nextTag = tags[i + 1];
-      let awardEventId: string | undefined;
-
-      if (nextTag && nextTag[0] === 'e' && typeof nextTag[1] === 'string') {
-        awardEventId = nextTag[1];
-      } else if (eTags[pairs.length]) {
-        awardEventId = eTags[pairs.length][1];
-      }
-
-      if (!pairs.some((p) => p.coordinate === coordinate)) {
-        pairs.push({ coordinate, awardEventId, relayHint });
-      }
-    }
-  }
-
-  return pairs;
-}
-
-export async function fetchBadgeDefinitionsByCoordinates(
-  coordinates: string[],
-  relays: string[] = getBadgeReadRelays()
-): Promise<Record<string, BadgeDefinition>> {
-  const uniqueCoords = Array.from(new Set(coordinates.filter(Boolean)));
-  const result: Record<string, BadgeDefinition> = {};
-  if (uniqueCoords.length === 0) return result;
-
-  const parsedList = uniqueCoords
-    .map((coord) => ({ coord, parsed: parseBadgeCoordinate(coord) }))
-    .filter(
-      (entry): entry is { coord: string; parsed: { kind: number; pubkey: string; dTag: string } } =>
-        Boolean(entry.parsed && entry.parsed.kind === 30009)
-    );
-
-  if (parsedList.length === 0) return result;
-
-  const targetRelays = getBadgeReadRelays(relays);
-
-  try {
-    const authors = Array.from(new Set(parsedList.map((p) => p.parsed.pubkey)));
-    const events = await queryAllRelaysIndividually(
-      targetRelays,
-      {
-        kinds: [30009],
-        authors,
-        limit: Math.max(200, uniqueCoords.length * 15),
-      },
-      3500
-    );
-
-    const latestByCoord = new Map<string, NostrEvent>();
-    for (const ev of events) {
-      const def = parseBadgeDefinitionEvent(ev);
-      if (!def) continue;
-      if (!uniqueCoords.includes(def.coordinate)) continue;
-      const existing = latestByCoord.get(def.coordinate);
-      if (!existing || ev.created_at > existing.created_at) {
-        latestByCoord.set(def.coordinate, ev);
-      }
-    }
-
-    for (const [coord, ev] of latestByCoord.entries()) {
-      const def = parseBadgeDefinitionEvent(ev);
-      if (def) {
-        result[coord] = def;
-      }
-    }
-  } catch (err) {
-    console.error('バッジ定義（kind 30009）取得失敗:', err);
-  }
-
-  for (const coord of uniqueCoords) {
-    if (!result[coord]) {
-      const parsed = parseBadgeCoordinate(coord);
-      if (parsed) {
-        result[coord] = {
-          coordinate: coord,
-          issuerPubkey: parsed.pubkey,
-          dTag: parsed.dTag,
-          name: parsed.dTag,
-        };
-      }
-    }
-  }
-
-  return result;
-}
-
-export async function fetchUserProfileBadges(
-  pubkey: string,
-  relays: string[] = getBadgeReadRelays()
-): Promise<{ badges: ProfileBadgeItem[]; profileBadgesEvent: NostrEvent | null }> {
-  if (!pubkey) return { badges: [], profileBadgesEvent: null };
-
-  const initialRelays = getBadgeReadRelays(relays);
-
-  try {
-    // kind: 10008 と kind: 30008（d: "profile_badges"）の両方を取得
-    const [events10008, events30008] = await Promise.all([
-      queryAllRelaysIndividually(
-        initialRelays,
-        {
-          kinds: [PROFILE_BADGES_KIND],
-          authors: [pubkey],
-          limit: 10,
-        },
-        3500
-      ),
-      queryAllRelaysIndividually(
-        initialRelays,
-        {
-          kinds: [LEGACY_PROFILE_BADGES_KIND],
-          authors: [pubkey],
-          '#d': [LEGACY_PROFILE_BADGES_IDENTIFIER],
-          limit: 10,
-        },
-        3500
-      ),
-    ]);
-
-    let bestEvent: NostrEvent | undefined;
-    for (const ev of [...events10008, ...events30008]) {
-      if (!isProfileBadgesEvent(ev)) continue;
-      bestEvent = selectProfileBadgesEvent(bestEvent, ev);
-    }
-
-    if (!bestEvent) {
-      return { badges: [], profileBadgesEvent: null };
-    }
-
-    const pairs = extractProfileBadgePairs(bestEvent);
-    if (pairs.length === 0) {
-      return { badges: [], profileBadgesEvent: bestEvent };
-    }
-
-    const hintRelays: string[] = [];
-    for (const tag of bestEvent.tags) {
-      if ((tag[0] === 'a' || tag[0] === 'e') && typeof tag[2] === 'string' && tag[2]) {
-        hintRelays.push(tag[2]);
-      }
-    }
-
-    const combinedRelays = getBadgeReadRelays([...initialRelays, ...hintRelays]);
-    const coords = pairs.map((p) => p.coordinate);
-    const defs = await fetchBadgeDefinitionsByCoordinates(coords, combinedRelays);
-
-    const badges: ProfileBadgeItem[] = pairs.map((pair) => {
-      const def = defs[pair.coordinate] || {
-        coordinate: pair.coordinate,
-        issuerPubkey: '',
-        dTag: pair.coordinate.split(':')[2] || 'badge',
-        name: pair.coordinate.split(':')[2] || 'Badge',
-      };
-      return {
-        coordinate: pair.coordinate,
-        awardEventId: pair.awardEventId,
-        relayHint: pair.relayHint,
-        definition: def,
-      };
-    });
-
-    return { badges, profileBadgesEvent: bestEvent };
-  } catch (err) {
-    console.error('プロフィールバッジ取得失敗:', err);
-    return { badges: [], profileBadgesEvent: null };
-  }
-}
-
-export async function publishBadgeToProfile(params: {
-  auth: StoredAuth;
-  coordinate: string;
-  awardEventId?: string;
-  relayHint?: string;
-}): Promise<NostrEvent> {
-  const { auth, coordinate, awardEventId, relayHint } = params;
-  const readRelays = getBadgeReadRelays();
-  const writeRelays = getBadgeWriteRelays();
-
-  let existingEvent: NostrEvent | undefined;
-  try {
-    const [events10008, events30008] = await Promise.all([
-      queryAllRelaysIndividually(
-        readRelays,
-        {
-          kinds: [PROFILE_BADGES_KIND],
-          authors: [auth.pubkey],
-          limit: 5,
-        },
-        3000
-      ),
-      queryAllRelaysIndividually(
-        readRelays,
-        {
-          kinds: [LEGACY_PROFILE_BADGES_KIND],
-          authors: [auth.pubkey],
-          '#d': [LEGACY_PROFILE_BADGES_IDENTIFIER],
-          limit: 5,
-        },
-        3000
-      ),
-    ]);
-    for (const ev of [...events10008, ...events30008]) {
-      if (isProfileBadgesEvent(ev)) {
-        existingEvent = selectProfileBadgesEvent(existingEvent, ev);
-      }
-    }
-  } catch {}
-
-  const existingPairs = extractProfileBadgePairs(existingEvent);
-  const nextPairs = existingPairs.filter((p) => p.coordinate !== coordinate);
-  nextPairs.push({
-    coordinate,
-    awardEventId,
-    relayHint: relayHint || writeRelays[0] || DEFAULT_RELAYS[0],
-  });
-
-  // kind: 10008 で発行する場合は 'd' タグを含めない
-  const nextTags: string[][] = [];
-  for (const pair of nextPairs) {
-    const aEntry = pair.relayHint
-      ? ['a', pair.coordinate, pair.relayHint]
-      : ['a', pair.coordinate];
-    nextTags.push(aEntry);
-    if (pair.awardEventId) {
-      nextTags.push(
-        pair.relayHint ? ['e', pair.awardEventId, pair.relayHint] : ['e', pair.awardEventId]
-      );
-    }
-  }
-  nextTags.push(buildClientTag());
-
-  const template = {
-    kind: PROFILE_BADGES_KIND,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: nextTags,
-    content: existingEvent?.content ?? '',
-  };
-
-  const signedEvent = await signNostrEvent(template, auth);
-  if (!signedEvent) {
-    throw new Error('プロフィールバッジ（kind 10008）の署名に失敗しました。');
-  }
-
-  await Promise.allSettled(pool.publish(writeRelays, signedEvent as any));
-  return signedEvent;
-}
+};
