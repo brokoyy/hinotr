@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { PostCard, type PostCardPost } from './PostCard';
+import { getDefaultHinotoriDateString } from '../hooks/useNostrTimeline';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
 
@@ -24,6 +25,8 @@ interface TimelineProps {
   onSelectUser?: (pubkey: string, profile?: UserProfileSummary | null) => void;
   onOpenComposer?: () => void;
   onLoadMoreFromPhantom?: () => void;
+  onReturnToPhantom?: () => void;
+  hinotoriDate?: string;
   hinotoriFocusTimestamp?: number | null;
   onHinotoriFocusApplied?: () => void;
   mode: AppMode;
@@ -74,6 +77,8 @@ export function Timeline({
   onSelectUser,
   onOpenComposer,
   onLoadMoreFromPhantom,
+  onReturnToPhantom,
+  hinotoriDate,
   hinotoriFocusTimestamp,
   onHinotoriFocusApplied,
   mode,
@@ -168,6 +173,19 @@ export function Timeline({
   };
 
   const handleScrollToTop = () => {
+    const isTodayInHinotori =
+      mode === 'HINOTORI' &&
+      Boolean(hinotoriDate) &&
+      hinotoriDate === getDefaultHinotoriDateString();
+
+    if (isTodayInHinotori && onReturnToPhantom) {
+      onReturnToPhantom();
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      return;
+    }
+
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
