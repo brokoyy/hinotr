@@ -1,4 +1,4 @@
-import type { Event as NostrEvent } from 'nostr-tools';
+import type { Event as NostrEvent, Filter } from 'nostr-tools';
 import {
   pool,
   DEFAULT_RELAYS,
@@ -12,13 +12,16 @@ import {
 
 export const YAKITOFU_BASE_URL = 'https://yakitofu.org/';
 
-// Yakitofu 等で発行されたバッジ定義（kind: 30009）が置かれやすい補完用リレー
+// 日本語圏・Yakitofu・主要クライアントで広く使われる補完用リレー
 const BADGE_DISCOVERY_RELAYS = [
+  'wss://yabu.me',
+  'wss://r.kojira.io',
+  'wss://relay-jp.nostr.wirednet.jp',
+  'wss://nostr-relay.nokotaro.com',
   'wss://relay.damus.io',
   'wss://nos.lol',
   'wss://relay.nostr.band',
-  'wss://yabu.me',
-  'wss://r.kojira.io',
+  'wss://relay.snort.social',
 ];
 
 export interface BadgeDefinition {
@@ -51,12 +54,61 @@ export function getBadgeReadRelays(extraRelays: string[] = []): string[] {
 
 export function getBadgeWriteRelays(): string[] {
   return Array.from(
-    new Set([...getWriteRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+    new Set(
+      [...getWriteRelays(), ...DEFAULT_RELAYS, 'wss://yabu.me', 'wss://nos.lol', 'wss://relay.damus.io']
+        .map(normalizeRelayUrl)
+        .filter(Boolean)
+    )
   );
 }
 
 export function getYakitofuUrl(_badge?: Partial<BadgeDefinition> | null): string {
   return YAKITOFU_BASE_URL;
+}
+
+/**
+ * 複数リレーから取りこぼしなくイベントを集約するヘルパー
+ * （一部のリレーだけ先にEOSEを返しても、最大 maxWaitMs まで他のリレーの応答を待つ）
+ */
+function collectEventsFromRelays(
+  relays: string[],
+  filter: Filter,
+  maxWaitMs = 2800
+): Promise<NostrEvent[]> {
+  const uniqueRelays = Array.from(new Set(relays.map(normalizeRelayUrl).filter(Boolean)));
+  if (uniqueRelays.length === 0) return Promise.resolve([]);
+
+  return new Promise((resolve) => {
+    const eventsById = new Map<string, NostrEvent>();
+    let settled = false;
+    let eoseCount = 0;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sub.close();
+      } catch {}
+      resolve(Array.from(eventsById.values()));
+    };
+
+    const timer = setTimeout(finish, maxWaitMs);
+
+    const sub = pool.subscribeMany(uniqueRelays, [filter] as any, {
+      onevent(ev: NostrEvent) {
+        if (ev?.id && !eventsById.has(ev.id)) {
+          eventsById.set(ev.id, ev);
+        }
+      },
+      oneose() {
+        eoseCount += 1;
+        if (eoseCount >= uniqueRelays.length) {
+          finish();
+        }
+      },
+    } as any);
+  });
 }
 
 export function parseBadgeCoordinate(
@@ -123,13 +175,16 @@ export async function fetchBadgeDefinitionsByCoordinates(
   const targetRelays = getBadgeReadRelays(relays);
 
   try {
-    // 発行者ごとにまとめて取得（dタグ漏れを防ぐため authors 単位で広く取得）
     const authors = Array.from(new Set(parsedList.map((p) => p.parsed.pubkey)));
-    const events = await pool.querySync(targetRelays, {
-      kinds: [30009],
-      authors,
-      limit: Math.max(100, uniqueCoords.length * 10),
-    } as any);
+    const events = await collectEventsFromRelays(
+      targetRelays,
+      {
+        kinds: [30009],
+        authors,
+        limit: Math.max(200, uniqueCoords.length * 15),
+      },
+      2800
+    );
 
     const latestByCoord = new Map<string, NostrEvent>();
     for (const ev of events) {
@@ -208,12 +263,17 @@ export async function fetchUserProfileBadges(
   const initialRelays = getBadgeReadRelays(relays);
 
   try {
-    const events = await pool.querySync(initialRelays, {
-      kinds: [30008],
-      authors: [pubkey],
-      '#d': ['profile_badges'],
-      limit: 10,
-    } as any);
+    // 全リレーから kind: 30008 を集めて、確実に created_at が最新のものを採用する
+    const events = await collectEventsFromRelays(
+      initialRelays,
+      {
+        kinds: [30008],
+        authors: [pubkey],
+        '#d': ['profile_badges'],
+        limit: 20,
+      },
+      2500
+    );
 
     const latestEvent =
       events.length > 0
@@ -229,7 +289,7 @@ export async function fetchUserProfileBadges(
       return { badges: [], profileBadgesEvent: latestEvent };
     }
 
-    // kind: 30008 内のリレーヒント（aタグ・eタグの第3要素）もすべて収集して問い合わせる
+    // kind: 30008 内のリレーヒント（aタグ・eタグの第3要素）もすべて収集
     const hintRelays: string[] = [];
     for (const tag of latestEvent.tags) {
       if ((tag[0] === 'a' || tag[0] === 'e') && typeof tag[2] === 'string' && tag[2]) {
@@ -274,12 +334,16 @@ export async function publishBadgeToProfile(params: {
 
   let existingEvent: NostrEvent | null = null;
   try {
-    const existingList = await pool.querySync(readRelays, {
-      kinds: [30008],
-      authors: [auth.pubkey],
-      '#d': ['profile_badges'],
-      limit: 5,
-    } as any);
+    const existingList = await collectEventsFromRelays(
+      readRelays,
+      {
+        kinds: [30008],
+        authors: [auth.pubkey],
+        '#d': ['profile_badges'],
+        limit: 10,
+      },
+      2200
+    );
     if (existingList.length > 0) {
       existingEvent = [...existingList].sort((a, b) => b.created_at - a.created_at)[0];
     }
