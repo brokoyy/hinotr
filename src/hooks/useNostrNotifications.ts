@@ -1,6 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import type { Event as NostrEvent, Filter } from 'nostr-tools';
 import { DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl, pool } from '../lib/nostr';
+import {
+  extractBadgeCoordinateFromEvent,
+  fetchBadgeDefinitionsByCoordinates,
+  type BadgeDefinition,
+} from '../lib/badges';
 
 export interface UserProfileMeta {
   name?: string;
@@ -11,6 +16,8 @@ export interface UserProfileMeta {
 export interface NotificationItem extends NostrEvent {
   targetEvent?: NostrEvent;
   userProfile?: UserProfileMeta;
+  badgeInfo?: BadgeDefinition;
+  badgeCoordinate?: string;
 }
 
 const STORAGE_KEY_NOTIFICATIONS = 'hinotr_notifications_v1';
@@ -66,6 +73,7 @@ export function useNostrNotifications(pubkey: string | null) {
   const [rawEvents, setRawEvents] = useState<NostrEvent[]>([]);
   const [targetEvents, setTargetEvents] = useState<Record<string, NostrEvent>>({});
   const [profiles, setProfiles] = useState<Record<string, UserProfileMeta>>({});
+  const [badgeDefs, setBadgeDefs] = useState<Record<string, BadgeDefinition>>({});
   const [loading, setLoading] = useState<boolean>(false);
   const [relayVersion, setRelayVersion] = useState(0);
 
@@ -83,6 +91,7 @@ export function useNostrNotifications(pubkey: string | null) {
       setRawEvents([]);
       setTargetEvents({});
       setProfiles({});
+      setBadgeDefs({});
       setLoading(false);
       return;
     }
@@ -111,10 +120,25 @@ export function useNostrNotifications(pubkey: string | null) {
 
     const requestedTargetIds = new Set<string>();
     const requestedProfilePubkeys = new Set<string>();
+    const requestedBadgeCoords = new Set<string>();
     const metaTimers: Array<ReturnType<typeof setTimeout>> = [];
     const metaCleanups: Array<() => void> = [];
 
+    const ensureBadgeMeta = (event: NostrEvent) => {
+      if (event.kind !== 8) return;
+      const coord = extractBadgeCoordinateFromEvent(event);
+      if (!coord || requestedBadgeCoords.has(coord)) return;
+      requestedBadgeCoords.add(coord);
+
+      fetchBadgeDefinitionsByCoordinates([coord], relayTargets).then((defs) => {
+        if (!isMounted || !defs[coord]) return;
+        setBadgeDefs((prev) => ({ ...prev, [coord]: defs[coord] }));
+      });
+    };
+
     const ensureMeta = (event: NostrEvent) => {
+      ensureBadgeMeta(event);
+
       const targetId = getTargetEventId(event);
       if (targetId && !requestedTargetIds.has(targetId)) {
         requestedTargetIds.add(targetId);
@@ -185,7 +209,7 @@ export function useNostrNotifications(pubkey: string | null) {
     const startSubscriptions = (sinceTs?: number) => {
       const pFilter: Filter = {
         '#p': [pubkey],
-        kinds: [1, 6, 7, 1111],
+        kinds: [1, 6, 7, 8, 1111],
         ...(sinceTs && sinceTs > 0 ? { since: sinceTs } : { limit: 50 }),
       };
 
@@ -254,14 +278,30 @@ export function useNostrNotifications(pubkey: string | null) {
     return rawEvents
       .map((event) => {
         const targetId = getTargetEventId(event);
+        const badgeCoord =
+          event.kind === 8 ? extractBadgeCoordinateFromEvent(event) || undefined : undefined;
+        const parsedFromCoord = (() => {
+          if (!badgeCoord) return undefined;
+          const parts = badgeCoord.split(':');
+          if (parts.length < 3) return undefined;
+          return {
+            coordinate: badgeCoord,
+            issuerPubkey: parts[1],
+            dTag: parts.slice(2).join(':'),
+            name: parts.slice(2).join(':'),
+          };
+        })();
+
         return {
           ...event,
           targetEvent: targetId ? targetEvents[targetId] : undefined,
           userProfile: profiles[event.pubkey],
+          badgeCoordinate: badgeCoord,
+          badgeInfo: badgeCoord ? badgeDefs[badgeCoord] || parsedFromCoord : undefined,
         };
       })
       .sort((a, b) => b.created_at - a.created_at);
-  }, [rawEvents, targetEvents, profiles]);
+  }, [rawEvents, targetEvents, profiles, badgeDefs]);
 
   return { notifications, loading };
 }
