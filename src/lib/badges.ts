@@ -11,19 +11,19 @@ import {
 } from './nostr';
 
 export const YAKITOFU_BASE_URL = 'https://yakitofu.org/';
+export const PROFILE_BADGES_KIND = 10008;
+export const LEGACY_PROFILE_BADGES_KIND = 30008;
+export const LEGACY_PROFILE_BADGES_IDENTIFIER = 'profile_badges';
 
 const BADGE_DISCOVERY_RELAYS = [
   'wss://yabu.me',
   'wss://relay.damus.io',
   'wss://r.kojira.io',
   'wss://nostr.bitcoiner.social',
-  'wss://nostr.land',
-  'wss://nostr.mom',
   'wss://nos.lol',
   'wss://relay.nostr.band',
   'wss://relay.primal.net',
   'wss://relay-jp.nostr.wirednet.jp',
-  'wss://nostr-relay.nokotaro.com',
 ];
 
 export interface BadgeDefinition {
@@ -65,8 +65,6 @@ export function getBadgeWriteRelays(): string[] {
         'wss://relay.damus.io',
         'wss://r.kojira.io',
         'wss://nostr.bitcoiner.social',
-        'wss://nostr.land',
-        'wss://nostr.mom',
       ]
         .map(normalizeRelayUrl)
         .filter(Boolean)
@@ -88,10 +86,41 @@ function isValidUrl(raw?: string): boolean {
   }
 }
 
+function isLegacyProfileBadgesEvent(ev: NostrEvent): boolean {
+  return (
+    ev.kind === LEGACY_PROFILE_BADGES_KIND &&
+    Array.isArray(ev.tags) &&
+    ev.tags.some(([name, value]) => name === 'd' && value === LEGACY_PROFILE_BADGES_IDENTIFIER)
+  );
+}
+
+export function isProfileBadgesEvent(ev: NostrEvent): boolean {
+  return Boolean(ev && (ev.kind === PROFILE_BADGES_KIND || isLegacyProfileBadgesEvent(ev)));
+}
+
+function isPreferredProfileBadgesEvent(candidate: NostrEvent, current: NostrEvent): boolean {
+  if (candidate.created_at !== current.created_at) {
+    return candidate.created_at > current.created_at;
+  }
+  if (candidate.kind !== current.kind) {
+    return candidate.kind === PROFILE_BADGES_KIND;
+  }
+  return candidate.id < current.id;
+}
+
+export function selectProfileBadgesEvent(
+  first: NostrEvent | undefined,
+  second: NostrEvent | undefined
+): NostrEvent | undefined {
+  if (first === undefined) return second;
+  if (second === undefined) return first;
+  return isPreferredProfileBadgesEvent(second, first) ? second : first;
+}
+
 async function queryAllRelaysIndividually(
   relays: string[],
   filter: Filter,
-  timeoutMs = 4000
+  timeoutMs = 3500
 ): Promise<NostrEvent[]> {
   const uniqueRelays = Array.from(new Set(relays.map(normalizeRelayUrl).filter(Boolean)));
   if (uniqueRelays.length === 0) return [];
@@ -231,7 +260,7 @@ export async function fetchBadgeDefinitionsByCoordinates(
         authors,
         limit: Math.max(200, uniqueCoords.length * 15),
       },
-      4000
+      3500
     );
 
     const latestByCoord = new Map<string, NostrEvent>();
@@ -281,96 +310,54 @@ export async function fetchUserProfileBadges(
   const initialRelays = getBadgeReadRelays(relays);
 
   try {
-    const events30008 = await queryAllRelaysIndividually(
-      initialRelays,
-      {
-        kinds: [30008],
-        authors: [pubkey],
-        '#d': ['profile_badges'],
-        limit: 10,
-      },
-      4000
-    );
+    // kind: 10008 と kind: 30008（d: "profile_badges"）の両方を取得
+    const [events10008, events30008] = await Promise.all([
+      queryAllRelaysIndividually(
+        initialRelays,
+        {
+          kinds: [PROFILE_BADGES_KIND],
+          authors: [pubkey],
+          limit: 10,
+        },
+        3500
+      ),
+      queryAllRelaysIndividually(
+        initialRelays,
+        {
+          kinds: [LEGACY_PROFILE_BADGES_KIND],
+          authors: [pubkey],
+          '#d': [LEGACY_PROFILE_BADGES_IDENTIFIER],
+          limit: 10,
+        },
+        3500
+      ),
+    ]);
 
-    const latest30008 =
-      events30008.length > 0
-        ? [...events30008].sort((a, b) => b.created_at - a.created_at)[0]
-        : null;
+    let bestEvent: NostrEvent | undefined;
+    for (const ev of [...events10008, ...events30008]) {
+      if (!isProfileBadgesEvent(ev)) continue;
+      bestEvent = selectProfileBadgesEvent(bestEvent, ev);
+    }
 
-    if (!latest30008) {
+    if (!bestEvent) {
       return { badges: [], profileBadgesEvent: null };
     }
 
-    const pairs = extractProfileBadgePairs(latest30008);
+    const pairs = extractProfileBadgePairs(bestEvent);
     if (pairs.length === 0) {
-      return { badges: [], profileBadgesEvent: latest30008 };
+      return { badges: [], profileBadgesEvent: bestEvent };
     }
 
     const hintRelays: string[] = [];
-    const eIdsFromTags: string[] = [];
-    for (const tag of latest30008.tags) {
+    for (const tag of bestEvent.tags) {
       if ((tag[0] === 'a' || tag[0] === 'e') && typeof tag[2] === 'string' && tag[2]) {
         hintRelays.push(tag[2]);
-      }
-      if (tag[0] === 'e' && typeof tag[1] === 'string' && tag[1]) {
-        eIdsFromTags.push(tag[1]);
       }
     }
 
     const combinedRelays = getBadgeReadRelays([...initialRelays, ...hintRelays]);
     const coords = pairs.map((p) => p.coordinate);
-
-    const [defs, awardsByCoord] = await Promise.all([
-      fetchBadgeDefinitionsByCoordinates(coords, combinedRelays),
-      (async () => {
-        const map = new Map<string, NostrEvent>();
-        const awardQueries: Promise<NostrEvent[]>[] = [
-          queryAllRelaysIndividually(
-            combinedRelays,
-            {
-              kinds: [8],
-              '#p': [pubkey],
-              limit: 100,
-            },
-            4000
-          ),
-        ];
-        if (eIdsFromTags.length > 0) {
-          awardQueries.push(
-            queryAllRelaysIndividually(
-              combinedRelays,
-              {
-                ids: Array.from(new Set(eIdsFromTags)),
-                limit: Math.max(50, eIdsFromTags.length * 2),
-              },
-              3500
-            )
-          );
-        }
-
-        const awardResults = await Promise.all(awardQueries);
-        const allAwards = awardResults
-          .flat()
-          .filter((ev) => ev?.kind === 8)
-          .sort((a, b) => b.created_at - a.created_at);
-
-        for (const ev8 of allAwards) {
-          const pTags = (ev8.tags || []).filter((t) => t[0] === 'p' && t[1]).map((t) => t[1]);
-          if (!pTags.includes(pubkey)) continue;
-
-          const aCoord = extractBadgeCoordinateFromEvent(ev8);
-          if (!aCoord || !coords.includes(aCoord)) continue;
-
-          const parsed = parseBadgeCoordinate(aCoord);
-          if (parsed?.pubkey && ev8.pubkey !== parsed.pubkey) continue;
-
-          if (!map.has(aCoord)) {
-            map.set(aCoord, ev8);
-          }
-        }
-        return map;
-      })(),
-    ]);
+    const defs = await fetchBadgeDefinitionsByCoordinates(coords, combinedRelays);
 
     const badges: ProfileBadgeItem[] = pairs.map((pair) => {
       const def = defs[pair.coordinate] || {
@@ -384,13 +371,12 @@ export async function fetchUserProfileBadges(
         awardEventId: pair.awardEventId,
         relayHint: pair.relayHint,
         definition: def,
-        awardEvent: awardsByCoord.get(pair.coordinate),
       };
     });
 
-    return { badges, profileBadgesEvent: latest30008 };
+    return { badges, profileBadgesEvent: bestEvent };
   } catch (err) {
-    console.error('プロフィールバッジ（kind 30008）取得失敗:', err);
+    console.error('プロフィールバッジ取得失敗:', err);
     return { badges: [], profileBadgesEvent: null };
   }
 }
@@ -405,20 +391,33 @@ export async function publishBadgeToProfile(params: {
   const readRelays = getBadgeReadRelays();
   const writeRelays = getBadgeWriteRelays();
 
-  let existingEvent: NostrEvent | null = null;
+  let existingEvent: NostrEvent | undefined;
   try {
-    const existingList = await queryAllRelaysIndividually(
-      readRelays,
-      {
-        kinds: [30008],
-        authors: [auth.pubkey],
-        '#d': ['profile_badges'],
-        limit: 5,
-      },
-      3000
-    );
-    if (existingList.length > 0) {
-      existingEvent = [...existingList].sort((a, b) => b.created_at - a.created_at)[0];
+    const [events10008, events30008] = await Promise.all([
+      queryAllRelaysIndividually(
+        readRelays,
+        {
+          kinds: [PROFILE_BADGES_KIND],
+          authors: [auth.pubkey],
+          limit: 5,
+        },
+        3000
+      ),
+      queryAllRelaysIndividually(
+        readRelays,
+        {
+          kinds: [LEGACY_PROFILE_BADGES_KIND],
+          authors: [auth.pubkey],
+          '#d': [LEGACY_PROFILE_BADGES_IDENTIFIER],
+          limit: 5,
+        },
+        3000
+      ),
+    ]);
+    for (const ev of [...events10008, ...events30008]) {
+      if (isProfileBadgesEvent(ev)) {
+        existingEvent = selectProfileBadgesEvent(existingEvent, ev);
+      }
     }
   } catch {}
 
@@ -430,7 +429,8 @@ export async function publishBadgeToProfile(params: {
     relayHint: relayHint || writeRelays[0] || DEFAULT_RELAYS[0],
   });
 
-  const nextTags: string[][] = [['d', 'profile_badges']];
+  // kind: 10008 で発行する場合は 'd' タグを含めない
+  const nextTags: string[][] = [];
   for (const pair of nextPairs) {
     const aEntry = pair.relayHint
       ? ['a', pair.coordinate, pair.relayHint]
@@ -445,7 +445,7 @@ export async function publishBadgeToProfile(params: {
   nextTags.push(buildClientTag());
 
   const template = {
-    kind: 30008,
+    kind: PROFILE_BADGES_KIND,
     created_at: Math.floor(Date.now() / 1000),
     tags: nextTags,
     content: existingEvent?.content ?? '',
@@ -453,7 +453,7 @@ export async function publishBadgeToProfile(params: {
 
   const signedEvent = await signNostrEvent(template, auth);
   if (!signedEvent) {
-    throw new Error('プロフィールバッジ（kind 30008）の署名に失敗しました。');
+    throw new Error('プロフィールバッジ（kind 10008）の署名に失敗しました。');
   }
 
   await Promise.allSettled(pool.publish(writeRelays, signedEvent as any));
