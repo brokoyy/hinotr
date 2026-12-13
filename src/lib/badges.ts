@@ -12,7 +12,6 @@ import {
 
 export const YAKITOFU_BASE_URL = 'https://yakitofu.org/';
 
-// Yakitofu のデフォルトリレー6種 + 主要公開リレー
 const BADGE_DISCOVERY_RELAYS = [
   'wss://yabu.me',
   'wss://relay.damus.io',
@@ -43,6 +42,7 @@ export interface ProfileBadgeItem {
   awardEventId?: string;
   relayHint?: string;
   definition: BadgeDefinition;
+  awardEvent?: NostrEvent;
 }
 
 export function getBadgeReadRelays(extraRelays: string[] = []): string[] {
@@ -78,10 +78,16 @@ export function getYakitofuUrl(_badge?: Partial<BadgeDefinition> | null): string
   return YAKITOFU_BASE_URL;
 }
 
-/**
- * 各リレーに対して個別に pool.querySync を並列実行し、全結果を重複排除して集約する。
- * （1つのリレーが先に返して他が打ち切られるのを完全に防ぐ）
- */
+function isValidUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 async function queryAllRelaysIndividually(
   relays: string[],
   filter: Filter,
@@ -150,16 +156,49 @@ export function parseBadgeDefinitionEvent(ev: NostrEvent): BadgeDefinition | nul
   const imageTag = ev.tags?.find((t) => t[0] === 'image')?.[1]?.trim();
   const thumbTag = ev.tags?.find((t) => t[0] === 'thumb')?.[1]?.trim();
 
+  const validImage = isValidUrl(imageTag) ? imageTag : undefined;
+  const validThumb = isValidUrl(thumbTag) ? thumbTag : undefined;
+
   return {
     coordinate,
     issuerPubkey: ev.pubkey,
     dTag,
     name: nameTag || dTag,
     description: descTag,
-    image: imageTag,
-    thumb: thumbTag || imageTag,
+    image: validImage,
+    thumb: validThumb || validImage,
     event: ev,
   };
+}
+
+export function extractProfileBadgePairs(
+  profileBadgesEvent: NostrEvent | null | undefined
+): Array<{ coordinate: string; awardEventId?: string; relayHint?: string }> {
+  if (!profileBadgesEvent || !Array.isArray(profileBadgesEvent.tags)) return [];
+
+  const pairs: Array<{ coordinate: string; awardEventId?: string; relayHint?: string }> = [];
+  const tags = profileBadgesEvent.tags;
+
+  for (let i = 0; i < tags.length; i++) {
+    const tag = tags[i];
+    if (tag[0] === 'a' && typeof tag[1] === 'string' && tag[1].startsWith('30009:')) {
+      const coordinate = tag[1];
+      const relayHint = tag[2] || undefined;
+      const nextTag = tags[i + 1];
+      let awardEventId: string | undefined;
+
+      if (nextTag && nextTag[0] === 'e' && typeof nextTag[1] === 'string') {
+        awardEventId = nextTag[1];
+        i += 1;
+      }
+
+      if (!pairs.some((p) => p.coordinate === coordinate)) {
+        pairs.push({ coordinate, awardEventId, relayHint });
+      }
+    }
+  }
+
+  return pairs;
 }
 
 export async function fetchBadgeDefinitionsByCoordinates(
@@ -231,36 +270,6 @@ export async function fetchBadgeDefinitionsByCoordinates(
   return result;
 }
 
-export function extractProfileBadgePairs(
-  profileBadgesEvent: NostrEvent | null | undefined
-): Array<{ coordinate: string; awardEventId?: string; relayHint?: string }> {
-  if (!profileBadgesEvent || !Array.isArray(profileBadgesEvent.tags)) return [];
-
-  const pairs: Array<{ coordinate: string; awardEventId?: string; relayHint?: string }> = [];
-  const tags = profileBadgesEvent.tags;
-
-  for (let i = 0; i < tags.length; i++) {
-    const tag = tags[i];
-    if (tag[0] === 'a' && typeof tag[1] === 'string' && tag[1].startsWith('30009:')) {
-      const coordinate = tag[1];
-      const relayHint = tag[2] || undefined;
-      const nextTag = tags[i + 1];
-      let awardEventId: string | undefined;
-
-      if (nextTag && nextTag[0] === 'e' && typeof nextTag[1] === 'string') {
-        awardEventId = nextTag[1];
-        i += 1;
-      }
-
-      if (!pairs.some((p) => p.coordinate === coordinate)) {
-        pairs.push({ coordinate, awardEventId, relayHint });
-      }
-    }
-  }
-
-  return pairs;
-}
-
 export async function fetchUserProfileBadges(
   pubkey: string,
   relays: string[] = getBadgeReadRelays()
@@ -270,7 +279,7 @@ export async function fetchUserProfileBadges(
   const initialRelays = getBadgeReadRelays(relays);
 
   try {
-    const events = await queryAllRelaysIndividually(
+    const events30008 = await queryAllRelaysIndividually(
       initialRelays,
       {
         kinds: [30008],
@@ -281,46 +290,109 @@ export async function fetchUserProfileBadges(
       4000
     );
 
-    const latestEvent =
-      events.length > 0
-        ? [...events].sort((a, b) => b.created_at - a.created_at)[0]
+    const latest30008 =
+      events30008.length > 0
+        ? [...events30008].sort((a, b) => b.created_at - a.created_at)[0]
         : null;
 
-    if (!latestEvent) {
+    if (!latest30008) {
       return { badges: [], profileBadgesEvent: null };
     }
 
-    const pairs = extractProfileBadgePairs(latestEvent);
+    const pairs = extractProfileBadgePairs(latest30008);
     if (pairs.length === 0) {
-      return { badges: [], profileBadgesEvent: latestEvent };
+      return { badges: [], profileBadgesEvent: latest30008 };
     }
 
     const hintRelays: string[] = [];
-    for (const tag of latestEvent.tags) {
+    const eIdsFromTags: string[] = [];
+    for (const tag of latest30008.tags) {
       if ((tag[0] === 'a' || tag[0] === 'e') && typeof tag[2] === 'string' && tag[2]) {
         hintRelays.push(tag[2]);
+      }
+      if (tag[0] === 'e' && typeof tag[1] === 'string' && tag[1]) {
+        eIdsFromTags.push(tag[1]);
       }
     }
 
     const combinedRelays = getBadgeReadRelays([...initialRelays, ...hintRelays]);
-    const defs = await fetchBadgeDefinitionsByCoordinates(
-      pairs.map((p) => p.coordinate),
-      combinedRelays
-    );
+    const coords = pairs.map((p) => p.coordinate);
 
-    const badges: ProfileBadgeItem[] = pairs.map((pair) => ({
-      coordinate: pair.coordinate,
-      awardEventId: pair.awardEventId,
-      relayHint: pair.relayHint,
-      definition: defs[pair.coordinate] || {
+    // kind: 30009（定義）と kind: 8（授与イベント）を並列で取得
+    const [defs, awardsByCoord] = await Promise.all([
+      fetchBadgeDefinitionsByCoordinates(coords, combinedRelays),
+      (async () => {
+        const map = new Map<string, NostrEvent>();
+        const awardQueries: Promise<NostrEvent[]>[] = [
+          queryAllRelaysIndividually(
+            combinedRelays,
+            {
+              kinds: [8],
+              '#p': [pubkey],
+              limit: 100,
+            },
+            4000
+          ),
+        ];
+        if (eIdsFromTags.length > 0) {
+          awardQueries.push(
+            queryAllRelaysIndividually(
+              combinedRelays,
+              {
+                ids: Array.from(new Set(eIdsFromTags)),
+                limit: Math.max(50, eIdsFromTags.length * 2),
+              },
+              3500
+            )
+          );
+        }
+
+        const awardResults = await Promise.all(awardQueries);
+        const allAwards = awardResults
+          .flat()
+          .filter((ev) => ev?.kind === 8)
+          .sort((a, b) => b.created_at - a.created_at);
+
+        for (const ev8 of allAwards) {
+          const pTags = (ev8.tags || []).filter((t) => t[0] === 'p' && t[1]).map((t) => t[1]);
+          if (!pTags.includes(pubkey)) continue;
+
+          const aCoord = extractBadgeCoordinateFromEvent(ev8);
+          if (!aCoord || !coords.includes(aCoord)) continue;
+
+          const def = defsOrFallback(aCoord);
+          if (def?.issuerPubkey && ev8.pubkey !== def.issuerPubkey) continue;
+
+          if (!map.has(aCoord)) {
+            map.set(aCoord, ev8);
+          }
+        }
+        return map;
+
+        function defsOrFallback(c: string) {
+          const parsed = parseBadgeCoordinate(c);
+          return parsed ? { issuerPubkey: parsed.pubkey } : undefined;
+        }
+      })(),
+    ]);
+
+    const badges: ProfileBadgeItem[] = pairs.map((pair) => {
+      const def = defs[pair.coordinate] || {
         coordinate: pair.coordinate,
         issuerPubkey: '',
         dTag: pair.coordinate.split(':')[2] || 'badge',
         name: pair.coordinate.split(':')[2] || 'Badge',
-      },
-    }));
+      };
+      return {
+        coordinate: pair.coordinate,
+        awardEventId: pair.awardEventId,
+        relayHint: pair.relayHint,
+        definition: def,
+        awardEvent: awardsByCoord.get(pair.coordinate),
+      };
+    });
 
-    return { badges, profileBadgesEvent: latestEvent };
+    return { badges, profileBadgesEvent: latest30008 };
   } catch (err) {
     console.error('プロフィールバッジ（kind 30008）取得失敗:', err);
     return { badges: [], profileBadgesEvent: null };
