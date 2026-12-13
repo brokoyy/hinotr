@@ -112,6 +112,7 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>('PHANTOM');
   const [hinotoriDate, setHinotoriDate] = useState<string>(() => getDefaultHinotoriDateString());
   const [hinotoriFocusTimestamp, setHinotoriFocusTimestamp] = useState<number | null>(null);
+  const [badgeRefreshKey, setBadgeRefreshKey] = useState(0);
 
   const [theme, setTheme] = useState<Theme>(() => {
     try {
@@ -562,6 +563,7 @@ export default function App() {
           auth={auth}
           mode={mode}
           initialProfile={profileTarget?.initialProfile}
+          badgeRefreshKey={badgeRefreshKey}
           onClose={() => {
             setProfileTarget(null);
             resetUrlToHome();
@@ -610,6 +612,8 @@ export default function App() {
           notifications={notifications}
           loading={notificationsLoading}
           onSelectNotification={handleSelectNotification}
+          auth={auth}
+          onBadgeAssigned={() => setBadgeRefreshKey((k) => k + 1)}
         />
       </div>
     </div>
