@@ -84,6 +84,7 @@ interface ProfileFeedItem {
 
 const POST_FETCH_LIMIT = 178;
 const SCROLL_TOP_THRESHOLD = 120;
+const MAX_BADGE_SLOTS = 11;
 const ABOUT_TOKEN_REGEX =
   /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])|(?:nostr:)?((?:npub1|nprofile1|nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 
@@ -283,7 +284,6 @@ export function ProfileModal({
   const [guestPromptMsg, setGuestPromptMsg] = useState<string | null>(null);
 
   const [badges, setBadges] = useState<ProfileBadgeItem[]>([]);
-  const [loadingBadges, setLoadingBadges] = useState(false);
 
   const [isFollowing, setIsFollowing] = useState(false);
   const [isTogglingFollow, setIsTogglingFollow] = useState(false);
@@ -494,18 +494,11 @@ export function ProfileModal({
   useEffect(() => {
     if (!isOpen || !pubkey) return;
     let cancelled = false;
-    setLoadingBadges(true);
-    fetchUserProfileBadges(pubkey, getReadTargetRelays())
-      .then(({ badges: fetchedBadges }) => {
-        if (!cancelled) {
-          setBadges(fetchedBadges);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingBadges(false);
-        }
-      });
+    fetchUserProfileBadges(pubkey, getReadTargetRelays()).then(({ badges: fetchedBadges }) => {
+      if (!cancelled) {
+        setBadges(fetchedBadges);
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -723,6 +716,12 @@ export function ProfileModal({
   const profileAuthor = toAuthorInfo(pubkey, metadata ?? undefined);
   const displayName = profileAuthor.name;
   const handle = profileAuthor.handle;
+
+  const hasOverflowBadges = badges.length > MAX_BADGE_SLOTS;
+  const visibleBadges = hasOverflowBadges ? badges.slice(0, MAX_BADGE_SLOTS - 1) : badges;
+  const overflowBadgeCount = hasOverflowBadges
+    ? Math.min(99, badges.length - (MAX_BADGE_SLOTS - 1))
+    : 0;
 
   const formatTime = (ts: number) => {
     const d = new Date(ts * 1000);
@@ -1344,56 +1343,69 @@ export function ProfileModal({
                       );
                     })()}
 
-                  {(loadingBadges || badges.length > 0) && (
-                    <div className="pt-2 space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold opacity-75">
-                        <Award size={13} className="text-purple-400" />
-                        <span>バッジ</span>
+                  {badges.length > 0 && (
+                    <div className="pt-2">
+                      <div className="grid grid-cols-11 gap-1.5 items-center">
+                        {visibleBadges.map((b) => {
+                          const imgSrc = b.definition.thumb || b.definition.image;
+                          const href = getYakitofuUrl(b.definition);
+                          return (
+                            <a
+                              key={b.coordinate}
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={b.definition.name}
+                              title={
+                                b.definition.description
+                                  ? `${b.definition.name} - ${b.definition.description}（Yakitofuで開く）`
+                                  : `${b.definition.name}（Yakitofuで開く）`
+                              }
+                              className={`aspect-square w-full rounded-full overflow-hidden border flex items-center justify-center transition hover:scale-105 ${
+                                isDark
+                                  ? 'bg-purple-500/15 border-purple-400/35 text-purple-200'
+                                  : 'bg-purple-50 border-purple-200 text-purple-900'
+                              }`}
+                            >
+                              {imgSrc ? (
+                                <img
+                                  src={imgSrc}
+                                  alt={b.definition.name}
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                  }}
+                                />
+                              ) : (
+                                <Award className="w-3/5 h-3/5 text-purple-400" />
+                              )}
+                            </a>
+                          );
+                        })}
+
+                        {hasOverflowBadges && (
+                          <a
+                            href={getYakitofuUrl()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジをYakitofuで見る`}
+                            title={`ほか${badges.length - (MAX_BADGE_SLOTS - 1)}個のバッジ（Yakitofuで開く）`}
+                            className={`aspect-square w-full rounded-full border flex items-center justify-center font-mono font-bold leading-none select-none transition hover:scale-105 ${
+                              overflowBadgeCount >= 10
+                                ? 'text-[9px] sm:text-[10px]'
+                                : 'text-[11px] sm:text-xs'
+                            } ${
+                              isDark
+                                ? 'bg-white/[0.06] hover:bg-white/[0.12] border-slate-600 text-slate-200'
+                                : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                            }`}
+                          >
+                            +{overflowBadgeCount}
+                          </a>
+                        )}
                       </div>
-                      {loadingBadges && badges.length === 0 ? (
-                        <div className="text-[11px] opacity-50">バッジを読み込み中...</div>
-                      ) : (
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {badges.map((b) => {
-                            const imgSrc = b.definition.thumb || b.definition.image;
-                            const href = getYakitofuUrl(b.definition);
-                            return (
-                              <a
-                                key={b.coordinate}
-                                href={href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                title={
-                                  b.definition.description
-                                    ? `${b.definition.name} - ${b.definition.description}（Yakitofuで開く）`
-                                    : `${b.definition.name}（Yakitofuで開く）`
-                                }
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition ${
-                                  isDark
-                                    ? 'bg-purple-500/10 hover:bg-purple-500/20 border-purple-400/30 text-purple-200'
-                                    : 'bg-purple-50 hover:bg-purple-100 border-purple-200 text-purple-900'
-                                }`}
-                              >
-                                {imgSrc ? (
-                                  <img
-                                    src={imgSrc}
-                                    alt={b.definition.name}
-                                    className="w-5 h-5 rounded-full object-cover flex-shrink-0"
-                                    onError={(e) => {
-                                      e.currentTarget.style.display = 'none';
-                                    }}
-                                  />
-                                ) : (
-                                  <Award size={13} className="text-purple-400 flex-shrink-0" />
-                                )}
-                                <span className="truncate max-w-[140px]">{b.definition.name}</span>
-                                <ExternalLink size={11} className="opacity-60 flex-shrink-0" />
-                              </a>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
                   )}
 
