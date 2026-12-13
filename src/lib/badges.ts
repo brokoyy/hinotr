@@ -178,6 +178,7 @@ export function extractProfileBadgePairs(
 
   const pairs: Array<{ coordinate: string; awardEventId?: string; relayHint?: string }> = [];
   const tags = profileBadgesEvent.tags;
+  const eTags = tags.filter((t) => t[0] === 'e' && typeof t[1] === 'string' && t[1]);
 
   for (let i = 0; i < tags.length; i++) {
     const tag = tags[i];
@@ -189,7 +190,8 @@ export function extractProfileBadgePairs(
 
       if (nextTag && nextTag[0] === 'e' && typeof nextTag[1] === 'string') {
         awardEventId = nextTag[1];
-        i += 1;
+      } else if (eTags[pairs.length]) {
+        awardEventId = eTags[pairs.length][1];
       }
 
       if (!pairs.some((p) => p.coordinate === coordinate)) {
@@ -318,7 +320,6 @@ export async function fetchUserProfileBadges(
     const combinedRelays = getBadgeReadRelays([...initialRelays, ...hintRelays]);
     const coords = pairs.map((p) => p.coordinate);
 
-    // kind: 30009（定義）と kind: 8（授与イベント）を並列で取得
     const [defs, awardsByCoord] = await Promise.all([
       fetchBadgeDefinitionsByCoordinates(coords, combinedRelays),
       (async () => {
@@ -360,19 +361,14 @@ export async function fetchUserProfileBadges(
           const aCoord = extractBadgeCoordinateFromEvent(ev8);
           if (!aCoord || !coords.includes(aCoord)) continue;
 
-          const def = defsOrFallback(aCoord);
-          if (def?.issuerPubkey && ev8.pubkey !== def.issuerPubkey) continue;
+          const parsed = parseBadgeCoordinate(aCoord);
+          if (parsed?.pubkey && ev8.pubkey !== parsed.pubkey) continue;
 
           if (!map.has(aCoord)) {
             map.set(aCoord, ev8);
           }
         }
         return map;
-
-        function defsOrFallback(c: string) {
-          const parsed = parseBadgeCoordinate(c);
-          return parsed ? { issuerPubkey: parsed.pubkey } : undefined;
-        }
       })(),
     ]);
 
