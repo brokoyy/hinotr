@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { Play, ExternalLink } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Play, ExternalLink, X } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
@@ -189,6 +189,18 @@ export function PostContent({
   onSelectUser,
 }: PostContentProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!zoomedImageUrl) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomedImageUrl(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [zoomedImageUrl]);
 
   const sfxSong = useMemo(() => {
     const tagTitle = extractSfxSongTitleFromTags(tags);
@@ -313,8 +325,11 @@ export function PostContent({
           key={`img-${lineIndex}`}
           src={trimmed}
           alt="media"
-          onClick={(e) => e.stopPropagation()}
-          className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
+          onClick={(e) => {
+            e.stopPropagation();
+            setZoomedImageUrl(trimmed);
+          }}
+          className="my-2 rounded-lg max-h-96 max-w-full object-cover block cursor-zoom-in"
           onError={(e) => (e.currentTarget.style.display = 'none')}
         />
       );
@@ -380,8 +395,11 @@ export function PostContent({
                 key={`inline-img-${lineIndex}-${partIndex}`}
                 src={trimmedPart}
                 alt="media"
-                onClick={(e) => e.stopPropagation()}
-                className="my-2 rounded-lg max-h-96 max-w-full object-cover block"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setZoomedImageUrl(trimmedPart);
+                }}
+                className="my-2 rounded-lg max-h-96 max-w-full object-cover block cursor-zoom-in"
                 onError={(e) => (e.currentTarget.style.display = 'none')}
               />
             );
@@ -435,6 +453,36 @@ export function PostContent({
         >
           {isExpanded ? '折りたたむ' : '続きを読む'}
         </button>
+      )}
+
+      {zoomedImageUrl && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setZoomedImageUrl(null);
+          }}
+          className="fixed inset-0 z-[100] bg-black/90 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setZoomedImageUrl(null);
+            }}
+            aria-label="画像を閉じる"
+            title="閉じる"
+            className="absolute top-4 right-4 z-[101] w-10 h-10 rounded-full bg-black/70 hover:bg-black/90 text-white border border-white/20 flex items-center justify-center transition cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+
+          <img
+            src={zoomedImageUrl}
+            alt="拡大表示"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[92vh] object-contain rounded-lg shadow-2xl"
+          />
+        </div>
       )}
     </div>
   );
