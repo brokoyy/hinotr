@@ -12,6 +12,15 @@ import {
 
 export const YAKITOFU_BASE_URL = 'https://yakitofu.org/';
 
+// Yakitofu 等で発行されたバッジ定義（kind: 30009）が置かれやすい補完用リレー
+const BADGE_DISCOVERY_RELAYS = [
+  'wss://relay.damus.io',
+  'wss://nos.lol',
+  'wss://relay.nostr.band',
+  'wss://yabu.me',
+  'wss://r.kojira.io',
+];
+
 export interface BadgeDefinition {
   coordinate: string; // "30009:<issuerPubkey>:<dTag>"
   issuerPubkey: string;
@@ -30,9 +39,13 @@ export interface ProfileBadgeItem {
   definition: BadgeDefinition;
 }
 
-export function getBadgeReadRelays(): string[] {
+export function getBadgeReadRelays(extraRelays: string[] = []): string[] {
   return Array.from(
-    new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+    new Set(
+      [...getReadRelays(), ...DEFAULT_RELAYS, ...BADGE_DISCOVERY_RELAYS, ...extraRelays]
+        .map(normalizeRelayUrl)
+        .filter(Boolean)
+    )
   );
 }
 
@@ -107,15 +120,15 @@ export async function fetchBadgeDefinitionsByCoordinates(
 
   if (parsedList.length === 0) return result;
 
-  const authors = Array.from(new Set(parsedList.map((p) => p.parsed.pubkey)));
-  const dTags = Array.from(new Set(parsedList.map((p) => p.parsed.dTag)));
+  const targetRelays = getBadgeReadRelays(relays);
 
   try {
-    const events = await pool.querySync(relays, {
+    // 発行者ごとにまとめて取得（dタグ漏れを防ぐため authors 単位で広く取得）
+    const authors = Array.from(new Set(parsedList.map((p) => p.parsed.pubkey)));
+    const events = await pool.querySync(targetRelays, {
       kinds: [30009],
       authors,
-      '#d': dTags,
-      limit: Math.max(50, uniqueCoords.length * 3),
+      limit: Math.max(100, uniqueCoords.length * 10),
     } as any);
 
     const latestByCoord = new Map<string, NostrEvent>();
@@ -192,12 +205,14 @@ export async function fetchUserProfileBadges(
 ): Promise<{ badges: ProfileBadgeItem[]; profileBadgesEvent: NostrEvent | null }> {
   if (!pubkey) return { badges: [], profileBadgesEvent: null };
 
+  const initialRelays = getBadgeReadRelays(relays);
+
   try {
-    const events = await pool.querySync(relays, {
+    const events = await pool.querySync(initialRelays, {
       kinds: [30008],
       authors: [pubkey],
       '#d': ['profile_badges'],
-      limit: 5,
+      limit: 10,
     } as any);
 
     const latestEvent =
@@ -214,9 +229,18 @@ export async function fetchUserProfileBadges(
       return { badges: [], profileBadgesEvent: latestEvent };
     }
 
+    // kind: 30008 内のリレーヒント（aタグ・eタグの第3要素）もすべて収集して問い合わせる
+    const hintRelays: string[] = [];
+    for (const tag of latestEvent.tags) {
+      if ((tag[0] === 'a' || tag[0] === 'e') && typeof tag[2] === 'string' && tag[2]) {
+        hintRelays.push(tag[2]);
+      }
+    }
+
+    const combinedRelays = getBadgeReadRelays([...initialRelays, ...hintRelays]);
     const defs = await fetchBadgeDefinitionsByCoordinates(
       pairs.map((p) => p.coordinate),
-      relays
+      combinedRelays
     );
 
     const badges: ProfileBadgeItem[] = pairs.map((pair) => ({
