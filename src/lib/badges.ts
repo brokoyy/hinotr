@@ -12,7 +12,6 @@ import {
 
 export const YAKITOFU_BASE_URL = 'https://yakitofu.org/';
 
-// 日本語圏・Yakitofu・主要クライアントで広く使われる補完用リレー
 const BADGE_DISCOVERY_RELAYS = [
   'wss://yabu.me',
   'wss://r.kojira.io',
@@ -66,10 +65,6 @@ export function getYakitofuUrl(_badge?: Partial<BadgeDefinition> | null): string
   return YAKITOFU_BASE_URL;
 }
 
-/**
- * 複数リレーから取りこぼしなくイベントを集約するヘルパー
- * （一部のリレーだけ先にEOSEを返しても、最大 maxWaitMs まで他のリレーの応答を待つ）
- */
 function collectEventsFromRelays(
   relays: string[],
   filter: Filter,
@@ -82,20 +77,21 @@ function collectEventsFromRelays(
     const eventsById = new Map<string, NostrEvent>();
     let settled = false;
     let eoseCount = 0;
+    let sub: any = null;
 
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try {
-        sub.close();
+        sub?.close?.();
       } catch {}
       resolve(Array.from(eventsById.values()));
     };
 
     const timer = setTimeout(finish, maxWaitMs);
 
-    const sub = pool.subscribeMany(uniqueRelays, [filter] as any, {
+    const handlers = {
       onevent(ev: NostrEvent) {
         if (ev?.id && !eventsById.has(ev.id)) {
           eventsById.set(ev.id, ev);
@@ -107,7 +103,17 @@ function collectEventsFromRelays(
           finish();
         }
       },
-    } as any);
+    };
+
+    try {
+      sub = pool.subscribeMany(uniqueRelays, filter as any, handlers as any);
+    } catch {
+      try {
+        sub = pool.subscribeMany(uniqueRelays, [filter] as any, handlers as any);
+      } catch {
+        finish();
+      }
+    }
   });
 }
 
@@ -263,7 +269,6 @@ export async function fetchUserProfileBadges(
   const initialRelays = getBadgeReadRelays(relays);
 
   try {
-    // 全リレーから kind: 30008 を集めて、確実に created_at が最新のものを採用する
     const events = await collectEventsFromRelays(
       initialRelays,
       {
@@ -289,7 +294,6 @@ export async function fetchUserProfileBadges(
       return { badges: [], profileBadgesEvent: latestEvent };
     }
 
-    // kind: 30008 内のリレーヒント（aタグ・eタグの第3要素）もすべて収集
     const hintRelays: string[] = [];
     for (const tag of latestEvent.tags) {
       if ((tag[0] === 'a' || tag[0] === 'e') && typeof tag[2] === 'string' && tag[2]) {
