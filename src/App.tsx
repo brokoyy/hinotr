@@ -459,6 +459,11 @@ export default function App() {
                 setIsPostFormOpen(true);
               }}
               onLoadMoreFromPhantom={handleLoadMoreFromPhantom}
+              onReturnToPhantom={() => {
+                setHinotoriFocusTimestamp(null);
+                setMode('PHANTOM');
+              }}
+              hinotoriDate={hinotoriDate}
               hinotoriFocusTimestamp={hinotoriFocusTimestamp}
               onHinotoriFocusApplied={handleHinotoriFocusApplied}
               mode={mode}
@@ -511,6 +516,10 @@ export default function App() {
           onOpenThread={(targetPost) => {
             setSelectedHashtag(null);
             setSelectedThreadPost(targetPost as PostCardPost);
+          }}
+          onSelectUser={(targetPubkey, targetProfile) => {
+            setSelectedHashtag(null);
+            setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile as any });
           }}
           mode={mode}
           theme={theme}
