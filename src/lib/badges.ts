@@ -12,15 +12,19 @@ import {
 
 export const YAKITOFU_BASE_URL = 'https://yakitofu.org/';
 
+// Yakitofu のデフォルトリレー6種 + 主要公開リレー
 const BADGE_DISCOVERY_RELAYS = [
   'wss://yabu.me',
-  'wss://r.kojira.io',
-  'wss://relay-jp.nostr.wirednet.jp',
-  'wss://nostr-relay.nokotaro.com',
   'wss://relay.damus.io',
+  'wss://r.kojira.io',
+  'wss://nostr.bitcoiner.social',
+  'wss://nostr.land',
+  'wss://nostr.mom',
   'wss://nos.lol',
   'wss://relay.nostr.band',
-  'wss://relay.snort.social',
+  'wss://relay.primal.net',
+  'wss://relay-jp.nostr.wirednet.jp',
+  'wss://nostr-relay.nokotaro.com',
 ];
 
 export interface BadgeDefinition {
@@ -54,7 +58,16 @@ export function getBadgeReadRelays(extraRelays: string[] = []): string[] {
 export function getBadgeWriteRelays(): string[] {
   return Array.from(
     new Set(
-      [...getWriteRelays(), ...DEFAULT_RELAYS, 'wss://yabu.me', 'wss://nos.lol', 'wss://relay.damus.io']
+      [
+        ...getWriteRelays(),
+        ...DEFAULT_RELAYS,
+        'wss://yabu.me',
+        'wss://relay.damus.io',
+        'wss://r.kojira.io',
+        'wss://nostr.bitcoiner.social',
+        'wss://nostr.land',
+        'wss://nostr.mom',
+      ]
         .map(normalizeRelayUrl)
         .filter(Boolean)
     )
@@ -65,56 +78,44 @@ export function getYakitofuUrl(_badge?: Partial<BadgeDefinition> | null): string
   return YAKITOFU_BASE_URL;
 }
 
-function collectEventsFromRelays(
+/**
+ * 各リレーに対して個別に pool.querySync を並列実行し、全結果を重複排除して集約する。
+ * （1つのリレーが先に返して他が打ち切られるのを完全に防ぐ）
+ */
+async function queryAllRelaysIndividually(
   relays: string[],
   filter: Filter,
-  maxWaitMs = 2800
+  timeoutMs = 4000
 ): Promise<NostrEvent[]> {
   const uniqueRelays = Array.from(new Set(relays.map(normalizeRelayUrl).filter(Boolean)));
-  if (uniqueRelays.length === 0) return Promise.resolve([]);
+  if (uniqueRelays.length === 0) return [];
 
-  return new Promise((resolve) => {
-    const eventsById = new Map<string, NostrEvent>();
-    let settled = false;
-    let eoseCount = 0;
-    let sub: any = null;
-
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        sub?.close?.();
-      } catch {}
-      resolve(Array.from(eventsById.values()));
-    };
-
-    const timer = setTimeout(finish, maxWaitMs);
-
-    const handlers = {
-      onevent(ev: NostrEvent) {
-        if (ev?.id && !eventsById.has(ev.id)) {
-          eventsById.set(ev.id, ev);
-        }
-      },
-      oneose() {
-        eoseCount += 1;
-        if (eoseCount >= uniqueRelays.length) {
-          finish();
-        }
-      },
-    };
-
+  const tasks = uniqueRelays.map(async (relayUrl) => {
     try {
-      sub = pool.subscribeMany(uniqueRelays, filter as any, handlers as any);
+      const queryPromise = pool.querySync([relayUrl], filter as any);
+      const timeoutPromise = new Promise<NostrEvent[]>((resolve) =>
+        setTimeout(() => resolve([]), timeoutMs)
+      );
+      const res = await Promise.race([queryPromise, timeoutPromise]);
+      return Array.isArray(res) ? res : [];
     } catch {
-      try {
-        sub = pool.subscribeMany(uniqueRelays, [filter] as any, handlers as any);
-      } catch {
-        finish();
-      }
+      return [];
     }
   });
+
+  const settled = await Promise.allSettled(tasks);
+  const byId = new Map<string, NostrEvent>();
+
+  for (const item of settled) {
+    if (item.status !== 'fulfilled') continue;
+    for (const ev of item.value) {
+      if (ev?.id && !byId.has(ev.id)) {
+        byId.set(ev.id, ev);
+      }
+    }
+  }
+
+  return Array.from(byId.values());
 }
 
 export function parseBadgeCoordinate(
@@ -182,14 +183,14 @@ export async function fetchBadgeDefinitionsByCoordinates(
 
   try {
     const authors = Array.from(new Set(parsedList.map((p) => p.parsed.pubkey)));
-    const events = await collectEventsFromRelays(
+    const events = await queryAllRelaysIndividually(
       targetRelays,
       {
         kinds: [30009],
         authors,
         limit: Math.max(200, uniqueCoords.length * 15),
       },
-      2800
+      4000
     );
 
     const latestByCoord = new Map<string, NostrEvent>();
@@ -269,15 +270,15 @@ export async function fetchUserProfileBadges(
   const initialRelays = getBadgeReadRelays(relays);
 
   try {
-    const events = await collectEventsFromRelays(
+    const events = await queryAllRelaysIndividually(
       initialRelays,
       {
         kinds: [30008],
         authors: [pubkey],
         '#d': ['profile_badges'],
-        limit: 20,
+        limit: 10,
       },
-      2500
+      4000
     );
 
     const latestEvent =
@@ -338,15 +339,15 @@ export async function publishBadgeToProfile(params: {
 
   let existingEvent: NostrEvent | null = null;
   try {
-    const existingList = await collectEventsFromRelays(
+    const existingList = await queryAllRelaysIndividually(
       readRelays,
       {
         kinds: [30008],
         authors: [auth.pubkey],
         '#d': ['profile_badges'],
-        limit: 10,
+        limit: 5,
       },
-      2200
+      3000
     );
     if (existingList.length > 0) {
       existingEvent = [...existingList].sort((a, b) => b.created_at - a.created_at)[0];
