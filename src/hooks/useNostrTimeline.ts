@@ -40,7 +40,7 @@ const STORAGE_KEY_FOLLOWS = 'hinotr_user_follows';
 const PHANTOM_TTL_SECONDS = 30 * 60; // 30分（1800秒）
 const HINOTORI_WINDOW_SECONDS = 3 * 3600; // 3時間（10800秒）
 const PHANTOM_POLL_INTERVAL_MS = 1000; // 新着ホバー優先で1秒間隔
-const QUERY_TIMEOUT_MS = 2000;
+const QUERY_TIMEOUT_MS = 1500;
 const TAB_RETURN_COOLDOWN_MS = 3000;
 const AUTHORS_CHUNK_SIZE = 100;
 const MIN_HINOTORI_DATE = '2020-01-01';
@@ -272,7 +272,7 @@ async function resolveTimelineEvents(
 
   if (missingTargetIds.size > 0) {
     const fetchedTargets = await queryWithTimeout<NostrEvent>(relayList, {
-      ids: Array.from(missingTargetIds).slice(0, 100),
+      ids: Array.from(missingTargetIds).slice(0, 60),
       kinds: [1],
     });
     const targetMap = new Map<string, NostrEvent>();
@@ -420,7 +420,7 @@ export function useNostrTimeline(
   }, []);
 
   const appendToHinotoriIfCurrent = useCallback(
-    (items: ExtendedTimelinePost[]) => {
+    (items: ExtendedTimelinePost[], persistToStorage: boolean = true) => {
       if (items.length === 0) return;
       const activeDate = hinotoriDateRef.current;
       const isDefaultToday = !activeDate || activeDate === getDefaultHinotoriDateString();
@@ -433,7 +433,9 @@ export function useNostrTimeline(
         const merged = applyReplyCounts([...uniqueNew, ...prev]).sort(
           (a, b) => getPostSortTime(b) - getPostSortTime(a)
         );
-        safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
+        if (persistToStorage) {
+          safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
+        }
         return merged;
       });
     },
@@ -547,6 +549,19 @@ export function useNostrTimeline(
     }
   }, [pubkey, registerReplyEvents, applyReplyCounts]);
 
+  // PHANTOM -> HINOTORI 切り替え時に、手元の phantomPosts を即座に hinotoriPosts へ反映
+  useEffect(() => {
+    if (mode !== 'HINOTORI') return;
+    const isDefaultToday =
+      !hinotoriDate || hinotoriDate === getDefaultHinotoriDateString();
+    if (!isDefaultToday || hinotoriFocusTimestamp) return;
+
+    const currentPhantom = phantomPostsRef.current;
+    if (currentPhantom.length > 0) {
+      appendToHinotoriIfCurrent(currentPhantom, false);
+    }
+  }, [mode, hinotoriDate, hinotoriFocusTimestamp, appendToHinotoriIfCurrent]);
+
   useEffect(() => {
     if (!pubkey) {
       setUserProfile(null);
@@ -647,7 +662,9 @@ export function useNostrTimeline(
         const merged = applyReplyCounts(Array.from(map.values())).sort(
           (a, b) => getPostSortTime(b) - getPostSortTime(a)
         );
-        safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
+        setTimeout(() => {
+          safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
+        }, 0);
         return merged;
       });
     };
@@ -779,13 +796,15 @@ export function useNostrTimeline(
                 );
               })
               .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
-            safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, merged);
+            setTimeout(() => {
+              safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, merged);
+            }, 0);
             return merged;
           });
 
-          appendToHinotoriIfCurrent(validPosts);
+          appendToHinotoriIfCurrent(validPosts, false);
         } else {
-          if (hinotoriPostsRef.current.length > 0 && isMounted) {
+          if ((hinotoriPostsRef.current.length > 0 || phantomPostsRef.current.length > 0) && isMounted) {
             setHasLoadedOnce(true);
           }
           await fetchHinotoriData(
@@ -840,7 +859,9 @@ export function useNostrTimeline(
                   isPhantomTimelineVisiblePost(p)
               );
               if (filtered.length !== prev.length) {
-                safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, filtered);
+                setTimeout(() => {
+                  safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, filtered);
+                }, 0);
                 return filtered;
               }
               return prev;
@@ -903,16 +924,20 @@ export function useNostrTimeline(
                     );
                   })
                   .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
-                safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, updated);
+                setTimeout(() => {
+                  safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, updated);
+                }, 0);
                 return updated;
               });
-              appendToHinotoriIfCurrent(validNewAll);
+              appendToHinotoriIfCurrent(validNewAll, false);
             } else {
               if (replyCountsChanged) {
                 setPhantomPosts((prev) => {
                   const updated = applyReplyCounts(prev);
                   if (updated !== prev) {
-                    safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, updated);
+                    setTimeout(() => {
+                      safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, updated);
+                    }, 0);
                   }
                   return updated;
                 });
