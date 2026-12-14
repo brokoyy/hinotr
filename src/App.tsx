@@ -448,8 +448,18 @@ export default function App() {
           )}
 
           {pubkey && posts.length === 0 && (
-            <div className="p-8 text-center text-xs opacity-60">
-              タイムラインを読み込み中...
+            <div className="p-8 text-center text-xs opacity-60 flex flex-col items-center gap-3">
+              <div>タイムラインを読み込み中...</div>
+              {mode === 'HINOTORI' && loadMoreHinotori && (
+                <button
+                  type="button"
+                  disabled={isLoadingMoreHinotori}
+                  onClick={loadMoreHinotori}
+                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 disabled:opacity-50 text-orange-500 border border-orange-500/30 transition active:scale-95 cursor-pointer"
+                >
+                  <span>{isLoadingMoreHinotori ? '読み込み中...' : 'もっと読み込む'}</span>
+                </button>
+              )}
             </div>
           )}
 
