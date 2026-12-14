@@ -29,6 +29,7 @@ export type ExtendedTimelinePost = TimelinePost & {
   repostedBy?: RepostInfo;
   timelineKey?: string;
   sortTimestamp?: number;
+  replyCount?: number;
 };
 
 const STORAGE_KEY_POSTS_PHANTOM = 'hinotr_posts_phantom';
@@ -41,6 +42,47 @@ const QUERY_TIMEOUT_MS = 2500;
 const TAB_RETURN_COOLDOWN_MS = 3000;
 const AUTHORS_CHUNK_SIZE = 100;
 const MIN_HINOTORI_DATE = '2020-01-01';
+
+const ANY_NOSTR_BEACON_REGEX =
+  /(?:nostr:)?(?:nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/i;
+
+function hasQuoteReference(ev: NostrEvent): boolean {
+  if (Array.isArray(ev.tags) && ev.tags.some((t) => t[0] === 'q' && t[1])) {
+    return true;
+  }
+  if (Array.isArray(ev.tags) && ev.tags.some((t) => t[0] === 'e' && t[3] === 'mention')) {
+    return true;
+  }
+  return ANY_NOSTR_BEACON_REGEX.test(ev.content || '');
+}
+
+function getReplyTargetEventId(ev: NostrEvent): string | undefined {
+  if (!Array.isArray(ev.tags)) return undefined;
+  const eTags = ev.tags.filter((t) => t[0] === 'e' && t[1]);
+  if (eTags.length > 0) {
+    const replyTag = eTags.find((t) => t[3] === 'reply');
+    if (replyTag) return replyTag[1];
+    const nonMentionTag = eTags.find((t) => t[3] !== 'mention');
+    if (nonMentionTag) return nonMentionTag[1];
+    return eTags[eTags.length - 1][1];
+  }
+  const upperETags = ev.tags.filter((t) => t[0] === 'E' && t[1]);
+  if (upperETags.length > 0) {
+    return upperETags[upperETags.length - 1][1];
+  }
+  return undefined;
+}
+
+function isReplyPost(post: Pick<NostrEvent, 'kind' | 'tags' | 'content'>): boolean {
+  if (post.kind !== 1) return false;
+  if (hasQuoteReference(post as NostrEvent)) return false;
+  return Boolean(getReplyTargetEventId(post as NostrEvent));
+}
+
+function isPhantomTimelineVisiblePost(post: ExtendedTimelinePost): boolean {
+  if (post.repostedBy) return true;
+  return !isReplyPost(post);
+}
 
 function clampHinotoriDateString(dateStr?: string): string {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
@@ -274,7 +316,11 @@ export function useNostrTimeline(
       if (!saved) return [];
       const parsed = JSON.parse(saved) as ExtendedTimelinePost[];
       const now = Math.floor(Date.now() / 1000);
-      return parsed.filter((p) => now - getPostSortTime(p) < PHANTOM_TTL_SECONDS);
+      return parsed.filter(
+        (p) =>
+          now - getPostSortTime(p) < PHANTOM_TTL_SECONDS &&
+          isPhantomTimelineVisiblePost(p)
+      );
     } catch {
       return [];
     }
@@ -320,43 +366,86 @@ export function useNostrTimeline(
 
   const allowedAuthorsRef = useRef<Set<string>>(new Set(pubkey ? [pubkey] : []));
   const lastFetchAtRef = useRef<number>(0);
+  const replyIdsByParentRef = useRef>>(new Map());
 
-  const appendToHinotoriIfCurrent = useCallback((items: ExtendedTimelinePost[]) => {
-    if (items.length === 0) return;
-    const activeDate = hinotoriDateRef.current;
-    const isDefaultToday = !activeDate || activeDate === getDefaultHinotoriDateString();
-    if (!isDefaultToday || hinotoriFocusTimestampRef.current) return;
+  const registerReplyEvents = useCallback((events: NostrEvent[]) => {
+    let changed = false;
+    for (const ev of events) {
+      if (!ev?.id || !isReplyPost(ev)) continue;
+      const targetId = getReplyTargetEventId(ev);
+      if (!targetId) continue;
 
-    setHinotoriPosts((prev) => {
-      const prevKeys = new Set(prev.map(getPostUniqueKey));
-      const uniqueNew = items.filter((p) => !prevKeys.has(getPostUniqueKey(p)));
-      if (uniqueNew.length === 0) return prev;
-
-      const updated = [...uniqueNew, ...prev].sort(
-        (a, b) => getPostSortTime(b) - getPostSortTime(a)
-      );
-      try {
-        localStorage.setItem(STORAGE_KEY_POSTS_HINOTORI, JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
+      let set = replyIdsByParentRef.current.get(targetId);
+      if (!set) {
+        set = new Set<string>();
+        replyIdsByParentRef.current.set(targetId, set);
+      }
+      if (!set.has(ev.id)) {
+        set.add(ev.id);
+        changed = true;
+      }
+    }
+    return changed;
   }, []);
+
+  const applyReplyCounts = useCallback((list: ExtendedTimelinePost[]): ExtendedTimelinePost[] => {
+    if (replyIdsByParentRef.current.size === 0) return list;
+    let mutated = false;
+    const next = list.map((p) => {
+      const count = replyIdsByParentRef.current.get(p.id)?.size ?? 0;
+      if (count > 0 && count !== (p.replyCount ?? 0)) {
+        mutated = true;
+        return { ...p, replyCount: Math.max(p.replyCount ?? 0, count) };
+      }
+      return p;
+    });
+    return mutated ? next : list;
+  }, []);
+
+  const appendToHinotoriIfCurrent = useCallback(
+    (items: ExtendedTimelinePost[]) => {
+      if (items.length === 0) return;
+      const activeDate = hinotoriDateRef.current;
+      const isDefaultToday = !activeDate || activeDate === getDefaultHinotoriDateString();
+      if (!isDefaultToday || hinotoriFocusTimestampRef.current) return;
+
+      setHinotoriPosts((prev) => {
+        const prevKeys = new Set(prev.map(getPostUniqueKey));
+        const uniqueNew = items.filter((p) => !prevKeys.has(getPostUniqueKey(p)));
+        const merged = applyReplyCounts([...uniqueNew, ...prev]).sort(
+          (a, b) => getPostSortTime(b) - getPostSortTime(a)
+        );
+        if (uniqueNew.length === 0 && merged === prev) return prev;
+        try {
+          localStorage.setItem(STORAGE_KEY_POSTS_HINOTORI, JSON.stringify(merged));
+        } catch {}
+        return merged;
+      });
+    },
+    [applyReplyCounts]
+  );
 
   const loadNewPosts = useCallback(() => {
     const currentPending = pendingPostsRef.current;
     if (currentPending.length === 0) return;
 
     const now = Math.floor(Date.now() / 1000);
-    let addedItems: ExtendedTimelinePost[] = [];
+    let addedAllItems: ExtendedTimelinePost[] = [];
 
     setPhantomPosts((prev) => {
       const prevKeys = new Set(prev.map(getPostUniqueKey));
-      const uniquePending = currentPending.filter(
+      const uniquePendingAll = currentPending.filter(
         (p) => !prevKeys.has(getPostUniqueKey(p))
       );
-      addedItems = uniquePending;
-      const updated = [...uniquePending, ...prev]
-        .filter((p) => now - getPostSortTime(p) < PHANTOM_TTL_SECONDS)
+      addedAllItems = uniquePendingAll;
+
+      const visiblePending = uniquePendingAll.filter(isPhantomTimelineVisiblePost);
+      const updated = applyReplyCounts([...visiblePending, ...prev])
+        .filter(
+          (p) =>
+            now - getPostSortTime(p) < PHANTOM_TTL_SECONDS &&
+            isPhantomTimelineVisiblePost(p)
+        )
         .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
       try {
         localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
@@ -364,9 +453,9 @@ export function useNostrTimeline(
       return updated;
     });
 
-    appendToHinotoriIfCurrent(addedItems);
+    appendToHinotoriIfCurrent(addedAllItems);
     setPendingPosts([]);
-  }, [appendToHinotoriIfCurrent]);
+  }, [appendToHinotoriIfCurrent, applyReplyCounts]);
 
   useEffect(() => {
     if (!pubkey) {
@@ -374,6 +463,7 @@ export function useNostrTimeline(
       setPendingPosts([]);
       setHasLoadedOnce(false);
       allowedAuthorsRef.current = new Set();
+      replyIdsByParentRef.current = new Map();
       return;
     }
 
@@ -428,6 +518,8 @@ export function useNostrTimeline(
 
       if (!isMounted) return;
 
+      registerReplyEvents(rawEvents);
+
       const formatted = await resolveTimelineEvents(
         targetRelays,
         rawEvents,
@@ -453,7 +545,7 @@ export function useNostrTimeline(
             }
           }
         }
-        const merged = Array.from(map.values()).sort(
+        const merged = applyReplyCounts(Array.from(map.values())).sort(
           (a, b) => getPostSortTime(b) - getPostSortTime(a)
         );
         try {
@@ -556,6 +648,8 @@ export function useNostrTimeline(
 
           if (!isMounted) return;
 
+          registerReplyEvents(rawEvents);
+
           const validPosts = await resolveTimelineEvents(
             userRelays,
             rawEvents,
@@ -565,17 +659,20 @@ export function useNostrTimeline(
 
           if (!isMounted) return;
 
+          const visibleValidPosts = validPosts.filter(isPhantomTimelineVisiblePost);
+
           setPhantomPosts((prev) => {
             const existingKeys = new Set(prev.map(getPostUniqueKey));
-            const newItems = validPosts.filter(
+            const newItems = visibleValidPosts.filter(
               (p) => !existingKeys.has(getPostUniqueKey(p))
             );
-            const merged = [...newItems, ...prev]
+            const merged = applyReplyCounts([...newItems, ...prev])
               .filter((p) => {
                 const actorPubkey = p.repostedBy?.pubkey ?? p.pubkey;
                 return (
                   now - getPostSortTime(p) < PHANTOM_TTL_SECONDS &&
-                  allowedAuthorsRef.current.has(actorPubkey)
+                  allowedAuthorsRef.current.has(actorPubkey) &&
+                  isPhantomTimelineVisiblePost(p)
                 );
               })
               .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
@@ -592,6 +689,18 @@ export function useNostrTimeline(
             getDefaultHinotoriDateString(),
             null
           );
+
+          if (isMounted) {
+            setPhantomPosts((prev) => {
+              const updated = applyReplyCounts(prev);
+              if (updated !== prev) {
+                try {
+                  localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
+                } catch {}
+              }
+              return updated;
+            });
+          }
         } else {
           await fetchHinotoriData(
             userRelays,
@@ -639,7 +748,9 @@ export function useNostrTimeline(
           if (isAtTopRef.current) {
             setPhantomPosts((prev) => {
               const filtered = prev.filter(
-                (p) => currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS
+                (p) =>
+                  currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS &&
+                  isPhantomTimelineVisiblePost(p)
               );
               if (filtered.length !== prev.length) {
                 try {
@@ -667,6 +778,8 @@ export function useNostrTimeline(
 
           if (!isMounted || newRawEvents.length === 0) return;
 
+          const replyCountsChanged = registerReplyEvents(newRawEvents);
+
           const resolvedNew = await resolveTimelineEvents(
             activeRelays,
             newRawEvents,
@@ -674,33 +787,36 @@ export function useNostrTimeline(
             (ts) => currentTime - ts < PHANTOM_TTL_SECONDS
           );
 
-          if (!isMounted || resolvedNew.length === 0) return;
+          if (!isMounted) return;
 
           const existingKeys = new Set([
             ...phantomPostsRef.current.map(getPostUniqueKey),
             ...pendingPostsRef.current.map(getPostUniqueKey),
           ]);
 
-          const validNew = resolvedNew.filter(
+          const validNewAll = resolvedNew.filter(
             (p) => !existingKeys.has(getPostUniqueKey(p))
           );
+          const validNewVisible = validNewAll.filter(isPhantomTimelineVisiblePost);
 
-          if (validNew.length > 0) {
+          if (validNewAll.length > 0 || replyCountsChanged) {
             if (isAtTopRef.current) {
-              let newlyAddedToPhantom: ExtendedTimelinePost[] = [];
+              let newlyAddedVisible: ExtendedTimelinePost[] = [];
               setPhantomPosts((prev) => {
                 const prevKeys = new Set(prev.map(getPostUniqueKey));
-                const uniqueNew = validNew.filter(
+                const uniqueNew = validNewVisible.filter(
                   (p) => !prevKeys.has(getPostUniqueKey(p))
                 );
-                newlyAddedToPhantom = uniqueNew;
-                if (uniqueNew.length === 0) return prev;
-                const updated = [...uniqueNew, ...prev]
+                newlyAddedVisible = uniqueNew;
+                const combined = applyReplyCounts([...uniqueNew, ...prev]);
+                if (uniqueNew.length === 0 && combined === prev) return prev;
+                const updated = combined
                   .filter((p) => {
                     const actorPubkey = p.repostedBy?.pubkey ?? p.pubkey;
                     return (
                       currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS &&
-                      allowedAuthorsRef.current.has(actorPubkey)
+                      allowedAuthorsRef.current.has(actorPubkey) &&
+                      isPhantomTimelineVisiblePost(p)
                     );
                   })
                   .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
@@ -709,18 +825,32 @@ export function useNostrTimeline(
                 } catch {}
                 return updated;
               });
-              appendToHinotoriIfCurrent(newlyAddedToPhantom);
+              appendToHinotoriIfCurrent(validNewAll);
+              void newlyAddedVisible;
             } else {
-              setPendingPosts((prev) => {
-                const prevKeys = new Set(prev.map(getPostUniqueKey));
-                const uniqueNew = validNew.filter(
-                  (p) => !prevKeys.has(getPostUniqueKey(p))
-                );
-                if (uniqueNew.length === 0) return prev;
-                return [...uniqueNew, ...prev]
-                  .filter((p) => currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS)
-                  .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
-              });
+              if (replyCountsChanged) {
+                setPhantomPosts((prev) => {
+                  const updated = applyReplyCounts(prev);
+                  if (updated !== prev) {
+                    try {
+                      localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
+                    } catch {}
+                  }
+                  return updated;
+                });
+              }
+              if (validNewAll.length > 0) {
+                setPendingPosts((prev) => {
+                  const prevKeys = new Set(prev.map(getPostUniqueKey));
+                  const uniqueNew = validNewAll.filter(
+                    (p) => !prevKeys.has(getPostUniqueKey(p))
+                  );
+                  if (uniqueNew.length === 0) return prev;
+                  return [...uniqueNew, ...prev]
+                    .filter((p) => currentTime - getPostSortTime(p) < PHANTOM_TTL_SECONDS)
+                    .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
+                });
+              }
             }
           }
         } catch (err) {
@@ -738,14 +868,26 @@ export function useNostrTimeline(
       if (intervalId) clearInterval(intervalId);
       pool.close(activeRelays);
     };
-  }, [pubkey, mode, hinotoriDate, hinotoriFocusTimestamp, appendToHinotoriIfCurrent]);
+  }, [
+    pubkey,
+    mode,
+    hinotoriDate,
+    hinotoriFocusTimestamp,
+    appendToHinotoriIfCurrent,
+    registerReplyEvents,
+    applyReplyCounts,
+  ]);
 
   const posts = mode === 'PHANTOM' ? phantomPosts : hinotoriPosts;
+  const visiblePendingPosts =
+    mode === 'PHANTOM'
+      ? pendingPosts.filter(isPhantomTimelineVisiblePost)
+      : [];
 
   return {
     posts,
     phantomPosts,
-    pendingPosts: mode === 'PHANTOM' ? pendingPosts : [],
+    pendingPosts: visiblePendingPosts,
     loadNewPosts,
     relays,
     userProfile,
