@@ -25,6 +25,8 @@ interface TimelineProps {
   onSelectUser?: (pubkey: string, profile?: UserProfileSummary | null) => void;
   onOpenComposer?: () => void;
   onLoadMoreFromPhantom?: () => void;
+  onLoadMoreHinotori?: () => void;
+  isLoadingMoreHinotori?: boolean;
   onReturnToPhantom?: () => void;
   hinotoriDate?: string;
   hinotoriFocusTimestamp?: number | null;
@@ -77,6 +79,8 @@ export function Timeline({
   onSelectUser,
   onOpenComposer,
   onLoadMoreFromPhantom,
+  onLoadMoreHinotori,
+  isLoadingMoreHinotori = false,
   onReturnToPhantom,
   hinotoriDate,
   hinotoriFocusTimestamp,
@@ -241,7 +245,7 @@ export function Timeline({
           );
         })}
 
-        {/* PHANTOMモード最下部：HINOTORIモードへ引き継ぐ導線 */}
+        {/* PHANTOMモード最下部：30分前付近からHINOTORIモードへ引き継ぐ導線 */}
         {mode === 'PHANTOM' && onLoadMoreFromPhantom && (
           <div className="py-6 px-4 border-t border-gray-200/60 dark:border-white/10 flex flex-col items-center justify-center gap-2">
             <button
@@ -251,6 +255,21 @@ export function Timeline({
             >
               <ChevronDown size={14} strokeWidth={2.2} />
               <span>もっと読み込む</span>
+            </button>
+          </div>
+        )}
+
+        {/* HINOTORIモード最下部：さらに過去（3時間単位）へ遡る導線 */}
+        {mode === 'HINOTORI' && onLoadMoreHinotori && (
+          <div className="py-6 px-4 border-t border-gray-200/60 dark:border-white/10 flex flex-col items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={isLoadingMoreHinotori}
+              onClick={onLoadMoreHinotori}
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 disabled:opacity-50 text-orange-500 border border-orange-500/30 transition active:scale-95 cursor-pointer"
+            >
+              <ChevronDown size={14} strokeWidth={2.2} />
+              <span>{isLoadingMoreHinotori ? '読み込み中...' : 'もっと読み込む'}</span>
             </button>
           </div>
         )}
