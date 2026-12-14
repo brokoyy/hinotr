@@ -38,7 +38,8 @@ const STORAGE_KEY_PROFILE = 'hinotr_user_profile';
 const STORAGE_KEY_FOLLOWS = 'hinotr_user_follows';
 
 const PHANTOM_TTL_SECONDS = 30 * 60; // 30分（1800秒）
-const PHANTOM_POLL_INTERVAL_MS = 3000;
+const HINOTORI_WINDOW_SECONDS = 3 * 3600; // 3時間（10800秒）
+const PHANTOM_POLL_INTERVAL_MS = 1000; // 新着ホバー優先で1秒間隔
 const QUERY_TIMEOUT_MS = 2000;
 const TAB_RETURN_COOLDOWN_MS = 3000;
 const AUTHORS_CHUNK_SIZE = 100;
@@ -344,6 +345,7 @@ export function useNostrTimeline(
 
   const [pendingPosts, setPendingPosts] = useState<ExtendedTimelinePost[]>([]);
   const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
+  const [isLoadingMoreHinotori, setIsLoadingMoreHinotori] = useState<boolean>(false);
 
   const [relays, setRelays] = useState<string[]>(() => getReadRelays());
 
@@ -359,6 +361,9 @@ export function useNostrTimeline(
   const phantomPostsRef = useRef<ExtendedTimelinePost[]>(phantomPosts);
   phantomPostsRef.current = phantomPosts;
 
+  const hinotoriPostsRef = useRef<ExtendedTimelinePost[]>(hinotoriPosts);
+  hinotoriPostsRef.current = hinotoriPosts;
+
   const pendingPostsRef = useRef<ExtendedTimelinePost[]>(pendingPosts);
   pendingPostsRef.current = pendingPosts;
 
@@ -371,9 +376,14 @@ export function useNostrTimeline(
   const hinotoriFocusTimestampRef = useRef<number | null | undefined>(hinotoriFocusTimestamp);
   hinotoriFocusTimestampRef.current = hinotoriFocusTimestamp;
 
+  const relaysRef = useRef<string[]>(relays);
+  relaysRef.current = relays;
+
   const allowedAuthorsRef = useRef<Set<string>>(new Set(pubkey ? [pubkey] : []));
   const replyIdsByParentRef = useRef(new Map<string, Set<string>>());
   const metadataFetchedForPubkeyRef = useRef<string | null>(null);
+  const hinotoriOldestCursorRef = useRef<number | null>(null);
+  const isFetchingMoreHinotoriRef = useRef<boolean>(false);
 
   const registerReplyEvents = useCallback((events: NostrEvent[]) => {
     let changed = false;
@@ -460,6 +470,83 @@ export function useNostrTimeline(
     setPendingPosts([]);
   }, [appendToHinotoriIfCurrent, applyReplyCounts]);
 
+  const loadMoreHinotori = useCallback(async () => {
+    if (!pubkey || isFetchingMoreHinotoriRef.current) return;
+    isFetchingMoreHinotoriRef.current = true;
+    setIsLoadingMoreHinotori(true);
+
+    try {
+      const currentPosts = hinotoriPostsRef.current;
+      const oldestPostTime =
+        currentPosts.length > 0
+          ? getPostSortTime(currentPosts[currentPosts.length - 1])
+          : null;
+
+      const fallbackBase =
+        typeof hinotoriFocusTimestampRef.current === 'number'
+          ? hinotoriFocusTimestampRef.current
+          : getHinotoriTargetTimestamp(
+              hinotoriDateRef.current ?? getDefaultHinotoriDateString()
+            );
+
+      const untilTime =
+        hinotoriOldestCursorRef.current !== null
+          ? hinotoriOldestCursorRef.current
+          : oldestPostTime !== null
+          ? oldestPostTime
+          : fallbackBase - HINOTORI_WINDOW_SECONDS;
+
+      const sinceTime = untilTime - HINOTORI_WINDOW_SECONDS;
+      const targetAuthors = Array.from(allowedAuthorsRef.current);
+      const targetRelays = relaysRef.current;
+
+      const rawEvents = await queryPostsByAuthorsChunked(
+        targetRelays,
+        targetAuthors,
+        {
+          kinds: [1, 6],
+          since: sinceTime,
+          until: untilTime,
+          limit: 100,
+        }
+      );
+
+      registerReplyEvents(rawEvents);
+
+      const formatted = await resolveTimelineEvents(
+        targetRelays,
+        rawEvents,
+        allowedAuthorsRef.current,
+        (ts) => ts >= sinceTime && ts <= untilTime
+      );
+
+      hinotoriOldestCursorRef.current = sinceTime;
+
+      setHinotoriPosts((prev) => {
+        const map = new Map<string, ExtendedTimelinePost>();
+        for (const existing of prev) {
+          map.set(getPostUniqueKey(existing), existing);
+        }
+        for (const item of formatted) {
+          const k = getPostUniqueKey(item);
+          if (!map.has(k)) {
+            map.set(k, item);
+          }
+        }
+        const merged = applyReplyCounts(Array.from(map.values())).sort(
+          (a, b) => getPostSortTime(b) - getPostSortTime(a)
+        );
+        safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
+        return merged;
+      });
+    } catch (err) {
+      console.error('HINOTORI追加読み込みエラー:', err);
+    } finally {
+      isFetchingMoreHinotoriRef.current = false;
+      setIsLoadingMoreHinotori(false);
+    }
+  }, [pubkey, registerReplyEvents, applyReplyCounts]);
+
   useEffect(() => {
     if (!pubkey) {
       setUserProfile(null);
@@ -468,11 +555,11 @@ export function useNostrTimeline(
       allowedAuthorsRef.current = new Set();
       replyIdsByParentRef.current = new Map();
       metadataFetchedForPubkeyRef.current = null;
+      hinotoriOldestCursorRef.current = null;
       return;
     }
 
     let isMounted = true;
-    setHasLoadedOnce(false);
 
     let activeRelays: string[] = getReadRelays();
     setRelays(activeRelays);
@@ -502,12 +589,12 @@ export function useNostrTimeline(
       targetDateStr?: string,
       focusTs?: number | null
     ) => {
+      const effectiveDateStr = targetDateStr ?? getDefaultHinotoriDateString();
       const baseTargetTimestamp =
         typeof focusTs === 'number'
           ? focusTs
-          : getHinotoriTargetTimestamp(targetDateStr ?? getDefaultHinotoriDateString());
-      const sixHoursSeconds = 6 * 3600;
-      const sinceTime = baseTargetTimestamp - sixHoursSeconds;
+          : getHinotoriTargetTimestamp(effectiveDateStr);
+      const sinceTime = baseTargetTimestamp - HINOTORI_WINDOW_SECONDS;
       const untilTime =
         typeof focusTs === 'number'
           ? Math.max(baseTargetTimestamp + 30 * 60, nowSec)
@@ -537,14 +624,18 @@ export function useNostrTimeline(
 
       if (!isMounted) return;
 
+      hinotoriOldestCursorRef.current =
+        hinotoriOldestCursorRef.current !== null
+          ? Math.min(hinotoriOldestCursorRef.current, sinceTime)
+          : sinceTime;
+
       setHinotoriPosts((prev) => {
         const map = new Map<string, ExtendedTimelinePost>();
         for (const item of formatted) {
           map.set(getPostUniqueKey(item), item);
         }
         const isDefaultToday =
-          !(targetDateStr ?? getDefaultHinotoriDateString()) ||
-          (targetDateStr ?? getDefaultHinotoriDateString()) === getDefaultHinotoriDateString();
+          !effectiveDateStr || effectiveDateStr === getDefaultHinotoriDateString();
         if (isDefaultToday && !focusTs) {
           for (const existing of prev) {
             const k = getPostUniqueKey(existing);
@@ -691,7 +782,12 @@ export function useNostrTimeline(
             safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, merged);
             return merged;
           });
+
+          appendToHinotoriIfCurrent(validPosts);
         } else {
+          if (hinotoriPostsRef.current.length > 0 && isMounted) {
+            setHasLoadedOnce(true);
+          }
           await fetchHinotoriData(
             userRelays,
             targetAuthors,
@@ -723,6 +819,7 @@ export function useNostrTimeline(
       }
     };
 
+    hinotoriOldestCursorRef.current = null;
     fetchTimelineOnce(false, false);
     window.addEventListener('hinotr:relays-updated', handleRelaysUpdated);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -870,6 +967,8 @@ export function useNostrTimeline(
     phantomPosts,
     pendingPosts: visiblePendingPosts,
     loadNewPosts,
+    loadMoreHinotori,
+    isLoadingMoreHinotori,
     relays,
     userProfile,
     hasLoadedOnce,
