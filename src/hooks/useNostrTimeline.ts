@@ -38,7 +38,8 @@ const STORAGE_KEY_PROFILE = 'hinotr_user_profile';
 const STORAGE_KEY_FOLLOWS = 'hinotr_user_follows';
 
 const PHANTOM_TTL_SECONDS = 30 * 60; // 30分（1800秒）
-const QUERY_TIMEOUT_MS = 2500;
+const PHANTOM_POLL_INTERVAL_MS = 3000;
+const QUERY_TIMEOUT_MS = 2000;
 const TAB_RETURN_COOLDOWN_MS = 3000;
 const AUTHORS_CHUNK_SIZE = 100;
 const MIN_HINOTORI_DATE = '2020-01-01';
@@ -120,6 +121,12 @@ function getHinotoriTargetTimestamp(hinotoriDate?: string): number {
     return Math.floor(target.getTime() / 1000);
   }
   return Math.floor(now.getTime() / 1000);
+}
+
+function safeWriteStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
 }
 
 async function queryWithTimeout<T>(
@@ -264,7 +271,7 @@ async function resolveTimelineEvents(
 
   if (missingTargetIds.size > 0) {
     const fetchedTargets = await queryWithTimeout<NostrEvent>(relayList, {
-      ids: Array.from(missingTargetIds),
+      ids: Array.from(missingTargetIds).slice(0, 100),
       kinds: [1],
     });
     const targetMap = new Map<string, NostrEvent>();
@@ -366,6 +373,7 @@ export function useNostrTimeline(
 
   const allowedAuthorsRef = useRef<Set<string>>(new Set(pubkey ? [pubkey] : []));
   const replyIdsByParentRef = useRef(new Map<string, Set<string>>());
+  const metadataFetchedForPubkeyRef = useRef<string | null>(null);
 
   const registerReplyEvents = useCallback((events: NostrEvent[]) => {
     let changed = false;
@@ -411,13 +419,11 @@ export function useNostrTimeline(
       setHinotoriPosts((prev) => {
         const prevKeys = new Set(prev.map(getPostUniqueKey));
         const uniqueNew = items.filter((p) => !prevKeys.has(getPostUniqueKey(p)));
+        if (uniqueNew.length === 0) return prev;
         const merged = applyReplyCounts([...uniqueNew, ...prev]).sort(
           (a, b) => getPostSortTime(b) - getPostSortTime(a)
         );
-        if (uniqueNew.length === 0 && merged === prev) return prev;
-        try {
-          localStorage.setItem(STORAGE_KEY_POSTS_HINOTORI, JSON.stringify(merged));
-        } catch {}
+        safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
         return merged;
       });
     },
@@ -446,9 +452,7 @@ export function useNostrTimeline(
             isPhantomTimelineVisiblePost(p)
         )
         .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
-      try {
-        localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
-      } catch {}
+      safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, updated);
       return updated;
     });
 
@@ -463,6 +467,7 @@ export function useNostrTimeline(
       setHasLoadedOnce(false);
       allowedAuthorsRef.current = new Set();
       replyIdsByParentRef.current = new Map();
+      metadataFetchedForPubkeyRef.current = null;
       return;
     }
 
@@ -551,14 +556,12 @@ export function useNostrTimeline(
         const merged = applyReplyCounts(Array.from(map.values())).sort(
           (a, b) => getPostSortTime(b) - getPostSortTime(a)
         );
-        try {
-          localStorage.setItem(STORAGE_KEY_POSTS_HINOTORI, JSON.stringify(merged));
-        } catch {}
+        safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
         return merged;
       });
     };
 
-    const fetchTimelineOnce = async (isTabReturn: boolean = false) => {
+    const fetchTimelineOnce = async (isTabReturn: boolean = false, forceMetadata: boolean = false) => {
       if (!isMounted) return;
       if (isTabReturn && Date.now() - lastTabFetchMs < TAB_RETURN_COOLDOWN_MS) {
         return;
@@ -570,69 +573,75 @@ export function useNostrTimeline(
         const initialAuthors = Array.from(new Set([pubkey, ...cachedFollows]));
         allowedAuthorsRef.current = new Set(initialAuthors);
 
-        const hasLocalCustomRelays = !!localStorage.getItem(STORAGE_KEY_RELAY_CONFIGS);
+        let userRelays = activeRelays;
+        let targetAuthors = initialAuthors;
 
-        const [relayListEvents, profileEvents, contactEvents] = await Promise.all([
-          queryWithTimeout<NostrEvent>(
-            Array.from(new Set([...activeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl))),
-            {
-              kinds: [10002],
+        const shouldFetchMetadata =
+          forceMetadata || metadataFetchedForPubkeyRef.current !== pubkey;
+
+        if (shouldFetchMetadata) {
+          const hasLocalCustomRelays = !!localStorage.getItem(STORAGE_KEY_RELAY_CONFIGS);
+
+          const [relayListEvents, profileEvents, contactEvents] = await Promise.all([
+            queryWithTimeout<NostrEvent>(
+              Array.from(new Set([...activeRelays, ...DEFAULT_RELAYS].map(normalizeRelayUrl))),
+              {
+                kinds: [10002],
+                authors: [pubkey],
+                limit: 1,
+              }
+            ),
+            queryWithTimeout<NostrEvent>(activeRelays, {
+              kinds: [0],
               authors: [pubkey],
               limit: 1,
-            }
-          ),
-          queryWithTimeout<NostrEvent>(activeRelays, {
-            kinds: [0],
-            authors: [pubkey],
-            limit: 1,
-          }),
-          queryWithTimeout<NostrEvent>(activeRelays, {
-            kinds: [3],
-            authors: [pubkey],
-            limit: 1,
-          }),
-        ]);
+            }),
+            queryWithTimeout<NostrEvent>(activeRelays, {
+              kinds: [3],
+              authors: [pubkey],
+              limit: 1,
+            }),
+          ]);
 
-        if (!isMounted) return;
+          if (!isMounted) return;
 
-        let userRelays = activeRelays;
-        if (!hasLocalCustomRelays && relayListEvents.length > 0) {
-          const parsedConfigs = parseNip65RelayConfigs(relayListEvents[0]);
-          if (parsedConfigs.length > 0) {
-            const savedConfigs = saveStoredRelayConfigs(parsedConfigs);
-            const readUrls = savedConfigs.filter((r) => r.read).map((r) => r.url);
-            if (readUrls.length > 0) {
-              userRelays = readUrls;
-              activeRelays = readUrls;
-              setRelays(readUrls);
+          metadataFetchedForPubkeyRef.current = pubkey;
+
+          if (!hasLocalCustomRelays && relayListEvents.length > 0) {
+            const parsedConfigs = parseNip65RelayConfigs(relayListEvents[0]);
+            if (parsedConfigs.length > 0) {
+              const savedConfigs = saveStoredRelayConfigs(parsedConfigs);
+              const readUrls = savedConfigs.filter((r) => r.read).map((r) => r.url);
+              if (readUrls.length > 0) {
+                userRelays = readUrls;
+                activeRelays = readUrls;
+                setRelays(readUrls);
+              }
             }
           }
-        }
 
-        if (profileEvents.length > 0) {
-          try {
-            const parsedProfile = JSON.parse(profileEvents[0].content);
-            setUserProfile(parsedProfile);
-            localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(parsedProfile));
-          } catch {}
-        }
-
-        const follows: string[] = [];
-        if (contactEvents.length > 0) {
-          for (const tag of contactEvents[0].tags) {
-            if (tag[0] === 'p' && tag[1]) {
-              follows.push(tag[1]);
-            }
+          if (profileEvents.length > 0) {
+            try {
+              const parsedProfile = JSON.parse(profileEvents[0].content);
+              setUserProfile(parsedProfile);
+              safeWriteStorage(STORAGE_KEY_PROFILE, parsedProfile);
+            } catch {}
           }
-          try {
-            localStorage.setItem(`${STORAGE_KEY_FOLLOWS}_${pubkey}`, JSON.stringify(follows));
-          } catch {}
-        }
 
-        const targetAuthors =
-          follows.length > 0
-            ? Array.from(new Set([pubkey, ...follows]))
-            : initialAuthors;
+          const follows: string[] = [];
+          if (contactEvents.length > 0) {
+            for (const tag of contactEvents[0].tags) {
+              if (tag[0] === 'p' && tag[1]) {
+                follows.push(tag[1]);
+              }
+            }
+            safeWriteStorage(`${STORAGE_KEY_FOLLOWS}_${pubkey}`, follows);
+          }
+
+          if (follows.length > 0) {
+            targetAuthors = Array.from(new Set([pubkey, ...follows]));
+          }
+        }
 
         allowedAuthorsRef.current = new Set(targetAuthors);
 
@@ -679,31 +688,9 @@ export function useNostrTimeline(
                 );
               })
               .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
-            try {
-              localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(merged));
-            } catch {}
+            safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, merged);
             return merged;
           });
-
-          await fetchHinotoriData(
-            userRelays,
-            targetAuthors,
-            now,
-            getDefaultHinotoriDateString(),
-            null
-          );
-
-          if (isMounted) {
-            setPhantomPosts((prev) => {
-              const updated = applyReplyCounts(prev);
-              if (updated !== prev) {
-                try {
-                  localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
-                } catch {}
-              }
-              return updated;
-            });
-          }
         } else {
           await fetchHinotoriData(
             userRelays,
@@ -727,16 +714,16 @@ export function useNostrTimeline(
       activeRelays = nextRead;
       setRelays(nextRead);
       lastTabFetchMs = 0;
-      fetchTimelineOnce(false);
+      fetchTimelineOnce(false, true);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        fetchTimelineOnce(true);
+        fetchTimelineOnce(true, false);
       }
     };
 
-    fetchTimelineOnce(false);
+    fetchTimelineOnce(false, false);
     window.addEventListener('hinotr:relays-updated', handleRelaysUpdated);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
@@ -756,9 +743,7 @@ export function useNostrTimeline(
                   isPhantomTimelineVisiblePost(p)
               );
               if (filtered.length !== prev.length) {
-                try {
-                  localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(filtered));
-                } catch {}
+                safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, filtered);
                 return filtered;
               }
               return prev;
@@ -821,9 +806,7 @@ export function useNostrTimeline(
                     );
                   })
                   .sort((a, b) => getPostSortTime(b) - getPostSortTime(a));
-                try {
-                  localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
-                } catch {}
+                safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, updated);
                 return updated;
               });
               appendToHinotoriIfCurrent(validNewAll);
@@ -832,9 +815,7 @@ export function useNostrTimeline(
                 setPhantomPosts((prev) => {
                   const updated = applyReplyCounts(prev);
                   if (updated !== prev) {
-                    try {
-                      localStorage.setItem(STORAGE_KEY_POSTS_PHANTOM, JSON.stringify(updated));
-                    } catch {}
+                    safeWriteStorage(STORAGE_KEY_POSTS_PHANTOM, updated);
                   }
                   return updated;
                 });
@@ -858,7 +839,7 @@ export function useNostrTimeline(
         } finally {
           isPolling = false;
         }
-      }, 1000);
+      }, PHANTOM_POLL_INTERVAL_MS);
     }
 
     return () => {
