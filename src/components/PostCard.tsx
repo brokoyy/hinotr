@@ -41,6 +41,7 @@ export interface PostCardPost extends TimelinePost {
     created_at: number;
   };
   reactions?: NostrEvent[];
+  replyCount?: number;
 }
 
 interface Profile {
@@ -208,8 +209,16 @@ function PostCardInner({
   }, [post.id]);
 
   const cachedCounts = countsCache.get(post.id);
-  const [replyCount, setReplyCount] = useState<number>(cachedCounts?.replyCount ?? 0);
+  const [replyCount, setReplyCount] = useState<number>(
+    Math.max(cachedCounts?.replyCount ?? 0, post.replyCount ?? 0)
+  );
   const [repostCount, setRepostCount] = useState<number>(cachedCounts?.repostCount ?? 0);
+
+  useEffect(() => {
+    if (typeof post.replyCount === 'number' && post.replyCount > 0) {
+      setReplyCount((prev) => Math.max(prev, post.replyCount!));
+    }
+  }, [post.replyCount]);
 
   const fetchedReactions: NostrEvent[] = (post as any).reactions || [];
   const [fetchedExtraReactions, setFetchedExtraReactions] = useState<NostrEvent[]>(
@@ -337,14 +346,15 @@ function PostCardInner({
           if (r?.id) mergedMap.set(r.id, r);
         }
         const allRx = Array.from(mergedMap.values());
+        const resolvedReplyCount = Math.max(replies.length, post.replyCount ?? 0);
 
         countsCache.set(post.id, {
-          replyCount: replies.length,
+          replyCount: resolvedReplyCount,
           repostCount: reposts.length,
           reactions: allRx,
         });
 
-        setReplyCount(replies.length);
+        setReplyCount(resolvedReplyCount);
         setRepostCount(reposts.length);
         setFetchedExtraReactions(allRx);
 
