@@ -501,9 +501,9 @@ export function useNostrTimeline(
         typeof focusTs === 'number'
           ? focusTs
           : getHinotoriTargetTimestamp(targetDateStr ?? getDefaultHinotoriDateString());
-      const sixHoursSeconds = 6 * 3600;
-      const sinceTime = baseTargetTimestamp - sixHoursSeconds;
-      const untilTime =
+      const sixHoursSeconds: number = 6 * 3600;
+      const sinceTime: number = baseTargetTimestamp - sixHoursSeconds;
+      const untilTime: number =
         typeof focusTs === 'number'
           ? Math.max(baseTargetTimestamp + 30 * 60, nowSec)
           : baseTargetTimestamp;
@@ -804,13 +804,11 @@ export function useNostrTimeline(
 
           if (validNewAll.length > 0 || replyCountsChanged) {
             if (isAtTopRef.current) {
-              let newlyAddedVisible: ExtendedTimelinePost[] = [];
               setPhantomPosts((prev) => {
                 const prevKeys = new Set(prev.map(getPostUniqueKey));
                 const uniqueNew = validNewVisible.filter(
                   (p) => !prevKeys.has(getPostUniqueKey(p))
                 );
-                newlyAddedVisible = uniqueNew;
                 const combined = applyReplyCounts([...uniqueNew, ...prev]);
                 if (uniqueNew.length === 0 && combined === prev) return prev;
                 const updated = combined
@@ -829,7 +827,6 @@ export function useNostrTimeline(
                 return updated;
               });
               appendToHinotoriIfCurrent(validNewAll);
-              void newlyAddedVisible;
             } else {
               if (replyCountsChanged) {
                 setPhantomPosts((prev) => {
