@@ -256,7 +256,16 @@ export default function App() {
     }
   }, []);
 
-  const { posts, phantomPosts, pendingPosts, loadNewPosts, relays, userProfile } = useNostrTimeline(
+  const {
+    posts,
+    phantomPosts,
+    pendingPosts,
+    loadNewPosts,
+    loadMoreHinotori,
+    isLoadingMoreHinotori,
+    relays,
+    userProfile,
+  } = useNostrTimeline(
     pubkey,
     mode,
     isAtTop,
@@ -460,6 +469,8 @@ export default function App() {
                 setIsPostFormOpen(true);
               }}
               onLoadMoreFromPhantom={handleLoadMoreFromPhantom}
+              onLoadMoreHinotori={loadMoreHinotori}
+              isLoadingMoreHinotori={isLoadingMoreHinotori}
               onReturnToPhantom={() => {
                 setHinotoriFocusTimestamp(null);
                 setMode('PHANTOM');
