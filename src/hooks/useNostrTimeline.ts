@@ -33,7 +33,6 @@ export type ExtendedTimelinePost = TimelinePost & {
 };
 
 const STORAGE_KEY_POSTS_PHANTOM = 'hinotr_posts_phantom';
-const STORAGE_KEY_POSTS_HINOTORI = 'hinotr_posts_hinotori';
 const STORAGE_KEY_PROFILE = 'hinotr_user_profile';
 const STORAGE_KEY_FOLLOWS = 'hinotr_user_follows';
 
@@ -334,14 +333,8 @@ export function useNostrTimeline(
     }
   });
 
-  const [hinotoriPosts, setHinotoriPosts] = useState<ExtendedTimelinePost[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_POSTS_HINOTORI);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // 過去キャッシュの蓄積で2日分などが残らないよう、初期状態は空で開始
+  const [hinotoriPosts, setHinotoriPosts] = useState<ExtendedTimelinePost[]>([]);
 
   const [pendingPosts, setPendingPosts] = useState<ExtendedTimelinePost[]>([]);
   const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
@@ -429,21 +422,15 @@ export function useNostrTimeline(
   }, []);
 
   const mergeIntoHinotori = useCallback(
-    (items: ExtendedTimelinePost[], persistToStorage: boolean = false) => {
+    (items: ExtendedTimelinePost[]) => {
       if (items.length === 0) return;
       setHinotoriPosts((prev) => {
         const prevKeys = new Set(prev.map(getPostUniqueKey));
         const uniqueNew = items.filter((p) => !prevKeys.has(getPostUniqueKey(p)));
         if (uniqueNew.length === 0) return prev;
-        const merged = applyReplyCounts([...uniqueNew, ...prev]).sort(
+        return applyReplyCounts([...uniqueNew, ...prev]).sort(
           (a, b) => getPostSortTime(b) - getPostSortTime(a)
         );
-        if (persistToStorage) {
-          setTimeout(() => {
-            safeWriteStorage(STORAGE_KEY_POSTS_HINOTORI, merged);
-          }, 0);
-        }
-        return merged;
       });
     },
     [applyReplyCounts]
@@ -455,7 +442,7 @@ export function useNostrTimeline(
       const activeDate = hinotoriDateRef.current;
       const isDefaultToday = !activeDate || activeDate === getDefaultHinotoriDateString();
       if (!isDefaultToday || hinotoriFocusTimestampRef.current) return;
-      mergeIntoHinotori(items, false);
+      mergeIntoHinotori(items);
     },
     [mergeIntoHinotori]
   );
@@ -492,7 +479,7 @@ export function useNostrTimeline(
     setPendingPosts([]);
   }, [appendToHinotoriIfCurrent, applyReplyCounts]);
 
-  // 3時間前以前の「もっと読み込む」用（オンデマンド追加取得）
+  // 3時間前以前の「もっと読み込む」用（オンデマンド追加取得：1〜2秒程度許容）
   const loadMoreHinotori = useCallback(async () => {
     if (!pubkey || isFetchingMoreHinotoriRef.current) return;
     isFetchingMoreHinotoriRef.current = true;
@@ -530,7 +517,7 @@ export function useNostrTimeline(
           kinds: [1, 6],
           since: sinceTime,
           until: untilTime,
-          limit: 100,
+          limit: 80,
         }
       );
 
@@ -544,7 +531,7 @@ export function useNostrTimeline(
       );
 
       hinotoriOldestCursorRef.current = sinceTime;
-      mergeIntoHinotori(formatted, true);
+      mergeIntoHinotori(formatted);
     } catch (err) {
       console.error('HINOTORI追加読み込みエラー:', err);
     } finally {
@@ -553,13 +540,22 @@ export function useNostrTimeline(
     }
   }, [pubkey, registerReplyEvents, mergeIntoHinotori]);
 
-  // PHANTOM -> HINOTORI 切替時：現在〜30分前（PHANTOM取得済み）をラグ0秒でコピーし、裏側で30分前〜3時間前を取得
+  // PHANTOM -> HINOTORI 切替時：現在〜30分前をラグ0秒でコピーし、裏側で30分前〜3時間前を取得
   useEffect(() => {
     if (!pubkey || mode !== 'HINOTORI') return;
 
     const currentPhantom = phantomPostsRef.current;
     if (currentPhantom.length > 0) {
-      mergeIntoHinotori(currentPhantom, false);
+      setHinotoriPosts((prev) => {
+        const prevKeys = new Set(prev.map(getPostUniqueKey));
+        const uniquePhantom = currentPhantom.filter(
+          (p) => !prevKeys.has(getPostUniqueKey(p))
+        );
+        if (uniquePhantom.length === 0) return prev;
+        return applyReplyCounts([...uniquePhantom, ...prev]).sort(
+          (a, b) => getPostSortTime(b) - getPostSortTime(a)
+        );
+      });
       setHasLoadedOnce(true);
     }
 
@@ -570,7 +566,6 @@ export function useNostrTimeline(
         ? hinotoriFocusTimestamp
         : getHinotoriTargetTimestamp(effectiveDateStr);
 
-    // 30分前〜3時間前のウィンドウを裏側で取得
     const thirtyMinutesAgo =
       typeof hinotoriFocusTimestamp === 'number'
         ? hinotoriFocusTimestamp
@@ -581,45 +576,49 @@ export function useNostrTimeline(
     hinotoriOldestCursorRef.current = sinceTime;
 
     let cancelled = false;
-    (async () => {
-      const targetAuthors = Array.from(allowedAuthorsRef.current);
-      const targetRelays = relaysRef.current;
-      const rawEvents = await queryPostsByAuthorsChunked(
-        targetRelays,
-        targetAuthors,
-        {
-          kinds: [1, 6],
-          since: sinceTime,
-          until: untilTime,
-          limit: 100,
-        }
-      );
+    const bgTimer = setTimeout(() => {
+      (async () => {
+        const targetAuthors = Array.from(allowedAuthorsRef.current);
+        const targetRelays = relaysRef.current;
+        const rawEvents = await queryPostsByAuthorsChunked(
+          targetRelays,
+          targetAuthors,
+          {
+            kinds: [1, 6],
+            since: sinceTime,
+            until: untilTime,
+            limit: 80,
+          }
+        );
 
-      if (cancelled || !isMountedRef.current) return;
+        if (cancelled || !isMountedRef.current) return;
 
-      registerReplyEvents(rawEvents);
+        registerReplyEvents(rawEvents);
 
-      const formatted = await resolveTimelineEvents(
-        targetRelays,
-        rawEvents,
-        allowedAuthorsRef.current,
-        (ts) => ts >= sinceTime && ts <= untilTime
-      );
+        const formatted = await resolveTimelineEvents(
+          targetRelays,
+          rawEvents,
+          allowedAuthorsRef.current,
+          (ts) => ts >= sinceTime && ts <= untilTime
+        );
 
-      if (cancelled || !isMountedRef.current) return;
+        if (cancelled || !isMountedRef.current) return;
 
-      mergeIntoHinotori(formatted, false);
-      setHasLoadedOnce(true);
-    })();
+        mergeIntoHinotori(formatted);
+        setHasLoadedOnce(true);
+      })();
+    }, 0);
 
     return () => {
       cancelled = true;
+      clearTimeout(bgTimer);
     };
   }, [
     pubkey,
     mode,
     hinotoriDate,
     hinotoriFocusTimestamp,
+    applyReplyCounts,
     mergeIntoHinotori,
     registerReplyEvents,
   ]);
