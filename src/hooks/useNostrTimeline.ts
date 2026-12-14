@@ -472,7 +472,7 @@ export function useNostrTimeline(
     let activeRelays: string[] = getReadRelays();
     setRelays(activeRelays);
 
-    let lastFetchAt = 0;
+    let tabReturnTimestampMs = 0;
     let intervalId: ReturnType<typeof setInterval> | undefined;
     let isPolling = false;
 
@@ -497,13 +497,13 @@ export function useNostrTimeline(
       targetDateStr?: string,
       focusTs?: number | null
     ) => {
-      const baseTargetTimestamp: number =
+      const baseTargetTimestamp =
         typeof focusTs === 'number'
           ? focusTs
           : getHinotoriTargetTimestamp(targetDateStr ?? getDefaultHinotoriDateString());
-      const sixHoursSeconds: number = 6 * 3600;
-      const sinceTime: number = baseTargetTimestamp - sixHoursSeconds;
-      const untilTime: number =
+      const sixHoursSeconds = 6 * 3600;
+      const sinceTime = baseTargetTimestamp - sixHoursSeconds;
+      const untilTime =
         typeof focusTs === 'number'
           ? Math.max(baseTargetTimestamp + 30 * 60, nowSec)
           : baseTargetTimestamp;
@@ -560,10 +560,10 @@ export function useNostrTimeline(
 
     const fetchTimelineOnce = async (isTabReturn: boolean = false) => {
       if (!isMounted) return;
-      if (isTabReturn && Date.now() - lastFetchAt < TAB_RETURN_COOLDOWN_MS) {
+      if (isTabReturn && Date.now() - tabReturnTimestampMs < TAB_RETURN_COOLDOWN_MS) {
         return;
       }
-      lastFetchAt = Date.now();
+      tabReturnTimestampMs = Date.now();
 
       try {
         const cachedFollows = loadCachedFollows();
@@ -726,7 +726,7 @@ export function useNostrTimeline(
       const nextRead = getReadRelays();
       activeRelays = nextRead;
       setRelays(nextRead);
-      lastFetchAt = 0;
+      tabReturnTimestampMs = 0;
       fetchTimelineOnce(false);
     };
 
