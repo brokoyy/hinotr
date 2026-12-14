@@ -365,7 +365,6 @@ export function useNostrTimeline(
   hinotoriFocusTimestampRef.current = hinotoriFocusTimestamp;
 
   const allowedAuthorsRef = useRef<Set<string>>(new Set(pubkey ? [pubkey] : []));
-  const lastFetchAtRef = useRef<number>(0);
   const replyIdsByParentRef = useRef>>(new Map());
 
   const registerReplyEvents = useCallback((events: NostrEvent[]) => {
@@ -473,6 +472,7 @@ export function useNostrTimeline(
     let activeRelays: string[] = getReadRelays();
     setRelays(activeRelays);
 
+    let lastFetchAt = 0;
     let intervalId: ReturnType<typeof setInterval> | undefined;
     let isPolling = false;
 
@@ -560,10 +560,10 @@ export function useNostrTimeline(
 
     const fetchTimelineOnce = async (isTabReturn: boolean = false) => {
       if (!isMounted) return;
-      if (isTabReturn && Date.now() - lastFetchAtRef.current < TAB_RETURN_COOLDOWN_MS) {
+      if (isTabReturn && Date.now() - lastFetchAt < TAB_RETURN_COOLDOWN_MS) {
         return;
       }
-      lastFetchAtRef.current = Date.now();
+      lastFetchAt = Date.now();
 
       try {
         const cachedFollows = loadCachedFollows();
@@ -726,7 +726,7 @@ export function useNostrTimeline(
       const nextRead = getReadRelays();
       activeRelays = nextRead;
       setRelays(nextRead);
-      lastFetchAtRef.current = 0;
+      lastFetchAt = 0;
       fetchTimelineOnce(false);
     };
 
