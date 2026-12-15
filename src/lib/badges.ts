@@ -1,4 +1,3 @@
-import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent, Filter } from 'nostr-tools';
 import {
   pool,
@@ -74,35 +73,9 @@ export function getBadgeWriteRelays(): string[] {
 }
 
 export function getYakitofuUrl(
-  badge?: (Partial<BadgeDefinition> & { relayHint?: string }) | null
+  _badge?: (Partial<BadgeDefinition> & { relayHint?: string }) | null
 ): string {
-  const parsed = parseBadgeCoordinate(badge?.coordinate);
-  const pubkey = badge?.issuerPubkey || parsed?.pubkey || '';
-  const identifier = badge?.dTag || parsed?.dTag || '';
-
-  if (!pubkey || !identifier) {
-    return YAKITOFU_BASE_URL;
-  }
-
-  const relays = Array.from(
-    new Set(
-      [badge?.relayHint, ...BADGE_DISCOVERY_RELAYS.slice(0, 3)]
-        .map((r) => (r ? normalizeRelayUrl(r) : ''))
-        .filter(Boolean)
-    )
-  );
-
-  try {
-    const naddr = nip19.naddrEncode({
-      kind: 30009,
-      pubkey,
-      identifier,
-      ...(relays.length > 0 ? { relays } : {}),
-    });
-    return `${YAKITOFU_BASE_URL}${naddr}`;
-  } catch {
-    return YAKITOFU_BASE_URL;
-  }
+  return YAKITOFU_BASE_URL;
 }
 
 function isValidUrl(raw?: string): boolean {
