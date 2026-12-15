@@ -29,6 +29,7 @@ const STORAGE_KEY_AUTH = 'hinotr_auth';
 const STORAGE_KEY_THEME = 'hinotr_theme';
 const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
 const INITIAL_INTRO_POST_TEXT = 'Hello Nostr！ #Introduction #hinotr';
+const PHANTOM_TTL_SECONDS = 30 * 60;
 
 function loadInitialAuth(): StoredAuth | null {
   try {
@@ -274,20 +275,30 @@ export default function App() {
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
+  const handleModeChange = useCallback((nextMode: AppMode) => {
+    setHinotoriFocusTimestamp(null);
+    setMode(nextMode);
+  }, []);
+
   const handleChangeHinotoriDate = useCallback((nextDate: string) => {
     setHinotoriFocusTimestamp(null);
     setHinotoriDate(nextDate);
   }, []);
 
+  // 「もっと読み込む」押下時のみ：PHANTOMで消える直前の投稿を起点にHINOTORIへ遷移
   const handleLoadMoreFromPhantom = useCallback(() => {
     const nowSec = Math.floor(Date.now() / 1000);
-    const oldestPhantomPost =
-      phantomPosts.length > 0 ? phantomPosts[phantomPosts.length - 1] : null;
-    const focusTs = oldestPhantomPost
-      ? oldestPhantomPost.repostedBy?.created_at ??
-        oldestPhantomPost.sortTimestamp ??
-        oldestPhantomPost.created_at
-      : nowSec - 30 * 60;
+    const validPosts = phantomPosts.filter((p) => {
+      const ts = p.repostedBy?.created_at ?? p.sortTimestamp ?? p.created_at;
+      return nowSec - ts < PHANTOM_TTL_SECONDS;
+    });
+    const targetList = validPosts.length > 0 ? validPosts : phantomPosts;
+    const expiringPost = targetList.length > 0 ? targetList[targetList.length - 1] : null;
+    const focusTs = expiringPost
+      ? expiringPost.repostedBy?.created_at ??
+        expiringPost.sortTimestamp ??
+        expiringPost.created_at
+      : nowSec - PHANTOM_TTL_SECONDS;
 
     setHinotoriDate(getDefaultHinotoriDateString());
     setHinotoriFocusTimestamp(focusTs);
@@ -399,24 +410,24 @@ export default function App() {
 
   const themeClasses = {
     PHANTOM: {
-      light: 'bg-gradient-to-b from-white via-white/90 to-blue-400 text-slate-900',
-      dark: 'bg-gradient-to-b from-black via-slate-950 to-blue-950 text-white',
+      light: 'bg-sky-50 text-slate-900',
+      dark: 'bg-slate-950 text-slate-100',
     },
     HINOTORI: {
-      light: 'bg-gradient-to-b from-white to-orange-300 text-slate-900',
-      dark: 'bg-gradient-to-b from-black via-orange-950 to-orange-900 text-white',
+      light: 'bg-orange-50 text-slate-900',
+      dark: 'bg-stone-950 text-orange-50',
     },
   }[mode][theme];
 
   return (
-    <div className={`min-h-screen overflow-x-clip transition-colors duration-500 ${themeClasses}`}>
+    <div className={`min-h-screen overflow-x-clip ${themeClasses}`}>
       <div
         ref={scrollContainerRef}
-        className="max-w-xl mx-auto min-h-screen border-x border-white/10 flex flex-col relative overflow-x-clip"
+        className="max-w-xl mx-auto min-h-screen border-x border-slate-200/70 dark:border-white/10 flex flex-col relative overflow-x-clip"
       >
         <Header
           mode={mode}
-          setMode={setMode}
+          setMode={handleModeChange}
           theme={theme}
           setTheme={setTheme}
           pubkey={pubkey}
@@ -448,14 +459,14 @@ export default function App() {
           )}
 
           {pubkey && posts.length === 0 && (
-            <div className="p-8 text-center text-xs opacity-60 flex flex-col items-center gap-3">
+            <div className="p-8 text-center text-xs opacity-70 flex flex-col items-center gap-3">
               <div>タイムラインを読み込み中...</div>
               {mode === 'HINOTORI' && loadMoreHinotori && (
                 <button
                   type="button"
                   disabled={isLoadingMoreHinotori}
                   onClick={loadMoreHinotori}
-                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 disabled:opacity-50 text-orange-500 border border-orange-500/30 transition active:scale-95 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 disabled:opacity-50 text-orange-600 dark:text-orange-400 border border-orange-500/30 transition active:scale-95 cursor-pointer"
                 >
                   <span>{isLoadingMoreHinotori ? '読み込み中...' : 'もっと読み込む'}</span>
                 </button>
@@ -481,10 +492,7 @@ export default function App() {
               onLoadMoreFromPhantom={handleLoadMoreFromPhantom}
               onLoadMoreHinotori={loadMoreHinotori}
               isLoadingMoreHinotori={isLoadingMoreHinotori}
-              onReturnToPhantom={() => {
-                setHinotoriFocusTimestamp(null);
-                setMode('PHANTOM');
-              }}
+              onReturnToPhantom={() => handleModeChange('PHANTOM')}
               hinotoriDate={hinotoriDate}
               hinotoriFocusTimestamp={hinotoriFocusTimestamp}
               onHinotoriFocusApplied={handleHinotoriFocusApplied}
