@@ -1,3 +1,4 @@
+import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent, Filter } from 'nostr-tools';
 import {
   pool,
@@ -73,9 +74,22 @@ export function getBadgeWriteRelays(): string[] {
 }
 
 export function getYakitofuUrl(
-  _badge?: (Partial<BadgeDefinition> & { relayHint?: string }) | null
+  badge?: (Partial<BadgeDefinition> & { relayHint?: string }) | null
 ): string {
-  return YAKITOFU_BASE_URL;
+  const parsed = parseBadgeCoordinate(badge?.coordinate);
+  const pubkey = badge?.issuerPubkey || parsed?.pubkey || '';
+  const dTag = badge?.dTag || parsed?.dTag || '';
+
+  if (!pubkey || !dTag) {
+    return YAKITOFU_BASE_URL;
+  }
+
+  try {
+    const npub = pubkey.startsWith('npub1') ? pubkey : nip19.npubEncode(pubkey);
+    return `${YAKITOFU_BASE_URL}badge/${npub}:${encodeURIComponent(dTag)}`;
+  } catch {
+    return YAKITOFU_BASE_URL;
+  }
 }
 
 function isValidUrl(raw?: string): boolean {
