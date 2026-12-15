@@ -141,9 +141,14 @@ export function Timeline({
     return () => clearInterval(timer);
   }, [mode]);
 
-  // HINOTORI遷移時：30分前（hinotoriFocusTimestamp）付近の投稿へ初期スクロール
+  // HINOTORI遷移時：30分前（hinotoriFocusTimestamp）付近の投稿へ初期スクロール（初回描画待ちリトライ付き）
   useEffect(() => {
     if (mode !== 'HINOTORI' || !hinotoriFocusTimestamp || posts.length === 0) return;
+
+    let cancelled = false;
+    let rafId = 0;
+    let attempts = 0;
+    const maxAttempts = 20;
 
     let targetKey: string | null = null;
     let minDiff = Infinity;
@@ -157,18 +162,39 @@ export function Timeline({
       }
     }
 
-    if (!targetKey) return;
-    const el = postRefs.current.get(targetKey);
-    if (!el) return;
-
-    const rafId = requestAnimationFrame(() => {
-      const headerHeight = document.querySelector('header')?.getBoundingClientRect().height ?? 88;
-      const top = el.getBoundingClientRect().top + getPageScrollTop() - headerHeight - 8;
-      window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+    if (!targetKey) {
       onHinotoriFocusApplied?.();
-    });
+      return;
+    }
 
-    return () => cancelAnimationFrame(rafId);
+    const tryScrollToTarget = () => {
+      if (cancelled) return;
+      const el = postRefs.current.get(targetKey!);
+
+      if (el) {
+        const headerHeight =
+          document.querySelector('header')?.getBoundingClientRect().height ?? 88;
+        const top =
+          el.getBoundingClientRect().top + getPageScrollTop() - headerHeight - 8;
+        window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+        onHinotoriFocusApplied?.();
+        return;
+      }
+
+      attempts += 1;
+      if (attempts < maxAttempts) {
+        rafId = requestAnimationFrame(tryScrollToTarget);
+      } else {
+        onHinotoriFocusApplied?.();
+      }
+    };
+
+    rafId = requestAnimationFrame(tryScrollToTarget);
+
+    return () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, [mode, hinotoriFocusTimestamp, posts, onHinotoriFocusApplied]);
 
   const handleBannerClick = () => {
