@@ -81,9 +81,25 @@ interface CachedCounts {
   reactions: NostrEvent[];
 }
 
+interface ReactionSyncDetail {
+  targetEventId: string;
+  reaction: StoredReactionInfo | null;
+  signedEvent?: NostrEvent;
+}
+
+const REACTION_SYNC_EVENT = 'hinotr:reaction-updated';
+
 const profileCache = new Map<string, Profile>();
 const countsCache = new Map<string, CachedCounts>();
 const parentAuthorCache = new Map<string, string | null>();
+
+function broadcastReactionUpdate(detail: ReactionSyncDetail) {
+  try {
+    window.dispatchEvent(
+      new CustomEvent<ReactionSyncDetail>(REACTION_SYNC_EVENT, { detail })
+    );
+  } catch {}
+}
 
 const ANY_NOSTR_BEACON_REGEX =
   /(?:nostr:)?(?:nevent1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|note1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+|naddr1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/i;
@@ -292,7 +308,41 @@ function PostCardInner({
     } catch {
       setMyReaction(null);
     }
+    const cached = countsCache.get(post.id);
+    if (cached?.reactions) {
+      setFetchedExtraReactions(cached.reactions);
+    }
   }, [post.id]);
+
+  // 同じ post.id（他のリポストや親投稿など）でリアクションが更新されたら同期する
+  useEffect(() => {
+    const handleReactionSync = (event: Event) => {
+      const customEvent = event as CustomEvent<ReactionSyncDetail>;
+      const detail = customEvent.detail;
+      if (!detail || detail.targetEventId !== post.id) return;
+
+      setMyReaction(detail.reaction);
+
+      if (detail.signedEvent?.id) {
+        setFetchedExtraReactions((prev) => {
+          const exists = prev.some((item) => item.id === detail.signedEvent!.id);
+          const next = exists ? prev : [...prev, detail.signedEvent!];
+          const prevCache = countsCache.get(post.id);
+          countsCache.set(post.id, {
+            replyCount: prevCache?.replyCount ?? replyCount,
+            repostCount: prevCache?.repostCount ?? repostCount,
+            reactions: next,
+          });
+          return next;
+        });
+      }
+    };
+
+    window.addEventListener(REACTION_SYNC_EVENT, handleReactionSync);
+    return () => {
+      window.removeEventListener(REACTION_SYNC_EVENT, handleReactionSync);
+    };
+  }, [post.id, replyCount, repostCount]);
 
   const [isReacting, setIsReacting] = useState(false);
   const [hasReposted, setHasReposted] = useState(false);
@@ -403,8 +453,9 @@ function PostCardInner({
 
         if (!isMounted) return;
 
+        const existingCached = countsCache.get(post.id)?.reactions ?? [];
         const mergedMap = new Map<string, NostrEvent>();
-        for (const r of [...fetchedReactions, ...kind7Reactions]) {
+        for (const r of [...fetchedReactions, ...existingCached, ...kind7Reactions]) {
           if (r?.id) mergedMap.set(r.id, r);
         }
         const allRx = Array.from(mergedMap.values());
@@ -434,6 +485,11 @@ function PostCardInner({
             try {
               localStorage.setItem(`hinotr_reaction_${post.id}`, serializeStoredReaction(restored));
             } catch {}
+            broadcastReactionUpdate({
+              targetEventId: post.id,
+              reaction: restored,
+              signedEvent: mine,
+            });
           }
         }
       } catch {}
@@ -664,6 +720,10 @@ function PostCardInner({
     try {
       localStorage.setItem(`hinotr_reaction_${post.id}`, serializeStoredReaction(nextReaction));
     } catch {}
+    broadcastReactionUpdate({
+      targetEventId: post.id,
+      reaction: nextReaction,
+    });
 
     try {
       const template = {
@@ -685,13 +745,19 @@ function PostCardInner({
 
       await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
       setFetchedExtraReactions((prev) => {
-        const next = [...prev, signedEvent];
+        const exists = prev.some((item) => item.id === signedEvent.id);
+        const next = exists ? prev : [...prev, signedEvent];
         countsCache.set(post.id, {
           replyCount,
           repostCount,
           reactions: next,
         });
         return next;
+      });
+      broadcastReactionUpdate({
+        targetEventId: post.id,
+        reaction: nextReaction,
+        signedEvent,
       });
     } catch (err) {
       console.error('リアクション失敗:', err);
@@ -703,6 +769,10 @@ function PostCardInner({
           localStorage.removeItem(`hinotr_reaction_${post.id}`);
         }
       } catch {}
+      broadcastReactionUpdate({
+        targetEventId: post.id,
+        reaction: prevReaction,
+      });
       alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
     } finally {
       setIsReacting(false);
