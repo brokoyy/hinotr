@@ -8,7 +8,7 @@ import { DatePickerModal } from './DatePickerModal';
 
 interface HeaderProps {
   mode: AppMode;
-  setMode: (mode: AppMode) => void;
+  setMode?: (mode: AppMode) => void;
   theme: Theme;
   setTheme: (theme: Theme) => void;
   pubkey: string | null;
@@ -52,7 +52,6 @@ function buildSinglePostDraft(item: BzReleaseItem): string {
 
 export const Header: React.FC<HeaderProps> = ({
   mode,
-  setMode,
   theme,
   pubkey,
   userProfile,
@@ -62,7 +61,6 @@ export const Header: React.FC<HeaderProps> = ({
   onPostToForm,
   hinotoriDate,
   onChangeHinotoriDate,
-  onScrollToTop,
 }) => {
   const isDark = theme === 'dark';
 
@@ -94,27 +92,9 @@ export const Header: React.FC<HeaderProps> = ({
     setIsModalOpen(false);
   };
 
-  const scrollToTop = () => {
-    if (onScrollToTop) {
-      onScrollToTop();
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
-
-  const handleModeButtonClick = (targetMode: AppMode) => {
-    if (mode !== targetMode) {
-      setMode(targetMode);
-      if (targetMode === 'PHANTOM') {
-        scrollToTop();
-      }
-      return;
-    }
-    scrollToTop();
-  };
-
   const todayIso = getTodayIsoDate();
   const activeHinotoriDate = hinotoriDate || todayIso;
+  const isHinotori = mode === 'HINOTORI';
 
   return (
     <>
@@ -156,42 +136,53 @@ export const Header: React.FC<HeaderProps> = ({
             <h1 className="text-xl font-bold tracking-tight">hinotr</h1>
           </div>
 
-          {/* モード切り替えタブ */}
+          {/* モード自動連動スライドインジケーター（手動選択不可） */}
           <div
-            className={`flex items-center p-1 rounded-xl text-xs font-semibold border ${
+            aria-label={`現在のモード: ${mode}`}
+            className={`relative grid grid-cols-2 p-1 rounded-xl text-xs font-semibold border select-none pointer-events-none ${
               isDark
                 ? 'bg-black/30 border-white/10'
                 : 'bg-gray-100 border-gray-200'
             }`}
           >
-            <button
-              onClick={() => handleModeButtonClick('PHANTOM')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                mode === 'PHANTOM'
+            {/* スライドする背景ピル */}
+            <div
+              aria-hidden="true"
+              className={`absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-lg transition-transform duration-300 ease-out ${
+                isHinotori ? 'translate-x-full' : 'translate-x-0'
+              } ${
+                isDark
+                  ? 'bg-white/20'
+                  : 'bg-white shadow-sm'
+              }`}
+            />
+
+            <span
+              className={`relative z-10 px-3 py-1.5 text-center transition-colors duration-300 ${
+                !isHinotori
                   ? isDark
-                    ? 'bg-white/20 text-blue-400 font-bold'
-                    : 'bg-white text-blue-600 shadow-sm font-bold'
+                    ? 'text-blue-400 font-bold'
+                    : 'text-blue-600 font-bold'
                   : isDark
-                  ? 'text-gray-400 hover:text-white'
-                  : 'text-gray-500 hover:text-gray-900'
+                  ? 'text-gray-400'
+                  : 'text-gray-500'
               }`}
             >
               PHANTOM
-            </button>
-            <button
-              onClick={() => handleModeButtonClick('HINOTORI')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                mode === 'HINOTORI'
+            </span>
+            <span
+              className={`relative z-10 px-3 py-1.5 text-center transition-colors duration-300 ${
+                isHinotori
                   ? isDark
-                    ? 'bg-white/20 text-orange-400 font-bold'
-                    : 'bg-white text-orange-600 shadow-sm font-bold'
+                    ? 'text-orange-400 font-bold'
+                    : 'text-orange-600 font-bold'
                   : isDark
-                  ? 'text-gray-400 hover:text-white'
-                  : 'text-gray-500 hover:text-gray-900'
+                  ? 'text-gray-400'
+                  : 'text-gray-500'
               }`}
             >
               HINOTORI
-            </button>
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -283,34 +274,46 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </button>
         ) : (
-          /* HINOTORIモード：2020/01/01以降の指定年月日に戻れるカレンダー選択UI（現在時刻基準） */
+          /* HINOTORIモード：2020/01/01以降の指定年月日に戻れるカレンダー選択UI */
           <div
-            className={`w-full min-h-[36px] flex items-center justify-start gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border ${
+            className={`w-full min-h-[36px] flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border ${
               isDark
                 ? 'bg-white/[0.04] border-white/10 text-gray-200'
                 : 'bg-gray-50 border-gray-200/80 text-gray-700'
             }`}
           >
-            <button
-              type="button"
-              onClick={() => setIsDateModalOpen(true)}
-              className="flex items-center gap-1.5 font-bold whitespace-nowrap opacity-90 cursor-pointer"
-            >
-              <Calendar size={14} strokeWidth={2} className="flex-shrink-0 text-orange-400" />
-              <span>日付を指定：</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsDateModalOpen(true)}
-              className={`px-2.5 py-0.5 rounded border text-xs font-mono flex items-center gap-1.5 transition cursor-pointer focus:outline-none focus:border-orange-400 ${
-                isDark
-                  ? 'bg-slate-900 hover:bg-slate-800 border-white/15 text-white'
-                  : 'bg-white hover:bg-gray-50 border-gray-300 text-gray-900'
-              }`}
-            >
-              <span>{activeHinotoriDate.replace(/-/g, '/')}</span>
-              <ChevronDown size={13} className="opacity-65" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setIsDateModalOpen(true)}
+                className="flex items-center gap-1.5 font-bold whitespace-nowrap opacity-90 cursor-pointer"
+              >
+                <Calendar size={14} strokeWidth={2} className="flex-shrink-0 text-orange-400" />
+                <span>日付を指定：</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsDateModalOpen(true)}
+                className={`px-2.5 py-0.5 rounded border text-xs font-mono flex items-center gap-1.5 transition cursor-pointer focus:outline-none focus:border-orange-400 ${
+                  isDark
+                    ? 'bg-slate-900 hover:bg-slate-800 border-white/15 text-white'
+                    : 'bg-white hover:bg-gray-50 border-gray-300 text-gray-900'
+                }`}
+              >
+                <span>{activeHinotoriDate.replace(/-/g, '/')}</span>
+                <ChevronDown size={13} className="opacity-65" />
+              </button>
+            </div>
+
+            {activeHinotoriDate !== todayIso && onChangeHinotoriDate && (
+              <button
+                type="button"
+                onClick={() => onChangeHinotoriDate(todayIso)}
+                className="text-[11px] font-bold text-blue-500 hover:underline cursor-pointer whitespace-nowrap"
+              >
+                今日へ戻る
+              </button>
+            )}
           </div>
         )}
       </header>
