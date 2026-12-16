@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { PostCard, type PostCardPost } from './PostCard';
+import { getDefaultHinotoriDateString } from '../hooks/useNostrTimeline';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
 
@@ -19,6 +20,7 @@ interface TimelineProps {
   pendingPosts: TimelinePost[];
   onLoadNew: () => void;
   onAtTopChange?: (isAtTop: boolean) => void;
+  onAutoModeChange?: (mode: AppMode) => void;
   onOpenThread?: (post: PostCardPost) => void;
   onSelectHashtag?: (tag: string) => void;
   onSelectUser?: (pubkey: string, profile?: UserProfileSummary | null) => void;
@@ -39,19 +41,19 @@ const TOP_THRESHOLD = 24;
 
 // 境界タイムライン（秒）
 const FADE_OUT_START_SECONDS = 20 * 60; // 20分（1200秒）から薄くなり始める
-const BOUNDARY_30M_SECONDS = 30 * 60;   // 30分（1800秒）で最薄・切替中心
+const BOUNDARY_30M_SECONDS = 30 * 60;   // 30分（1800秒）でPHANTOM ⇔ HINOTORI切替
 const FADE_IN_END_SECONDS = 40 * 60;    // 40分（2400秒）で濃く復帰・オレンジ完了
 
 const MIN_TRANSITION_OPACITY = 0.25;
-const TIME_TICK_INTERVAL_MS = 10000; // 10秒ごとに経過時間演出を更新して軽量化
+const TIME_TICK_INTERVAL_MS = 10000;
 
 type RgbColor = { r: number; g: number; b: number };
 
-const LIGHT_PHANTOM_BG: RgbColor = { r: 224, g: 242, b: 254 }; // sky-100 相当
-const LIGHT_HINOTORI_BG: RgbColor = { r: 255, g: 237, b: 213 }; // orange-100 相当
+const LIGHT_PHANTOM_BG: RgbColor = { r: 224, g: 242, b: 254 };
+const LIGHT_HINOTORI_BG: RgbColor = { r: 255, g: 237, b: 213 };
 
-const DARK_PHANTOM_BG: RgbColor = { r: 15, g: 23, b: 42 };    // slate-900 相当
-const DARK_HINOTORI_BG: RgbColor = { r: 41, g: 20, b: 10 };    // 深いオレンジ茶 相当
+const DARK_PHANTOM_BG: RgbColor = { r: 15, g: 23, b: 42 };
+const DARK_HINOTORI_BG: RgbColor = { r: 41, g: 20, b: 10 };
 
 function getPageScrollTop(): number {
   return Math.max(
@@ -88,13 +90,6 @@ function lerpRgb(from: RgbColor, to: RgbColor, t: number): RgbColor {
   };
 }
 
-/**
- * 経過時間に応じた表示スタイル（方法A）：
- * - 0〜20分：PHANTOM青系、濃さ1.0
- * - 20〜30分：PHANTOM青系のまま徐々に薄くなる（1.0 -> 0.25）
- * - 30〜40分：青系 -> オレンジ系へ背景色補間しながら濃くなる（0.25 -> 1.0）
- * - 40分以降：HINOTORIオレンジ系、濃さ1.0
- */
 function getTimelinePostVisualStyle(
   post: TimelinePost,
   nowSec: number,
@@ -108,7 +103,6 @@ function getTimelinePostVisualStyle(
   const blueBg = isDark ? DARK_PHANTOM_BG : LIGHT_PHANTOM_BG;
   const orangeBg = isDark ? DARK_HINOTORI_BG : LIGHT_HINOTORI_BG;
 
-  // 0〜20分：PHANTOM青系・通常濃度
   if (elapsed < FADE_OUT_START_SECONDS) {
     return {
       opacity: 1,
@@ -117,7 +111,6 @@ function getTimelinePostVisualStyle(
     };
   }
 
-  // 20〜30分：徐々に薄くなる
   if (elapsed < BOUNDARY_30M_SECONDS) {
     const progress =
       (elapsed - FADE_OUT_START_SECONDS) /
@@ -132,7 +125,6 @@ function getTimelinePostVisualStyle(
     };
   }
 
-  // 30〜40分：青→オレンジへ背景色補間しながら濃くなっていく
   if (elapsed < FADE_IN_END_SECONDS) {
     const progress =
       (elapsed - BOUNDARY_30M_SECONDS) /
@@ -151,7 +143,6 @@ function getTimelinePostVisualStyle(
     };
   }
 
-  // 40分以降：HINOTORIオレンジ系・通常濃度
   return {
     opacity: 1,
     backgroundColor: `rgba(${orangeBg.r}, ${orangeBg.g}, ${orangeBg.b}, ${isDark ? 0.75 : 0.85})`,
@@ -164,6 +155,7 @@ export function Timeline({
   pendingPosts,
   onLoadNew,
   onAtTopChange,
+  onAutoModeChange,
   onOpenThread,
   onSelectHashtag,
   onSelectUser,
@@ -171,6 +163,7 @@ export function Timeline({
   onLoadMoreFromPhantom,
   onLoadMoreHinotori,
   isLoadingMoreHinotori = false,
+  hinotoriDate,
   hinotoriFocusTimestamp,
   onHinotoriFocusApplied,
   mode,
@@ -179,11 +172,68 @@ export function Timeline({
 }: TimelineProps) {
   const [scrolledToTop, setScrolledToTop] = useState(true);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+
   const atTopCallbackRef = useRef(onAtTopChange);
   atTopCallbackRef.current = onAtTopChange;
 
+  const autoModeCallbackRef = useRef(onAutoModeChange);
+  autoModeCallbackRef.current = onAutoModeChange;
+
+  const postsRef = useRef(posts);
+  postsRef.current = posts;
+
+  const hinotoriDateRef = useRef(hinotoriDate);
+  hinotoriDateRef.current = hinotoriDate;
+
+  const currentModeRef = useRef(mode);
+  currentModeRef.current = mode;
+
   const postRefs = useRef(new Map<string, HTMLDivElement>());
   const rafScrollRef = useRef<number | null>(null);
+
+  const evaluateViewportMode = useCallback(() => {
+    const activeDate = hinotoriDateRef.current;
+    const isToday = !activeDate || activeDate === getDefaultHinotoriDateString();
+
+    if (!isToday) {
+      if (currentModeRef.current !== 'HINOTORI') {
+        autoModeCallbackRef.current?.('HINOTORI');
+      }
+      return;
+    }
+
+    const currentPosts = postsRef.current;
+    if (currentPosts.length === 0) return;
+
+    const headerBottom =
+      document.querySelector('header')?.getBoundingClientRect().bottom ?? 96;
+    const probeY = headerBottom + 24;
+
+    let activePost: TimelinePost | null = null;
+
+    for (const post of currentPosts) {
+      const key = (post as any).timelineKey || post.id;
+      const el = postRefs.current.get(key);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom >= probeY) {
+        activePost = post;
+        break;
+      }
+    }
+
+    if (!activePost) {
+      activePost = currentPosts[currentPosts.length - 1];
+    }
+
+    const currentSec = Math.floor(Date.now() / 1000);
+    const elapsed = Math.max(0, currentSec - getPostTimestamp(activePost));
+    const nextMode: AppMode = elapsed >= BOUNDARY_30M_SECONDS ? 'HINOTORI' : 'PHANTOM';
+
+    if (currentModeRef.current !== nextMode) {
+      autoModeCallbackRef.current?.(nextMode);
+    }
+  }, []);
 
   const updateScrollPosition = useCallback(() => {
     const atTop = getPageScrollTop() <= TOP_THRESHOLD;
@@ -193,7 +243,8 @@ export function Timeline({
       }
       return atTop;
     });
-  }, []);
+    evaluateViewportMode();
+  }, [evaluateViewportMode]);
 
   const scheduleScrollCheck = useCallback(() => {
     if (rafScrollRef.current !== null) return;
@@ -221,14 +272,15 @@ export function Timeline({
 
   useEffect(() => {
     setNowSec(Math.floor(Date.now() / 1000));
+    evaluateViewportMode();
     const timer = setInterval(() => {
       setNowSec(Math.floor(Date.now() / 1000));
+      evaluateViewportMode();
     }, TIME_TICK_INTERVAL_MS);
 
     return () => clearInterval(timer);
-  }, []);
+  }, [evaluateViewportMode, posts.length, hinotoriDate]);
 
-  // 起点タイムスタンプ指定がある場合は対象投稿付近へスクロール
   useEffect(() => {
     if (!hinotoriFocusTimestamp || posts.length === 0) return;
 
@@ -265,6 +317,7 @@ export function Timeline({
           el.getBoundingClientRect().top + getPageScrollTop() - headerHeight - 8;
         window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
         onHinotoriFocusApplied?.();
+        evaluateViewportMode();
         return;
       }
 
@@ -282,7 +335,7 @@ export function Timeline({
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [hinotoriFocusTimestamp, posts, onHinotoriFocusApplied]);
+  }, [hinotoriFocusTimestamp, posts, onHinotoriFocusApplied, evaluateViewportMode]);
 
   const handleBannerClick = () => {
     onLoadNew();
@@ -346,7 +399,6 @@ export function Timeline({
           );
         })}
 
-        {/* 1本タイムライン最下部：178分より前へ遡る「もっと読み込む」 */}
         {handleLoadMoreClick && (
           <div className="py-6 px-4 border-t border-gray-200/60 dark:border-white/10 flex flex-col items-center justify-center gap-2">
             <button
