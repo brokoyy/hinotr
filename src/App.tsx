@@ -29,7 +29,7 @@ const STORAGE_KEY_AUTH = 'hinotr_auth';
 const STORAGE_KEY_THEME = 'hinotr_theme';
 const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
 const INITIAL_INTRO_POST_TEXT = 'Hello Nostr！ #Introduction #hinotr';
-const PHANTOM_TTL_SECONDS = 30 * 60;
+const BOUNDARY_30M_SECONDS = 30 * 60;
 
 function loadInitialAuth(): StoredAuth | null {
   try {
@@ -259,7 +259,6 @@ export default function App() {
 
   const {
     posts,
-    phantomPosts,
     pendingPosts,
     loadNewPosts,
     loadMoreHinotori,
@@ -285,25 +284,27 @@ export default function App() {
     setHinotoriDate(nextDate);
   }, []);
 
-  // 「もっと読み込む」押下時のみ：PHANTOMで消える直前の投稿を起点にHINOTORIへ遷移
+  // 「もっと読み込む」押下時：30分前境界に最も近い投稿を起点にHINOTORIモードへ切替
   const handleLoadMoreFromPhantom = useCallback(() => {
     const nowSec = Math.floor(Date.now() / 1000);
-    const validPosts = phantomPosts.filter((p) => {
+    const boundaryTs = nowSec - BOUNDARY_30M_SECONDS;
+
+    let closestTs = boundaryTs;
+    let minDiff = Infinity;
+
+    for (const p of posts) {
       const ts = p.repostedBy?.created_at ?? p.sortTimestamp ?? p.created_at;
-      return nowSec - ts < PHANTOM_TTL_SECONDS;
-    });
-    const targetList = validPosts.length > 0 ? validPosts : phantomPosts;
-    const expiringPost = targetList.length > 0 ? targetList[targetList.length - 1] : null;
-    const focusTs = expiringPost
-      ? expiringPost.repostedBy?.created_at ??
-        expiringPost.sortTimestamp ??
-        expiringPost.created_at
-      : nowSec - PHANTOM_TTL_SECONDS;
+      const diff = Math.abs(ts - boundaryTs);
+      if (diff < minDiff) {
+        minDiff = diff;
+        closestTs = ts;
+      }
+    }
 
     setHinotoriDate(getDefaultHinotoriDateString());
-    setHinotoriFocusTimestamp(focusTs);
+    setHinotoriFocusTimestamp(closestTs);
     setMode('HINOTORI');
-  }, [phantomPosts]);
+  }, [posts]);
 
   const handleHinotoriFocusApplied = useCallback(() => {
     setHinotoriFocusTimestamp(null);
@@ -461,7 +462,7 @@ export default function App() {
           {pubkey && posts.length === 0 && (
             <div className="p-8 text-center text-xs opacity-70 flex flex-col items-center gap-3">
               <div>タイムラインを読み込み中...</div>
-              {mode === 'HINOTORI' && loadMoreHinotori && (
+              {loadMoreHinotori && (
                 <button
                   type="button"
                   disabled={isLoadingMoreHinotori}
@@ -498,6 +499,7 @@ export default function App() {
               onHinotoriFocusApplied={handleHinotoriFocusApplied}
               mode={mode}
               auth={auth}
+              isDark={theme === 'dark'}
             />
           )}
 
