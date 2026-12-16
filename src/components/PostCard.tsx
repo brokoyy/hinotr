@@ -10,6 +10,8 @@ import {
   AlertTriangle,
   Eye,
   EyeOff,
+  Send,
+  X,
 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
@@ -155,6 +157,36 @@ function hasQuoteReference(post: TimelinePost): boolean {
   return ANY_NOSTR_BEACON_REGEX.test(post.content || '');
 }
 
+function buildReplyTags(targetEvent: TimelinePost): string[][] {
+  const tags: string[][] = [];
+  const existingETags = Array.isArray(targetEvent.tags)
+    ? targetEvent.tags.filter((t) => t[0] === 'e' && t[1])
+    : [];
+  const rootTag = existingETags.find((t) => t[3] === 'root') || existingETags[0];
+
+  if (rootTag && rootTag[1] !== targetEvent.id) {
+    tags.push(['e', rootTag[1], rootTag[2] || '', 'root']);
+    tags.push(['e', targetEvent.id, '', 'reply']);
+  } else {
+    tags.push(['e', targetEvent.id, '', 'root']);
+    tags.push(['e', targetEvent.id, '', 'reply']);
+  }
+
+  const pubkeys = new Set<string>([targetEvent.pubkey]);
+  if (Array.isArray(targetEvent.tags)) {
+    for (const t of targetEvent.tags) {
+      if (t[0] === 'p' && t[1]) {
+        pubkeys.add(t[1]);
+      }
+    }
+  }
+  for (const pk of pubkeys) {
+    tags.push(['p', pk]);
+  }
+  tags.push(buildClientTag());
+  return tags;
+}
+
 async function fetchProfileCached(pubkey: string, relays: string[]): Promise<Profile | null> {
   if (!pubkey) return null;
   const cached = profileCache.get(pubkey);
@@ -250,6 +282,11 @@ function PostCardInner({
   const [zappedSatsTotal, setZappedSatsTotal] = useState<number>(0);
 
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
+
+  // インライン返信フォームの状態（下カードとの透け・被りを防ぐため不透明背景＆z-indexを付与）
+  const [isInlineReplyOpen, setIsInlineReplyOpen] = useState(false);
+  const [inlineReplyText, setInlineReplyText] = useState('');
+  const [isSendingReply, setIsSendingReply] = useState(false);
 
   const activePubkey = auth?.pubkey ?? resolvedPubkey;
 
@@ -418,6 +455,45 @@ function PostCardInner({
     setIsZapModalOpen(true);
   };
 
+  const handleSendInlineReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const trimmed = inlineReplyText.trim();
+    if (!trimmed || isSendingReply) return;
+
+    setIsSendingReply(true);
+    try {
+      const template = {
+        kind: 1,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: buildReplyTags(post),
+        content: trimmed,
+      };
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('返信イベントの署名に失敗しました。');
+      }
+
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+      setReplyCount((prev) => {
+        const nextCount = prev + 1;
+        countsCache.set(post.id, {
+          replyCount: nextCount,
+          repostCount,
+          reactions: fetchedExtraReactions,
+        });
+        return nextCount;
+      });
+      setInlineReplyText('');
+      setIsInlineReplyOpen(false);
+    } catch (err) {
+      console.error('返信送信失敗:', err);
+      alert('返信の送信に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsSendingReply(false);
+    }
+  };
+
   const handleReactionClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isReacting) return;
@@ -561,7 +637,9 @@ function PostCardInner({
   return (
     <article
       onClick={handleCardClick}
-      className={`p-4 border-b border-slate-200 dark:border-slate-800/80 transition-colors min-w-0 ${
+      className={`relative p-4 border-b border-slate-200 dark:border-slate-800/80 transition-colors min-w-0 ${
+        isInlineReplyOpen ? 'z-20 bg-white dark:bg-slate-900' : ''
+      } ${
         isNsfw && !isNsfwRevealed
           ? ''
           : 'hover:bg-slate-50/70 dark:hover:bg-white/[0.04] cursor-pointer'
@@ -684,12 +762,16 @@ function PostCardInner({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setComposerMode('reply');
+                    setIsInlineReplyOpen((prev) => !prev);
                   }}
                   aria-label="返信"
                   title="返信"
-                  className={`flex items-center justify-center h-8 rounded-full border border-slate-700 hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0 ${
+                  className={`flex items-center justify-center h-8 rounded-full border hover:border-slate-500 hover:text-blue-500 transition-colors flex-shrink-0 ${
                     hasReplyCount ? 'gap-1.5 px-2.5' : 'w-8'
+                  } ${
+                    isInlineReplyOpen
+                      ? 'border-blue-500 text-blue-500 bg-blue-500/10'
+                      : 'border-slate-700'
                   }`}
                 >
                   <MessageCircle size={14} strokeWidth={1.8} />
@@ -796,6 +878,56 @@ function PostCardInner({
               </span>
             )}
           </div>
+
+          {/* インライン返信フォーム（不透明背景で下の投稿が透けて被るのを防止） */}
+          {isInlineReplyOpen && (
+            <form
+              onSubmit={handleSendInlineReply}
+              onClick={(e) => e.stopPropagation()}
+              className="mt-3 p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 space-y-2.5"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-blue-500 truncate">
+                  {displayName} さんへ返信
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsInlineReplyOpen(false)}
+                  className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-75 hover:opacity-100 transition cursor-pointer"
+                  aria-label="返信フォームを閉じる"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              <textarea
+                rows={3}
+                value={inlineReplyText}
+                onChange={(e) => setInlineReplyText(e.target.value)}
+                placeholder="返信を入力..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-2.5 text-sm focus:outline-none focus:border-blue-500 resize-none"
+                autoFocus
+              />
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsInlineReplyOpen(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:opacity-80 transition cursor-pointer"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  disabled={!inlineReplyText.trim() || isSendingReply}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition cursor-pointer"
+                >
+                  <Send size={13} />
+                  <span>{isSendingReply ? '送信中...' : '返信する'}</span>
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
 
