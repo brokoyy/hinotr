@@ -274,17 +274,17 @@ export default function App() {
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
-  const handleModeChange = useCallback((nextMode: AppMode) => {
-    setHinotoriFocusTimestamp(null);
-    setMode(nextMode);
-  }, []);
-
   const handleChangeHinotoriDate = useCallback((nextDate: string) => {
     setHinotoriFocusTimestamp(null);
     setHinotoriDate(nextDate);
+    if (nextDate === getDefaultHinotoriDateString()) {
+      setMode('PHANTOM');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } else {
+      setMode('HINOTORI');
+    }
   }, []);
 
-  // 「もっと読み込む」押下時：30分前境界に最も近い投稿を起点にHINOTORIモードへ切替
   const handleLoadMoreFromPhantom = useCallback(() => {
     const nowSec = Math.floor(Date.now() / 1000);
     const boundaryTs = nowSec - BOUNDARY_30M_SECONDS;
@@ -428,7 +428,7 @@ export default function App() {
       >
         <Header
           mode={mode}
-          setMode={handleModeChange}
+          setMode={setMode}
           theme={theme}
           setTheme={setTheme}
           pubkey={pubkey}
@@ -481,6 +481,7 @@ export default function App() {
               pendingPosts={pendingPosts}
               onLoadNew={loadNewPosts}
               onAtTopChange={setIsAtTop}
+              onAutoModeChange={setMode}
               onOpenThread={(targetPost) => setSelectedThreadPost(targetPost)}
               onSelectHashtag={(tag) => setSelectedHashtag(tag)}
               onSelectUser={(targetPubkey, targetProfile) =>
@@ -493,7 +494,6 @@ export default function App() {
               onLoadMoreFromPhantom={handleLoadMoreFromPhantom}
               onLoadMoreHinotori={loadMoreHinotori}
               isLoadingMoreHinotori={isLoadingMoreHinotori}
-              onReturnToPhantom={() => handleModeChange('PHANTOM')}
               hinotoriDate={hinotoriDate}
               hinotoriFocusTimestamp={hinotoriFocusTimestamp}
               onHinotoriFocusApplied={handleHinotoriFocusApplied}
