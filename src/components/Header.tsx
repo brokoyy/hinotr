@@ -20,6 +20,8 @@ interface HeaderProps {
   onPostToForm?: (text: string) => void;
   hinotoriDate?: string;
   onChangeHinotoriDate?: (dateStr: string) => void;
+  onSelectPhantom?: () => void;
+  onSelectHinotori?: () => void;
   onScrollToTop?: () => void;
 }
 
@@ -52,6 +54,7 @@ function buildSinglePostDraft(item: BzReleaseItem): string {
 
 export const Header: React.FC<HeaderProps> = ({
   mode,
+  setMode,
   theme,
   pubkey,
   userProfile,
@@ -61,6 +64,9 @@ export const Header: React.FC<HeaderProps> = ({
   onPostToForm,
   hinotoriDate,
   onChangeHinotoriDate,
+  onSelectPhantom,
+  onSelectHinotori,
+  onScrollToTop,
 }) => {
   const isDark = theme === 'dark';
 
@@ -90,6 +96,27 @@ export const Header: React.FC<HeaderProps> = ({
     if (!onPostToForm) return;
     onPostToForm(buildSinglePostDraft(item));
     setIsModalOpen(false);
+  };
+
+  const handlePhantomClick = () => {
+    if (onSelectPhantom) {
+      onSelectPhantom();
+      return;
+    }
+    setMode?.('PHANTOM');
+    if (onScrollToTop) {
+      onScrollToTop();
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleHinotoriClick = () => {
+    if (onSelectHinotori) {
+      onSelectHinotori();
+      return;
+    }
+    setMode?.('HINOTORI');
   };
 
   const todayIso = getTodayIsoDate();
@@ -136,10 +163,11 @@ export const Header: React.FC<HeaderProps> = ({
             <h1 className="text-xl font-bold tracking-tight">hinotr</h1>
           </div>
 
-          {/* モード自動連動スライドインジケーター（手動選択不可） */}
+          {/* モード切り替え＆ジャンプタブ */}
           <div
+            role="group"
             aria-label={`現在のモード: ${mode}`}
-            className={`relative grid grid-cols-2 p-1 rounded-xl text-xs font-semibold border select-none pointer-events-none ${
+            className={`relative grid grid-cols-2 p-1 rounded-xl text-xs font-semibold border select-none ${
               isDark
                 ? 'bg-black/30 border-white/10'
                 : 'bg-gray-100 border-gray-200'
@@ -148,7 +176,7 @@ export const Header: React.FC<HeaderProps> = ({
             {/* スライドする背景ピル */}
             <div
               aria-hidden="true"
-              className={`absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-lg transition-transform duration-300 ease-out ${
+              className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-lg transition-transform duration-300 ease-out ${
                 isHinotori ? 'translate-x-full' : 'translate-x-0'
               } ${
                 isDark
@@ -157,32 +185,36 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             />
 
-            <span
-              className={`relative z-10 px-3 py-1.5 text-center transition-colors duration-300 ${
+            <button
+              type="button"
+              onClick={handlePhantomClick}
+              className={`relative z-10 px-3 py-1.5 text-center rounded-lg transition-colors duration-300 cursor-pointer ${
                 !isHinotori
                   ? isDark
                     ? 'text-blue-400 font-bold'
                     : 'text-blue-600 font-bold'
                   : isDark
-                  ? 'text-gray-400'
-                  : 'text-gray-500'
+                  ? 'text-gray-400 hover:text-gray-200'
+                  : 'text-gray-500 hover:text-gray-800'
               }`}
             >
               PHANTOM
-            </span>
-            <span
-              className={`relative z-10 px-3 py-1.5 text-center transition-colors duration-300 ${
+            </button>
+            <button
+              type="button"
+              onClick={handleHinotoriClick}
+              className={`relative z-10 px-3 py-1.5 text-center rounded-lg transition-colors duration-300 cursor-pointer ${
                 isHinotori
                   ? isDark
                     ? 'text-orange-400 font-bold'
                     : 'text-orange-600 font-bold'
                   : isDark
-                  ? 'text-gray-400'
-                  : 'text-gray-500'
+                  ? 'text-gray-400 hover:text-gray-200'
+                  : 'text-gray-500 hover:text-gray-800'
               }`}
             >
               HINOTORI
-            </span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
