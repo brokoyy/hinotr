@@ -285,15 +285,24 @@ export default function App() {
     }
   }, []);
 
-  const handleLoadMoreFromPhantom = useCallback(() => {
+  const handleSelectPhantom = useCallback(() => {
+    setHinotoriFocusTimestamp(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleJumpToHinotoriBoundary = useCallback(() => {
     const nowSec = Math.floor(Date.now() / 1000);
     const boundaryTs = nowSec - BOUNDARY_30M_SECONDS;
 
     let closestTs = boundaryTs;
     let minDiff = Infinity;
+    let oldestTs = Infinity;
 
     for (const p of posts) {
       const ts = p.repostedBy?.created_at ?? p.sortTimestamp ?? p.created_at;
+      if (ts < oldestTs) {
+        oldestTs = ts;
+      }
       const diff = Math.abs(ts - boundaryTs);
       if (diff < minDiff) {
         minDiff = diff;
@@ -304,7 +313,11 @@ export default function App() {
     setHinotoriDate(getDefaultHinotoriDateString());
     setHinotoriFocusTimestamp(closestTs);
     setMode('HINOTORI');
-  }, [posts]);
+
+    if (posts.length === 0 || oldestTs > boundaryTs) {
+      loadMoreHinotori?.();
+    }
+  }, [posts, loadMoreHinotori]);
 
   const handleHinotoriFocusApplied = useCallback(() => {
     setHinotoriFocusTimestamp(null);
@@ -447,6 +460,8 @@ export default function App() {
           }}
           hinotoriDate={hinotoriDate}
           onChangeHinotoriDate={handleChangeHinotoriDate}
+          onSelectPhantom={handleSelectPhantom}
+          onSelectHinotori={handleJumpToHinotoriBoundary}
         />
 
         <main className="flex-1 flex flex-col min-w-0">
@@ -491,7 +506,7 @@ export default function App() {
                 setPostDraftContent('');
                 setIsPostFormOpen(true);
               }}
-              onLoadMoreFromPhantom={handleLoadMoreFromPhantom}
+              onLoadMoreFromPhantom={handleJumpToHinotoriBoundary}
               onLoadMoreHinotori={loadMoreHinotori}
               isLoadingMoreHinotori={isLoadingMoreHinotori}
               hinotoriDate={hinotoriDate}
