@@ -1,4 +1,4 @@
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
 import {
@@ -12,6 +12,9 @@ import {
   EyeOff,
   Send,
   X,
+  Smile,
+  ImagePlus,
+  Loader2,
 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
@@ -25,6 +28,11 @@ import {
   type StoredAuth,
 } from '../lib/nostr';
 import {
+  loadMediaCompressionSettings,
+  compressImageFile,
+  compressVideoFile,
+} from '../lib/mediaCompression';
+import {
   pickRandomCustomReaction,
   parseStoredReaction,
   serializeStoredReaction,
@@ -35,6 +43,7 @@ import { PostContent } from './post/PostContent';
 import { RepostChoiceModal } from './post/RepostChoiceModal';
 import { PostComposerModal, type ComposerMode } from './post/PostComposerModal';
 import { ZapModal } from './ZapModal';
+import { EmojiPicker } from './EmojiPicker';
 
 export interface PostCardPost extends TimelinePost {
   repostedBy?: {
@@ -157,7 +166,7 @@ function hasQuoteReference(post: TimelinePost): boolean {
   return ANY_NOSTR_BEACON_REGEX.test(post.content || '');
 }
 
-function buildReplyTags(targetEvent: TimelinePost): string[][] {
+function buildReplyTags(targetEvent: TimelinePost, contentText: string): string[][] {
   const tags: string[][] = [];
   const existingETags = Array.isArray(targetEvent.tags)
     ? targetEvent.tags.filter((t) => t[0] === 'e' && t[1])
@@ -183,6 +192,18 @@ function buildReplyTags(targetEvent: TimelinePost): string[][] {
   for (const pk of pubkeys) {
     tags.push(['p', pk]);
   }
+
+  const hashtagRegex = /(?:^|[\s\u3000])#([^\s\u3000#.,!?;:'"()[\]{}<>]+)/g;
+  const addedHashtags = new Set<string>();
+  let match: RegExpExecArray | null;
+  while ((match = hashtagRegex.exec(contentText)) !== null) {
+    const normalizedTag = match[1].toLowerCase();
+    if (normalizedTag && !addedHashtags.has(normalizedTag)) {
+      addedHashtags.add(normalizedTag);
+      tags.push(['t', normalizedTag]);
+    }
+  }
+
   tags.push(buildClientTag());
   return tags;
 }
@@ -283,10 +304,14 @@ function PostCardInner({
 
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
 
-  // インライン返信フォームの状態（下カードとの透け・被りを防ぐため不透明背景＆z-indexを付与）
   const [isInlineReplyOpen, setIsInlineReplyOpen] = useState(false);
   const [inlineReplyText, setInlineReplyText] = useState('');
   const [isSendingReply, setIsSendingReply] = useState(false);
+  const [isUploadingReplyMedia, setIsUploadingReplyMedia] = useState(false);
+  const [showReplyEmojiPicker, setShowReplyEmojiPicker] = useState(false);
+
+  const replyTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const replyFileInputRef = useRef<HTMLInputElement>(null);
 
   const activePubkey = auth?.pubkey ?? resolvedPubkey;
 
@@ -455,18 +480,144 @@ function PostCardInner({
     setIsZapModalOpen(true);
   };
 
+  const handleCloseInlineReply = () => {
+    if (isSendingReply || isUploadingReplyMedia) return;
+    setShowReplyEmojiPicker(false);
+    setIsInlineReplyOpen(false);
+  };
+
+  const handleSelectReplyEmoji = (emoji: string) => {
+    const textarea = replyTextareaRef.current;
+    if (!textarea) {
+      setInlineReplyText((prev) => prev + emoji);
+      return;
+    }
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const next = inlineReplyText.substring(0, start) + emoji + inlineReplyText.substring(end);
+
+    setInlineReplyText(next);
+    setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start + emoji.length, start + emoji.length);
+    }, 0);
+  };
+
+  const uploadReplyMediaFile = async (file: File) => {
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return;
+
+    setIsUploadingReplyMedia(true);
+    try {
+      const settings = loadMediaCompressionSettings();
+      const processedFile = file.type.startsWith('image/')
+        ? await compressImageFile(file, settings.compressImage)
+        : file.type.startsWith('video/')
+          ? await compressVideoFile(file, settings.compressVideo)
+          : file;
+
+      const uploadUrl = 'https://nostr.build/api/v2/nip96/upload';
+
+      const authEventTemplate = {
+        kind: 27235,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['u', uploadUrl],
+          ['method', 'POST'],
+        ],
+        content: '',
+      };
+
+      const signedAuthEvent = await signNostrEvent(authEventTemplate, auth);
+      if (!signedAuthEvent) {
+        throw new Error('認証イベントの署名に失敗しました。');
+      }
+
+      const authHeader = `Nostr ${btoa(JSON.stringify(signedAuthEvent))}`;
+      const formData = new FormData();
+      formData.append('file', processedFile);
+
+      const response = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+        },
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`アップロード失敗 (${response.status}): ${errText}`);
+      }
+
+      const data = await response.json();
+      const mediaUrl =
+        data.data?.[0]?.url ||
+        data.data?.url ||
+        data.url ||
+        data.file?.url ||
+        data.nip94_event?.tags?.find((t: string[]) => t[0] === 'url')?.[1];
+
+      if (mediaUrl) {
+        setInlineReplyText((prev) => {
+          const trimmed = prev.trim();
+          return trimmed ? `${trimmed}\n${mediaUrl}` : mediaUrl;
+        });
+      } else {
+        throw new Error('レスポンス内にメディアURLが見つかりませんでした: ' + JSON.stringify(data));
+      }
+    } catch (error) {
+      console.error('返信メディアアップロードエラー:', error);
+      alert('ファイルのアップロードに失敗しました。');
+    } finally {
+      setIsUploadingReplyMedia(false);
+      if (replyFileInputRef.current) {
+        replyFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleReplyFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await uploadReplyMediaFile(files[0]);
+  };
+
+  const handleReplyPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isUploadingReplyMedia) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          const ext = file.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+          const namedFile = file.name
+            ? file
+            : new File([file], `clipboard.${ext}`, { type: file.type });
+
+          e.preventDefault();
+          await uploadReplyMediaFile(namedFile);
+          break;
+        }
+      }
+    }
+  };
+
   const handleSendInlineReply = async (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
     const trimmed = inlineReplyText.trim();
-    if (!trimmed || isSendingReply) return;
+    if (!trimmed || isSendingReply || isUploadingReplyMedia) return;
 
     setIsSendingReply(true);
     try {
       const template = {
         kind: 1,
         created_at: Math.floor(Date.now() / 1000),
-        tags: buildReplyTags(post),
+        tags: buildReplyTags(post, trimmed),
         content: trimmed,
       };
       const signedEvent = await signNostrEvent(template, auth);
@@ -485,6 +636,7 @@ function PostCardInner({
         return nextCount;
       });
       setInlineReplyText('');
+      setShowReplyEmojiPicker(false);
       setIsInlineReplyOpen(false);
     } catch (err) {
       console.error('返信送信失敗:', err);
@@ -762,7 +914,13 @@ function PostCardInner({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setIsInlineReplyOpen((prev) => !prev);
+                    setIsInlineReplyOpen((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setShowReplyEmojiPicker(false);
+                      }
+                      return next;
+                    });
                   }}
                   aria-label="返信"
                   title="返信"
@@ -879,7 +1037,6 @@ function PostCardInner({
             )}
           </div>
 
-          {/* インライン返信フォーム（不透明背景で下の投稿が透けて被るのを防止） */}
           {isInlineReplyOpen && (
             <form
               onSubmit={handleSendInlineReply}
@@ -892,7 +1049,7 @@ function PostCardInner({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setIsInlineReplyOpen(false)}
+                  onClick={handleCloseInlineReply}
                   className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-75 hover:opacity-100 transition cursor-pointer"
                   aria-label="返信フォームを閉じる"
                 >
@@ -901,30 +1058,89 @@ function PostCardInner({
               </div>
 
               <textarea
+                ref={replyTextareaRef}
                 rows={3}
                 value={inlineReplyText}
                 onChange={(e) => setInlineReplyText(e.target.value)}
-                placeholder="返信を入力..."
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-2.5 text-sm focus:outline-none focus:border-blue-500 resize-none"
+                onPaste={handleReplyPaste}
+                placeholder={
+                  isUploadingReplyMedia ? 'アップロード中...' : '返信を入力...'
+                }
+                disabled={isUploadingReplyMedia}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-2.5 text-sm focus:outline-none focus:border-blue-500 resize-none disabled:opacity-50"
                 autoFocus
               />
 
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsInlineReplyOpen(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:opacity-80 transition cursor-pointer"
-                >
-                  キャンセル
-                </button>
-                <button
-                  type="submit"
-                  disabled={!inlineReplyText.trim() || isSendingReply}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition cursor-pointer"
-                >
-                  <Send size={13} />
-                  <span>{isSendingReply ? '送信中...' : '返信する'}</span>
-                </button>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1 relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowReplyEmojiPicker((prev) => !prev)}
+                    className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition flex items-center justify-center cursor-pointer"
+                    title="絵文字を挿入"
+                    aria-label="絵文字を挿入"
+                  >
+                    <Smile size={17} strokeWidth={1.8} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => replyFileInputRef.current?.click()}
+                    disabled={isUploadingReplyMedia}
+                    className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition disabled:opacity-50 flex items-center justify-center cursor-pointer"
+                    title="画像・動画を添付"
+                    aria-label="画像・動画を添付"
+                  >
+                    {isUploadingReplyMedia ? (
+                      <Loader2 size={17} strokeWidth={1.8} className="animate-spin" />
+                    ) : (
+                      <ImagePlus size={17} strokeWidth={1.8} />
+                    )}
+                  </button>
+
+                  <input
+                    type="file"
+                    ref={replyFileInputRef}
+                    onChange={handleReplyFileChange}
+                    accept="image/*,video/*"
+                    className="hidden"
+                  />
+
+                  {showReplyEmojiPicker && (
+                    <EmojiPicker
+                      theme="dark"
+                      pubkey={auth?.pubkey ?? null}
+                      onSelect={handleSelectReplyEmoji}
+                      onClose={() => setShowReplyEmojiPicker(false)}
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCloseInlineReply}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:opacity-80 transition cursor-pointer"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      !inlineReplyText.trim() || isSendingReply || isUploadingReplyMedia
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition cursor-pointer"
+                  >
+                    <Send size={13} />
+                    <span>
+                      {isSendingReply
+                        ? '送信中...'
+                        : isUploadingReplyMedia
+                          ? 'アップロード中...'
+                          : '返信する'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </form>
           )}
