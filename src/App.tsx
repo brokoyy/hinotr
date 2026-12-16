@@ -294,8 +294,8 @@ export default function App() {
     const nowSec = Math.floor(Date.now() / 1000);
     const boundaryTs = nowSec - BOUNDARY_30M_SECONDS;
 
-    let closestTs = boundaryTs;
-    let minDiff = Infinity;
+    // 30分ちょうど、または30分より古い投稿（ts <= boundaryTs）の中で最も新しいものを探す
+    let bestOlderOrEqualTs: number | null = null;
     let oldestTs = Infinity;
 
     for (const p of posts) {
@@ -303,18 +303,25 @@ export default function App() {
       if (ts < oldestTs) {
         oldestTs = ts;
       }
-      const diff = Math.abs(ts - boundaryTs);
-      if (diff < minDiff) {
-        minDiff = diff;
-        closestTs = ts;
+      if (ts <= boundaryTs) {
+        if (bestOlderOrEqualTs === null || ts > bestOlderOrEqualTs) {
+          bestOlderOrEqualTs = ts;
+        }
       }
     }
 
+    const targetTs =
+      bestOlderOrEqualTs !== null
+        ? bestOlderOrEqualTs
+        : Number.isFinite(oldestTs)
+          ? oldestTs
+          : boundaryTs;
+
     setHinotoriDate(getDefaultHinotoriDateString());
-    setHinotoriFocusTimestamp(closestTs);
+    setHinotoriFocusTimestamp(targetTs);
     setMode('HINOTORI');
 
-    if (posts.length === 0 || oldestTs > boundaryTs) {
+    if (posts.length === 0 || bestOlderOrEqualTs === null) {
       loadMoreHinotori?.();
     }
   }, [posts, loadMoreHinotori]);
