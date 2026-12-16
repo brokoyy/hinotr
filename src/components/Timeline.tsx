@@ -267,15 +267,29 @@ export function Timeline({
     const maxAttempts = 20;
 
     let targetKey: string | null = null;
+    let bestOlderOrEqualTs = -Infinity;
+    let fallbackKey: string | null = null;
     let minDiff = Infinity;
 
     for (const post of posts) {
       const ts = getPostTimestamp(post);
+      const key = (post as any).timelineKey || post.id;
+
+      // 指定時刻ちょうど、またはそれより古い投稿の中で最も新しいものを優先
+      if (ts <= hinotoriFocusTimestamp && ts > bestOlderOrEqualTs) {
+        bestOlderOrEqualTs = ts;
+        targetKey = key;
+      }
+
       const diff = Math.abs(ts - hinotoriFocusTimestamp);
       if (diff < minDiff) {
         minDiff = diff;
-        targetKey = (post as any).timelineKey || post.id;
+        fallbackKey = key;
       }
+    }
+
+    if (!targetKey) {
+      targetKey = fallbackKey;
     }
 
     if (!targetKey) {
