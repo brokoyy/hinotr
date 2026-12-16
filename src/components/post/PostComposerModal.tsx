@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
 import { Smile, ImagePlus, Loader2 } from 'lucide-react';
@@ -320,7 +321,7 @@ export function PostComposerModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
       onClick={(e) => e.stopPropagation()}
       className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
@@ -467,6 +468,7 @@ export function PostComposerModal({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
