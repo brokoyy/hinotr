@@ -105,12 +105,16 @@ export const Header: React.FC<HeaderProps> = ({
   const handleModeButtonClick = (targetMode: AppMode) => {
     if (mode !== targetMode) {
       setMode(targetMode);
+      if (targetMode === 'PHANTOM') {
+        scrollToTop();
+      }
+      return;
     }
     scrollToTop();
   };
 
   const todayIso = getTodayIsoDate();
-  const activeHinotoriDate = hinotoriDate || MIN_HINOTORI_DATE;
+  const activeHinotoriDate = hinotoriDate || todayIso;
 
   return (
     <>
@@ -141,7 +145,7 @@ export const Header: React.FC<HeaderProps> = ({
       `}</style>
 
       <header
-        className={`sticky top-0 z-30 backdrop-blur-md transition-colors duration-300 border-b px-4 py-2.5 flex flex-col gap-2 ${
+        className={`sticky top-0 z-30 backdrop-blur-md border-b px-4 py-2.5 flex flex-col gap-2 ${
           isDark
             ? 'bg-slate-950/90 border-white/10 text-white'
             : 'bg-white/90 border-gray-200 text-gray-900 shadow-sm'
