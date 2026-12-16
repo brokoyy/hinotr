@@ -39,21 +39,20 @@ interface TimelineProps {
 
 const TOP_THRESHOLD = 24;
 
-// 境界タイムライン（秒）
-const FADE_OUT_START_SECONDS = 20 * 60; // 20分（1200秒）から薄くなり始める
-const BOUNDARY_30M_SECONDS = 30 * 60;   // 30分（1800秒）でPHANTOM ⇔ HINOTORI切替
-const FADE_IN_END_SECONDS = 40 * 60;    // 40分（2400秒）で濃く復帰・オレンジ完了
+// 25分〜35分の間でグラデーション切替（中央30分でモード切替）
+const GRADIENT_START_SECONDS = 25 * 60; // 25分（1500秒）
+const BOUNDARY_30M_SECONDS = 30 * 60;    // 30分（1800秒）
+const GRADIENT_END_SECONDS = 35 * 60;   // 35分（2100秒）
 
-const MIN_TRANSITION_OPACITY = 0.25;
 const TIME_TICK_INTERVAL_MS = 10000;
 
 type RgbColor = { r: number; g: number; b: number };
 
-const LIGHT_PHANTOM_BG: RgbColor = { r: 224, g: 242, b: 254 };
-const LIGHT_HINOTORI_BG: RgbColor = { r: 255, g: 237, b: 213 };
+const LIGHT_PHANTOM_BG: RgbColor = { r: 224, g: 242, b: 254 }; // sky-100相当
+const LIGHT_HINOTORI_BG: RgbColor = { r: 255, g: 237, b: 213 }; // orange-100相当
 
-const DARK_PHANTOM_BG: RgbColor = { r: 15, g: 23, b: 42 };
-const DARK_HINOTORI_BG: RgbColor = { r: 41, g: 20, b: 10 };
+const DARK_PHANTOM_BG: RgbColor = { r: 15, g: 23, b: 42 };    // slate-900相当
+const DARK_HINOTORI_BG: RgbColor = { r: 45, g: 22, b: 10 };   // 深いオレンジ・ブラウン系
 
 function getPageScrollTop(): number {
   return Math.max(
@@ -95,58 +94,36 @@ function getTimelinePostVisualStyle(
   nowSec: number,
   isDark: boolean
 ): {
-  opacity: number;
   backgroundColor: string;
-  isTransitioning: boolean;
+  isGradientBand: boolean;
 } {
   const elapsed = Math.max(0, nowSec - getPostTimestamp(post));
   const blueBg = isDark ? DARK_PHANTOM_BG : LIGHT_PHANTOM_BG;
   const orangeBg = isDark ? DARK_HINOTORI_BG : LIGHT_HINOTORI_BG;
 
-  if (elapsed < FADE_OUT_START_SECONDS) {
+  if (elapsed <= GRADIENT_START_SECONDS) {
     return {
-      opacity: 1,
-      backgroundColor: `rgba(${blueBg.r}, ${blueBg.g}, ${blueBg.b}, ${isDark ? 0.55 : 0.7})`,
-      isTransitioning: false,
+      backgroundColor: `rgba(${blueBg.r}, ${blueBg.g}, ${blueBg.b}, ${isDark ? 0.55 : 0.72})`,
+      isGradientBand: false,
     };
   }
 
-  if (elapsed < BOUNDARY_30M_SECONDS) {
-    const progress =
-      (elapsed - FADE_OUT_START_SECONDS) /
-      (BOUNDARY_30M_SECONDS - FADE_OUT_START_SECONDS);
-    const opacity = Number(
-      (1 - clamp01(progress) * (1 - MIN_TRANSITION_OPACITY)).toFixed(3)
-    );
-    return {
-      opacity,
-      backgroundColor: `rgba(${blueBg.r}, ${blueBg.g}, ${blueBg.b}, ${isDark ? 0.55 : 0.7})`,
-      isTransitioning: true,
-    };
-  }
-
-  if (elapsed < FADE_IN_END_SECONDS) {
-    const progress =
-      (elapsed - BOUNDARY_30M_SECONDS) /
-      (FADE_IN_END_SECONDS - BOUNDARY_30M_SECONDS);
-    const t = clamp01(progress);
-    const opacity = Number(
-      (MIN_TRANSITION_OPACITY + t * (1 - MIN_TRANSITION_OPACITY)).toFixed(3)
+  if (elapsed < GRADIENT_END_SECONDS) {
+    const t = clamp01(
+      (elapsed - GRADIENT_START_SECONDS) / (GRADIENT_END_SECONDS - GRADIENT_START_SECONDS)
     );
     const mixed = lerpRgb(blueBg, orangeBg, t);
-    const alpha = isDark ? 0.55 + t * 0.2 : 0.7 + t * 0.15;
+    const alpha = isDark ? 0.55 + t * 0.25 : 0.72 + t * 0.16;
 
     return {
-      opacity,
       backgroundColor: `rgba(${mixed.r}, ${mixed.g}, ${mixed.b}, ${alpha.toFixed(2)})`,
-      isTransitioning: true,
+      isGradientBand: true,
     };
   }
 
   return {
-    opacity: 1,
-    backgroundColor: `rgba(${orangeBg.r}, ${orangeBg.g}, ${orangeBg.b}, ${isDark ? 0.75 : 0.85})`,
-    isTransitioning: false,
+    backgroundColor: `rgba(${orangeBg.r}, ${orangeBg.g}, ${orangeBg.b}, ${isDark ? 0.8 : 0.88})`,
+    isGradientBand: false,
   };
 }
 
@@ -206,7 +183,7 @@ export function Timeline({
     if (currentPosts.length === 0) return;
 
     const headerBottom =
-      document.querySelector('header')?.getBoundingClientRect().bottom ?? 96;
+      document.querySelector('header')?.getBoundingClientRect().bottom ?? 108;
     const probeY = headerBottom + 24;
 
     let activePost: TimelinePost | null = null;
@@ -312,7 +289,7 @@ export function Timeline({
 
       if (el) {
         const headerHeight =
-          document.querySelector('header')?.getBoundingClientRect().height ?? 88;
+          document.querySelector('header')?.getBoundingClientRect().height ?? 108;
         const top =
           el.getBoundingClientRect().top + getPageScrollTop() - headerHeight - 8;
         window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
@@ -351,7 +328,7 @@ export function Timeline({
   return (
     <div className="flex-1 relative">
       {!scrolledToTop && pendingPosts.length > 0 && (
-        <div className="fixed top-20 left-0 right-0 z-30 flex justify-center pointer-events-none px-4">
+        <div className="fixed top-28 left-0 right-0 z-30 flex justify-center pointer-events-none px-4">
           <button
             type="button"
             onClick={handleBannerClick}
@@ -381,11 +358,9 @@ export function Timeline({
                 }
               }}
               style={{
-                opacity: visual.opacity,
                 backgroundColor: visual.backgroundColor,
-                contain: 'layout style',
               }}
-              className={visual.isTransitioning ? 'transition-[opacity,background-color] duration-700' : undefined}
+              className={visual.isGradientBand ? 'transition-colors duration-500' : undefined}
             >
               <PostCard
                 post={post as PostCardPost}
