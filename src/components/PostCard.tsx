@@ -15,6 +15,11 @@ import {
   Smile,
   ImagePlus,
   Loader2,
+  MoreHorizontal,
+  Bookmark,
+  Share2,
+  Code2,
+  Check,
 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
@@ -93,10 +98,15 @@ interface ReactionSyncDetail {
 }
 
 const REACTION_SYNC_EVENT = 'hinotr:reaction-updated';
+const BOOKMARKS_STORAGE_KEY = 'hinotr_bookmarks';
+const BOOKMARKS_SYNC_EVENT = 'hinotr:bookmarks-updated';
+const NOSTR_WIDGETS_SCRIPT_TAG =
+  '<script type="module" src="https://cdn.jsdelivr.net/npm/nostr-widgets/dist/nostr-widgets.js"></script>';
 
 const profileCache = new Map<string, Profile>();
 const countsCache = new Map<string, CachedCounts>();
 const parentAuthorCache = new Map<string, string | null>();
+const latestBookmarkListCache = new Map<string, NostrEvent>();
 
 function broadcastReactionUpdate(detail: ReactionSyncDetail) {
   try {
@@ -104,6 +114,126 @@ function broadcastReactionUpdate(detail: ReactionSyncDetail) {
       new CustomEvent<ReactionSyncDetail>(REACTION_SYNC_EVENT, { detail })
     );
   } catch {}
+}
+
+function loadBookmarkedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBookmarkedIds(ids: string[]) {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  try {
+    localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(uniqueIds));
+    window.dispatchEvent(
+      new CustomEvent<string[]>(BOOKMARKS_SYNC_EVENT, { detail: uniqueIds })
+    );
+  } catch {}
+}
+
+function extractEventIdsFromListEvents(events: NostrEvent[]): string[] {
+  const ids: string[] = [];
+  for (const ev of events) {
+    if (!Array.isArray(ev?.tags)) continue;
+    for (const tag of ev.tags) {
+      if (tag[0] === 'e' && typeof tag[1] === 'string' && tag[1]) {
+        ids.push(tag[1]);
+      }
+    }
+  }
+  return Array.from(new Set(ids));
+}
+
+async function fetchNip51Bookmarks(
+  pubkey: string,
+  relays: string[]
+): Promise<{ ids: string[]; latestKind10003: NostrEvent | null }> {
+  const events = await pool.querySync(relays, {
+    kinds: [10003, 30003, 30001],
+    authors: [pubkey],
+    limit: 30,
+  } as any);
+
+  const kind10003Events = events
+    .filter((ev) => ev.kind === 10003)
+    .sort((a, b) => b.created_at - a.created_at);
+
+  const latestKind10003 =
+    kind10003Events[0] || latestBookmarkListCache.get(pubkey) || null;
+
+  if (latestKind10003) {
+    latestBookmarkListCache.set(pubkey, latestKind10003);
+  }
+
+  const ids = extractEventIdsFromListEvents(events);
+  return { ids, latestKind10003 };
+}
+
+function getCleanNostrEvent(post: PostCardPost): NostrEvent {
+  const {
+    repostedBy: _repostedBy,
+    reactions: _reactions,
+    replyCount: _replyCount,
+    timelineKey: _timelineKey,
+    sortTimestamp: _sortTimestamp,
+    ...cleanEvent
+  } = post as any;
+
+  return {
+    id: cleanEvent.id,
+    pubkey: cleanEvent.pubkey,
+    created_at: cleanEvent.created_at,
+    kind: cleanEvent.kind,
+    tags: Array.isArray(cleanEvent.tags) ? cleanEvent.tags : [],
+    content: cleanEvent.content ?? '',
+    sig: cleanEvent.sig ?? '',
+  };
+}
+
+function buildEmbedHtml(post: PostCardPost): string {
+  const cleanEvent = getCleanNostrEvent(post);
+  const serializedJson = JSON.stringify(cleanEvent).replace(/'/g, '&#39;');
+  return `${NOSTR_WIDGETS_SCRIPT_TAG}<nostr-note data='${serializedJson}'></nostr-note>`;
+}
+
+function buildShareNoteUrl(eventId: string): string {
+  try {
+    const noteId = nip19.noteEncode(eventId);
+    return `${window.location.origin}/?note=${encodeURIComponent(noteId)}`;
+  } catch {
+    return `${window.location.origin}/?note=${encodeURIComponent(eventId)}`;
+  }
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 const ANY_NOSTR_BEACON_REGEX =
@@ -282,6 +412,57 @@ function PostCardInner({
     loadProfilePicturesSetting()
   );
 
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isBookmarked, setIsBookmarked] = useState<boolean>(() =>
+    loadBookmarkedIds().includes(post.id)
+  );
+  const [isSyncingBookmark, setIsSyncingBookmark] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [embedCopied, setEmbedCopied] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setIsBookmarked(loadBookmarkedIds().includes(post.id));
+    setIsMoreMenuOpen(false);
+    setShareCopied(false);
+    setEmbedCopied(false);
+  }, [post.id]);
+
+  useEffect(() => {
+    const handleBookmarksSync = (event: Event) => {
+      const customEvent = event as CustomEvent<string[]>;
+      const ids = Array.isArray(customEvent.detail) ? customEvent.detail : loadBookmarkedIds();
+      setIsBookmarked(ids.includes(post.id));
+    };
+    window.addEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
+    return () => {
+      window.removeEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
+    };
+  }, [post.id]);
+
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setIsMoreMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMoreMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMoreMenuOpen]);
+
   useEffect(() => {
     const cached = profileCache.get(post.pubkey) ?? null;
     setProfile(cached);
@@ -416,6 +597,30 @@ function PostCardInner({
         .catch(() => {});
     }
   }, [auth?.pubkey]);
+
+  useEffect(() => {
+    if (!activePubkey) return;
+    let isMounted = true;
+    const relays = getReadTargetRelays();
+
+    fetchNip51Bookmarks(activePubkey, relays)
+      .then(({ ids }) => {
+        if (!isMounted) return;
+        const currentLocal = loadBookmarkedIds();
+        const merged = Array.from(new Set([...currentLocal, ...ids]));
+        if (merged.length !== currentLocal.length) {
+          saveBookmarkedIds(merged);
+        }
+        if (ids.includes(post.id)) {
+          setIsBookmarked(true);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activePubkey, post.id]);
 
   useEffect(() => {
     let isMounted = true;
@@ -565,6 +770,90 @@ function PostCardInner({
     if (!Array.isArray(tags)) return null;
     const clientTag = tags.find((tag) => tag[0] === 'client');
     return clientTag?.[1] || null;
+  };
+
+  const handleToggleBookmark = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isSyncingBookmark) return;
+
+    const currentIds = loadBookmarkedIds();
+    const currentlyBookmarked = isBookmarked || currentIds.includes(post.id);
+    const nextBookmarked = !currentlyBookmarked;
+    const nextLocalIds = nextBookmarked
+      ? Array.from(new Set([post.id, ...currentIds]))
+      : currentIds.filter((id) => id !== post.id);
+
+    // 1. ローカル状態を即座に更新
+    saveBookmarkedIds(nextLocalIds);
+    setIsBookmarked(nextBookmarked);
+    setIsMoreMenuOpen(false);
+
+    // 2. ログイン中なら NIP-51 kind:10003 を署名＆リレーへ送信
+    if (!activePubkey) return;
+
+    setIsSyncingBookmark(true);
+    try {
+      const readRelays = getReadTargetRelays();
+      const { latestKind10003 } = await fetchNip51Bookmarks(activePubkey, readRelays);
+
+      const baseTags = Array.isArray(latestKind10003?.tags) ? latestKind10003.tags : [];
+      const filteredTags = baseTags.filter((t) => !(t[0] === 'e' && t[1] === post.id));
+      const nextTags = nextBookmarked
+        ? [...filteredTags, ['e', post.id]]
+        : filteredTags;
+
+      const template = {
+        kind: 10003,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: nextTags,
+        content: latestKind10003?.content ?? '',
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('ブックマークリスト（kind:10003）の署名に失敗しました。');
+      }
+
+      latestBookmarkListCache.set(activePubkey, signedEvent);
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+    } catch (err) {
+      console.error('NIP-51 ブックマーク同期エラー:', err);
+      saveBookmarkedIds(currentIds);
+      setIsBookmarked(currentlyBookmarked);
+      alert('リレーへのブックマーク同期に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsSyncingBookmark(false);
+    }
+  };
+
+  const handleShareLink = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const shareUrl = buildShareNoteUrl(post.id);
+    const ok = await copyTextToClipboard(shareUrl);
+    if (ok) {
+      setShareCopied(true);
+      setTimeout(() => {
+        setShareCopied(false);
+        setIsMoreMenuOpen(false);
+      }, 900);
+    } else {
+      alert('リンクのコピーに失敗しました。');
+    }
+  };
+
+  const handleCopyEmbedHtml = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const embedHtml = buildEmbedHtml(post);
+    const ok = await copyTextToClipboard(embedHtml);
+    if (ok) {
+      setEmbedCopied(true);
+      setTimeout(() => {
+        setEmbedCopied(false);
+        setIsMoreMenuOpen(false);
+      }, 900);
+    } else {
+      alert('埋め込みHTMLのコピーに失敗しました。');
+    }
   };
 
   const handleUserClick = (e: React.MouseEvent) => {
@@ -946,7 +1235,7 @@ function PostCardInner({
     <article
       onClick={handleCardClick}
       className={`relative p-4 border-b border-slate-200 dark:border-slate-800/80 transition-colors min-w-0 ${
-        isInlineReplyOpen ? 'z-20 bg-white dark:bg-slate-900' : ''
+        isInlineReplyOpen || isMoreMenuOpen ? 'z-20 bg-white dark:bg-slate-900' : ''
       } ${
         isNsfw && !isNsfwRevealed
           ? ''
@@ -1047,9 +1336,9 @@ function PostCardInner({
 
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
+            className="flex items-start justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
           >
-            <div className="flex items-center min-w-0">
+            <div className="flex items-center min-w-0 pt-0.5">
               <div className="w-20 flex items-center flex-shrink-0">
                 <button
                   type="button"
@@ -1171,11 +1460,84 @@ function PostCardInner({
               </div>
             </div>
 
-            {clientName && (
-              <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
-                via <span className="font-semibold">{clientName}</span>
-              </span>
-            )}
+            <div
+              ref={moreMenuRef}
+              className="relative flex flex-col items-end gap-1 ml-auto flex-shrink-0"
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsMoreMenuOpen((prev) => !prev);
+                }}
+                aria-label="その他の操作"
+                title="その他の操作"
+                className={`inline-flex items-center justify-center w-7 h-6 rounded-full transition cursor-pointer ${
+                  isMoreMenuOpen
+                    ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white'
+                    : 'hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <MoreHorizontal size={15} strokeWidth={2} />
+              </button>
+
+              {clientName && (
+                <span className="opacity-60 text-[11px] truncate max-w-[120px] leading-tight">
+                  via <span className="font-semibold">{clientName}</span>
+                </span>
+              )}
+
+              {isMoreMenuOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 bottom-full mb-1.5 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xl py-1 z-30 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={handleToggleBookmark}
+                    disabled={isSyncingBookmark}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {isSyncingBookmark ? (
+                      <Loader2 size={14} strokeWidth={1.8} className="animate-spin" />
+                    ) : (
+                      <Bookmark
+                        size={14}
+                        strokeWidth={1.8}
+                        className={isBookmarked ? 'text-amber-400 fill-amber-400' : ''}
+                      />
+                    )}
+                    <span>{isBookmarked ? 'ブックマーク解除' : 'ブックマーク'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleShareLink}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    {shareCopied ? (
+                      <Check size={14} strokeWidth={2} className="text-emerald-400" />
+                    ) : (
+                      <Share2 size={14} strokeWidth={1.8} />
+                    )}
+                    <span>{shareCopied ? 'リンクをコピーしました' : 'リンクを共有'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyEmbedHtml}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    {embedCopied ? (
+                      <Check size={14} strokeWidth={2} className="text-emerald-400" />
+                    ) : (
+                      <Code2 size={14} strokeWidth={1.8} />
+                    )}
+                    <span>{embedCopied ? 'HTMLをコピーしました' : '投稿を埋め込む'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {isInlineReplyOpen && (
