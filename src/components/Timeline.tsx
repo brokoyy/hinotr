@@ -357,7 +357,7 @@ export function Timeline({
       )}
 
       <div>
-        {posts.map((post) => {
+        {posts.map((post, idx) => {
           const itemKey = (post as any).timelineKey || post.id;
           const visual = getTimelinePostVisualStyle(post, nowSec, isDark);
 
@@ -380,6 +380,7 @@ export function Timeline({
                 post={post as PostCardPost}
                 mode={mode}
                 auth={auth}
+                isFirstPost={idx === 0}
                 onOpenThread={onOpenThread}
                 onSelectHashtag={onSelectHashtag}
                 onSelectUser={onSelectUser}
