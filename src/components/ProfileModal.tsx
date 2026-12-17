@@ -802,9 +802,10 @@ export function ProfileModal({
           }
         }
 
-        const orderedEvents = mergedIds
+                const orderedEvents = mergedIds
           .map((id) => eventById.get(id))
-          .filter((ev): ev is NostrEvent => Boolean(ev));
+          .filter((ev): ev is NostrEvent => Boolean(ev))
+          .sort((a, b) => b.created_at - a.created_at);
 
         const authorPubkeys = orderedEvents
           .map((ev) => ev.pubkey)
