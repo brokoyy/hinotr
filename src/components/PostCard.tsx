@@ -83,6 +83,7 @@ interface PostCardProps {
   onSelectUser?: (pubkey: string, profile?: Profile | null) => void;
   mode: AppMode;
   auth?: StoredAuth | null;
+  isFirstPost?: boolean;
 }
 
 interface CachedCounts {
@@ -396,6 +397,7 @@ function PostCardInner({
   onSelectUser,
   mode,
   auth,
+  isFirstPost = false,
 }: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(() => profileCache.get(post.pubkey) ?? null);
   const [isProfileResolved, setIsProfileResolved] = useState<boolean>(() =>
@@ -1487,7 +1489,9 @@ function PostCardInner({
               {isMoreMenuOpen && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 bottom-full mb-1.5 w-48 rounded-xl border border-slate-700 bg-[#151D28] text-slate-100 shadow-2xl py-1 z-50 text-xs"
+                  className={`absolute right-0 ${
+                    isFirstPost ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                  } w-48 rounded-xl border border-slate-700 bg-[#151D28] text-slate-100 shadow-2xl py-1 z-50 text-xs`}
                 >
                   <button
                     type="button"
