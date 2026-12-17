@@ -1,9 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { nip19 } from 'nostr-tools';
 import { Disc3, Calendar, ChevronDown, X } from 'lucide-react';
 import type { AppMode, Theme } from '../types/nostr';
 import type { UserProfile } from '../hooks/useNostrTimeline';
 import { BZ_RELEASES, type BzReleaseItem } from '../data/bzReleases';
+import {
+  loadProfilePicturesSetting,
+  AVATAR_SETTINGS_CHANGED_EVENT,
+} from '../lib/avatarSettings';
+import { DummyAvatar } from './DummyAvatar';
 import { DatePickerModal } from './DatePickerModal';
 
 interface HeaderProps {
@@ -77,6 +82,25 @@ export const Header: React.FC<HeaderProps> = ({
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
+  const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
+    loadProfilePicturesSetting()
+  );
+
+  useEffect(() => {
+    const handleAvatarSettingChanged = (event: Event) => {
+      const customEvent = event as CustomEvent<boolean>;
+      if (typeof customEvent.detail === 'boolean') {
+        setLoadProfilePictures(customEvent.detail);
+      } else {
+        setLoadProfilePictures(loadProfilePicturesSetting());
+      }
+    };
+
+    window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    return () => {
+      window.removeEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    };
+  }, []);
 
   const formatNpub = (hexKey: string) => {
     try {
@@ -254,14 +278,18 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
                 title="設定"
               >
-                {userProfile?.picture ? (
+                {loadProfilePictures && userProfile?.picture ? (
                   <img
                     src={userProfile.picture}
                     alt="Profile"
                     className="w-7 h-7 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="w-7 h-7 rounded-full bg-slate-300 dark:bg-slate-700 animate-pulse" />
+                  <DummyAvatar
+                    pubkey={pubkey}
+                    alt="Profile"
+                    className="w-7 h-7 rounded-full object-cover"
+                  />
                 )}
                 <span className="text-xs font-mono opacity-80 hidden sm:inline">
                   {formatNpub(pubkey)}
