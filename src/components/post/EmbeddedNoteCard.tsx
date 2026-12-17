@@ -4,6 +4,11 @@ import type { Event as NostrEvent } from 'nostr-tools';
 import { RotateCw, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { pool, DEFAULT_RELAYS, getReadRelays, normalizeRelayUrl } from '../../lib/nostr';
+import {
+  loadProfilePicturesSetting,
+  AVATAR_SETTINGS_CHANGED_EVENT,
+} from '../../lib/avatarSettings';
+import { DummyAvatar } from '../DummyAvatar';
 import { PostContent } from './PostContent';
 import { parseSfxSong, extractSfxSongTitleFromTags } from './SfxSongCard';
 
@@ -49,6 +54,25 @@ export function EmbeddedNoteCard({
   const [profile, setProfile] = useState<EmbeddedProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [attemptKey, setAttemptKey] = useState(0);
+  const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
+    loadProfilePicturesSetting()
+  );
+
+  useEffect(() => {
+    const handleAvatarSettingChanged = (event: Event) => {
+      const customEvent = event as CustomEvent<boolean>;
+      if (typeof customEvent.detail === 'boolean') {
+        setLoadProfilePictures(customEvent.detail);
+      } else {
+        setLoadProfilePictures(loadProfilePicturesSetting());
+      }
+    };
+
+    window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    return () => {
+      window.removeEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    };
+  }, []);
 
   const cleanBeacon = beacon.replace(/^nostr:/i, '').trim();
 
@@ -310,14 +334,18 @@ export function EmbeddedNoteCard({
             onSelectUser ? 'hover:opacity-85 cursor-pointer' : ''
           }`}
         >
-          {profile?.picture ? (
+          {loadProfilePictures && profile?.picture ? (
             <img
               src={profile.picture}
               alt=""
               className="w-5 h-5 rounded-full object-cover flex-shrink-0"
             />
           ) : (
-            <div className="w-5 h-5 rounded-full bg-slate-700 flex-shrink-0" />
+            <DummyAvatar
+              pubkey={targetEvent.pubkey}
+              alt={displayName}
+              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
+            />
           )}
           <span className="font-bold truncate max-w-[120px]">{displayName}</span>
           <span className="truncate" style={{ color: '#94a3b8' }}>
