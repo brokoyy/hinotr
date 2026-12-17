@@ -268,6 +268,11 @@ function PostCardInner({
   auth,
 }: PostCardProps) {
   const [profile, setProfile] = useState<Profile | null>(() => profileCache.get(post.pubkey) ?? null);
+  const [isProfileResolved, setIsProfileResolved] = useState<boolean>(() =>
+    profileCache.has(post.pubkey)
+  );
+  const [avatarImgError, setAvatarImgError] = useState<boolean>(false);
+
   const [reposterProfile, setReposterProfile] = useState<Profile | null>(() =>
     post.repostedBy?.pubkey ? profileCache.get(post.repostedBy.pubkey) ?? null : null
   );
@@ -278,6 +283,13 @@ function PostCardInner({
   );
 
   useEffect(() => {
+    const cached = profileCache.get(post.pubkey) ?? null;
+    setProfile(cached);
+    setIsProfileResolved(Boolean(cached));
+    setAvatarImgError(false);
+  }, [post.pubkey]);
+
+  useEffect(() => {
     const handleAvatarSettingChanged = (event: Event) => {
       const customEvent = event as CustomEvent<boolean>;
       if (typeof customEvent.detail === 'boolean') {
@@ -285,6 +297,7 @@ function PostCardInner({
       } else {
         setLoadProfilePictures(loadProfilePicturesSetting());
       }
+      setAvatarImgError(false);
     };
 
     window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
@@ -413,8 +426,12 @@ function PostCardInner({
 
     const runHydration = async () => {
       const authorProf = await fetchProfileCached(post.pubkey, relays);
-      if (isMounted && authorProf) {
-        setProfile(authorProf);
+      if (isMounted) {
+        if (authorProf) {
+          setProfile(authorProf);
+          setAvatarImgError(false);
+        }
+        setIsProfileResolved(true);
       }
 
       if (post.repostedBy?.pubkey) {
@@ -880,6 +897,51 @@ function PostCardInner({
     onOpenThread?.(post);
   };
 
+  const renderAvatar = () => {
+    if (!loadProfilePictures) {
+      return (
+        <DummyAvatar
+          pubkey={post.pubkey}
+          alt={displayName}
+          onClick={handleUserClick}
+          className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+        />
+      );
+    }
+
+    if (profile?.picture && !avatarImgError) {
+      return (
+        <img
+          src={profile.picture}
+          alt={displayName}
+          decoding="async"
+          onClick={handleUserClick}
+          onError={() => setAvatarImgError(true)}
+          className="w-10 h-10 rounded-full object-cover bg-slate-700 flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+        />
+      );
+    }
+
+    if (!isProfileResolved) {
+      return (
+        <div
+          onClick={handleUserClick}
+          aria-hidden="true"
+          className="w-10 h-10 rounded-full bg-slate-700/50 flex-shrink-0 cursor-pointer"
+        />
+      );
+    }
+
+    return (
+      <DummyAvatar
+        pubkey={post.pubkey}
+        alt={displayName}
+        onClick={handleUserClick}
+        className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+      />
+    );
+  };
+
   return (
     <article
       onClick={handleCardClick}
@@ -899,22 +961,7 @@ function PostCardInner({
       )}
 
       <div className="flex items-start gap-3 min-w-0">
-        {loadProfilePictures && profile?.picture ? (
-          <img
-            src={profile.picture}
-            alt={displayName}
-            decoding="async"
-            onClick={handleUserClick}
-            className="w-10 h-10 rounded-full object-cover bg-slate-700 flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-          />
-        ) : (
-          <DummyAvatar
-            pubkey={post.pubkey}
-            alt={displayName}
-            onClick={handleUserClick}
-            className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-          />
-        )}
+        {renderAvatar()}
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
