@@ -87,11 +87,74 @@ interface ProfileFeedItem {
   repostEvent?: NostrEvent;
 }
 
+type ProfileTab = 'posts' | 'media' | 'bookmarks';
+
 const POST_FETCH_LIMIT = 178;
 const SCROLL_TOP_THRESHOLD = 120;
 const MAX_BADGE_SLOTS = 11;
+const BOOKMARKS_STORAGE_KEY = 'hinotr_bookmarks';
+const BOOKMARKS_SYNC_EVENT = 'hinotr:bookmarks-updated';
+const IMAGE_URL_REGEX =
+  /https?:\/\/[^\s<>()]+(?:\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s<>()]*)?|\/(?:image|media)\/[^\s<>()]+|i\.imgur\.com\/[^\s<>()]+)/i;
+
 const ABOUT_TOKEN_REGEX =
   /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])|(?:nostr:)?((?:npub1|nprofile1|nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+
+function loadBookmarkedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBookmarkedIds(ids: string[]) {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  try {
+    localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(uniqueIds));
+    window.dispatchEvent(
+      new CustomEvent<string[]>(BOOKMARKS_SYNC_EVENT, { detail: uniqueIds })
+    );
+  } catch {}
+}
+
+function extractEventIdsFromListEvents(events: NostrEvent[]): string[] {
+  const ids: string[] = [];
+  for (const ev of events) {
+    if (!Array.isArray(ev?.tags)) continue;
+    for (const tag of ev.tags) {
+      if (tag[0] === 'e' && typeof tag[1] === 'string' && tag[1]) {
+        ids.push(tag[1]);
+      }
+    }
+  }
+  return Array.from(new Set(ids));
+}
+
+function eventHasImage(ev: NostrEvent): boolean {
+  if (IMAGE_URL_REGEX.test(ev.content || '')) {
+    return true;
+  }
+  if (Array.isArray(ev.tags)) {
+    for (const t of ev.tags) {
+      if (t[0] === 'imeta') {
+        const joined = t.join(' ');
+        if (IMAGE_URL_REGEX.test(joined) || joined.includes('image/')) {
+          return true;
+        }
+      }
+      if ((t[0] === 'url' || t[0] === 'r') && typeof t[1] === 'string' && IMAGE_URL_REGEX.test(t[1])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 function normalizeHttpUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -281,6 +344,8 @@ export function ProfileModal({
   const modalScrollRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
+  const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
+
   const [metadata, setMetadata] = useState<ProfileMetadata | null>(initialProfile ?? null);
   const [rawContentObj, setRawContentObj] = useState<Record<string, any>>({});
   const [loadingProfile, setLoadingProfile] = useState(false);
@@ -304,6 +369,10 @@ export function ProfileModal({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMorePosts, setHasMorePosts] = useState(false);
   const [oldestPostCreatedAt, setOldestPostCreatedAt] = useState<number | null>(null);
+
+  const [bookmarkIds, setBookmarkIds] = useState<string[]>(() => loadBookmarkedIds());
+  const [bookmarkItems, setBookmarkItems] = useState<ProfileFeedItem[]>([]);
+  const [loadingBookmarks, setLoadingBookmarks] = useState(false);
 
   const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
   const [myReactionsMap, setMyReactionsMap] = useState<Record<string, StoredReactionInfo>>({});
@@ -333,6 +402,18 @@ export function ProfileModal({
     window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
     return () => {
       window.removeEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleBookmarksSync = (event: Event) => {
+      const customEvent = event as CustomEvent<string[]>;
+      const ids = Array.isArray(customEvent.detail) ? customEvent.detail : loadBookmarkedIds();
+      setBookmarkIds(ids);
+    };
+    window.addEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
+    return () => {
+      window.removeEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
     };
   }, []);
 
@@ -539,9 +620,11 @@ export function ProfileModal({
       setRepostTargetEvent(null);
       setComposerMode(null);
       setComposerTargetEvent(null);
+      setActiveTab('posts');
       return;
     }
 
+    setActiveTab('posts');
     setShowScrollTop(false);
     setGuestPromptMsg(null);
     if (modalScrollRef.current) {
@@ -647,7 +730,7 @@ export function ProfileModal({
         if (displayPosts.length > 0) {
           await hydrateReactionsForPosts(displayPosts, relays, (rxMap, initialMine) => {
             if (!isMounted) return;
-            setReactionsByPost(rxMap);
+            setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
             setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
           });
         }
@@ -667,6 +750,107 @@ export function ProfileModal({
       isMounted = false;
     };
   }, [isOpen, pubkey, auth?.pubkey]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'bookmarks') return;
+
+    let isMounted = true;
+    const relays = getReadTargetRelays();
+
+    const loadBookmarks = async () => {
+      setLoadingBookmarks(true);
+      try {
+        const localIds = loadBookmarkedIds();
+        let remoteIds: string[] = [];
+
+        if (auth?.pubkey) {
+          const listEvents = await pool.querySync(relays, {
+            kinds: [10003, 30003, 30001],
+            authors: [auth.pubkey],
+            limit: 30,
+          } as any);
+          remoteIds = extractEventIdsFromListEvents(listEvents);
+        }
+
+        const mergedIds = Array.from(new Set([...localIds, ...remoteIds]));
+        if (mergedIds.length !== localIds.length) {
+          saveBookmarkedIds(mergedIds);
+        }
+        if (isMounted) {
+          setBookmarkIds(mergedIds);
+        }
+
+        if (mergedIds.length === 0) {
+          if (isMounted) {
+            setBookmarkItems([]);
+            setLoadingBookmarks(false);
+          }
+          return;
+        }
+
+        const targetEvents = await pool.querySync(relays, {
+          ids: mergedIds,
+          limit: Math.max(50, mergedIds.length * 2),
+        } as any);
+
+        if (!isMounted) return;
+
+        const eventById = new Map<string, NostrEvent>();
+        for (const ev of targetEvents) {
+          if (ev?.id && !eventById.has(ev.id)) {
+            eventById.set(ev.id, ev);
+          }
+        }
+
+        const orderedEvents = mergedIds
+          .map((id) => eventById.get(id))
+          .filter((ev): ev is NostrEvent => Boolean(ev));
+
+        const authorPubkeys = orderedEvents
+          .map((ev) => ev.pubkey)
+          .filter((pk) => pk && pk !== pubkey);
+
+        let extraAuthors: Record<string, AuthorInfo> = {};
+        if (authorPubkeys.length > 0) {
+          await hydrateAuthors(authorPubkeys, relays, (map) => {
+            extraAuthors = map;
+          });
+        }
+
+        if (!isMounted) return;
+
+        setAuthorsMap((prev) => ({ ...prev, ...extraAuthors }));
+
+        const items: ProfileFeedItem[] = orderedEvents.map((ev) => ({
+          entryKey: `bookmark-${ev.id}`,
+          sortTime: ev.created_at,
+          displayEvent: ev,
+        }));
+
+        setBookmarkItems(items);
+
+        if (orderedEvents.length > 0) {
+          await hydrateReactionsForPosts(orderedEvents, relays, (rxMap, initialMine) => {
+            if (!isMounted) return;
+            setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+          });
+        }
+      } catch (e) {
+        console.error('ブックマーク読み込み失敗:', e);
+      } finally {
+        if (isMounted) {
+          setLoadingBookmarks(false);
+        }
+      }
+    };
+
+    loadBookmarks();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, activeTab, auth?.pubkey, pubkey]);
 
   const handleModalScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const scrollTop = e.currentTarget.scrollTop || 0;
@@ -742,6 +926,11 @@ export function ProfileModal({
   const profileAuthor = toAuthorInfo(pubkey, metadata ?? undefined);
   const displayName = profileAuthor.name;
   const handle = profileAuthor.handle;
+
+  const mediaFeedItems = feedItems.filter((item) => eventHasImage(item.displayEvent));
+  const visibleBookmarkItems = bookmarkItems.filter((item) =>
+    bookmarkIds.includes(item.displayEvent.id)
+  );
 
   const hasOverflowBadges = !isBadgesExpanded && badges.length > MAX_BADGE_SLOTS;
   const displayedBadges = hasOverflowBadges
@@ -1148,6 +1337,15 @@ export function ProfileModal({
     ? 'bg-orange-400/20 hover:bg-orange-400/30 text-orange-200 border border-orange-300/30'
     : 'bg-[#FEE9D6] hover:bg-[#FDD8B5] text-orange-950 border border-orange-200/90';
 
+  const activeTabUnderlineClass =
+    mode === 'HINOTORI'
+      ? isDark
+        ? 'border-orange-400 text-orange-300'
+        : 'border-orange-500 text-orange-700'
+      : isDark
+        ? 'border-sky-400 text-sky-300'
+        : 'border-sky-600 text-sky-800';
+
   return (
     <div
       ref={modalScrollRef}
@@ -1490,47 +1688,129 @@ export function ProfileModal({
 
             <div>
               <div
-                className={`px-4 py-2.5 text-xs font-bold opacity-75 border-b ${
+                role="tablist"
+                aria-label="プロフィール一覧タブ"
+                className={`grid grid-cols-3 border-b text-xs font-bold ${
                   isDark
                     ? 'border-slate-800/80 bg-white/[0.02]'
                     : 'border-slate-200 bg-black/[0.02]'
                 }`}
               >
-                投稿一覧
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'posts'}
+                  onClick={() => setActiveTab('posts')}
+                  className={`py-3 text-center border-b-2 transition cursor-pointer ${
+                    activeTab === 'posts'
+                      ? activeTabUnderlineClass
+                      : 'border-transparent opacity-60 hover:opacity-100'
+                  }`}
+                >
+                  投稿一覧
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'media'}
+                  onClick={() => setActiveTab('media')}
+                  className={`py-3 text-center border-b-2 transition cursor-pointer ${
+                    activeTab === 'media'
+                      ? activeTabUnderlineClass
+                      : 'border-transparent opacity-60 hover:opacity-100'
+                  }`}
+                >
+                  画像
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'bookmarks'}
+                  onClick={() => setActiveTab('bookmarks')}
+                  className={`py-3 text-center border-b-2 transition cursor-pointer ${
+                    activeTab === 'bookmarks'
+                      ? activeTabUnderlineClass
+                      : 'border-transparent opacity-60 hover:opacity-100'
+                  }`}
+                >
+                  ブックマーク
+                </button>
               </div>
 
-              {loadingPosts && feedItems.length === 0 ? (
-                <div className="p-8 text-center text-xs opacity-60">投稿を読み込み中...</div>
-              ) : feedItems.length === 0 ? (
-                <div className="p-8 text-center text-xs opacity-50">投稿はまだありません</div>
-              ) : (
+              {activeTab === 'posts' && (
                 <>
-                  {feedItems.map(renderFeedItem)}
-                  {hasMorePosts && (
-                    <div className="p-4 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={handleLoadMorePosts}
-                        disabled={isLoadingMore}
-                        className={`flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold border transition disabled:opacity-50 ${
-                          isDark
-                            ? 'border-slate-700 bg-transparent hover:bg-white/[0.04] text-slate-200'
-                            : 'border-slate-300 bg-transparent hover:bg-black/[0.02] text-slate-800'
-                        }`}
-                      >
-                        {isLoadingMore ? (
-                          <>
-                            <Loader2 size={14} className="animate-spin" />
-                            <span>読み込み中...</span>
-                          </>
-                        ) : (
-                          <>
-                            <ChevronDown size={14} />
-                            <span>もっと読み込む</span>
-                          </>
-                        )}
-                      </button>
+                  {loadingPosts && feedItems.length === 0 ? (
+                    <div className="p-8 text-center text-xs opacity-60">
+                      投稿を読み込み中...
                     </div>
+                  ) : feedItems.length === 0 ? (
+                    <div className="p-8 text-center text-xs opacity-50">
+                      投稿はまだありません
+                    </div>
+                  ) : (
+                    <>
+                      {feedItems.map(renderFeedItem)}
+                      {hasMorePosts && (
+                        <div className="p-4 flex justify-center">
+                          <button
+                            type="button"
+                            onClick={handleLoadMorePosts}
+                            disabled={isLoadingMore}
+                            className={`flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold border transition disabled:opacity-50 ${
+                              isDark
+                                ? 'border-slate-700 bg-transparent hover:bg-white/[0.04] text-slate-200'
+                                : 'border-slate-300 bg-transparent hover:bg-black/[0.02] text-slate-800'
+                            }`}
+                          >
+                            {isLoadingMore ? (
+                              <>
+                                <Loader2 size={14} className="animate-spin" />
+                                <span>読み込み中...</span>
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown size={14} />
+                                <span>もっと読み込む</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'media' && (
+                <>
+                  {loadingPosts && mediaFeedItems.length === 0 ? (
+                    <div className="p-8 text-center text-xs opacity-60">
+                      画像を読み込み中...
+                    </div>
+                  ) : mediaFeedItems.length === 0 ? (
+                    <div className="p-8 text-center text-xs opacity-50">
+                      画像付きの投稿はまだありません
+                    </div>
+                  ) : (
+                    mediaFeedItems.map(renderFeedItem)
+                  )}
+                </>
+              )}
+
+              {activeTab === 'bookmarks' && (
+                <>
+                  {loadingBookmarks ? (
+                    <div className="p-8 text-center text-xs opacity-60">
+                      ブックマークを読み込み中...
+                    </div>
+                  ) : visibleBookmarkItems.length === 0 ? (
+                    <div className="p-8 text-center text-xs opacity-50">
+                      ブックマークはまだありません
+                    </div>
+                  ) : (
+                    visibleBookmarkItems.map(renderFeedItem)
                   )}
                 </>
               )}
