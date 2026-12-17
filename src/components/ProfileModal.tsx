@@ -18,6 +18,10 @@ import {
   ChevronDown,
   Zap,
   Award,
+  MoreHorizontal,
+  Bookmark,
+  Share2,
+  Code2,
 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
@@ -94,11 +98,15 @@ const SCROLL_TOP_THRESHOLD = 120;
 const MAX_BADGE_SLOTS = 11;
 const BOOKMARKS_STORAGE_KEY = 'hinotr_bookmarks';
 const BOOKMARKS_SYNC_EVENT = 'hinotr:bookmarks-updated';
+const NOSTR_WIDGETS_SCRIPT_TAG =
+  '<script type="module" src="https://cdn.jsdelivr.net/npm/nostr-widgets/dist/nostr-widgets.js"></script>';
 const IMAGE_URL_REGEX =
   /https?:\/\/[^\s<>()]+(?:\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s<>()]*)?|\/(?:image|media)\/[^\s<>()]+|i\.imgur\.com\/[^\s<>()]+)/i;
 
 const ABOUT_TOKEN_REGEX =
   /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"\]])|(?:nostr:)?((?:npub1|nprofile1|nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
+
+const latestBookmarkListCache = new Map<string, NostrEvent>();
 
 function loadBookmarkedIds(): string[] {
   try {
@@ -136,6 +144,90 @@ function extractEventIdsFromListEvents(events: NostrEvent[]): string[] {
   return Array.from(new Set(ids));
 }
 
+async function fetchNip51Bookmarks(
+  pubkey: string,
+  relays: string[]
+): Promise<{ ids: string[]; latestKind10003: NostrEvent | null }> {
+  const events = await pool.querySync(relays, {
+    kinds: [10003, 30003, 30001],
+    authors: [pubkey],
+    limit: 30,
+  } as any);
+
+  const kind10003Events = events
+    .filter((ev) => ev.kind === 10003)
+    .sort((a, b) => b.created_at - a.created_at);
+
+  const latestKind10003 =
+    kind10003Events[0] || latestBookmarkListCache.get(pubkey) || null;
+
+  if (latestKind10003) {
+    latestBookmarkListCache.set(pubkey, latestKind10003);
+  }
+
+  const ids = extractEventIdsFromListEvents(events);
+  return { ids, latestKind10003 };
+}
+
+function getCleanNostrEvent(ev: NostrEvent): NostrEvent {
+  const {
+    repostedBy: _repostedBy,
+    reactions: _reactions,
+    replyCount: _replyCount,
+    timelineKey: _timelineKey,
+    sortTimestamp: _sortTimestamp,
+    ...cleanEvent
+  } = ev as any;
+
+  return {
+    id: cleanEvent.id,
+    pubkey: cleanEvent.pubkey,
+    created_at: cleanEvent.created_at,
+    kind: cleanEvent.kind,
+    tags: Array.isArray(cleanEvent.tags) ? cleanEvent.tags : [],
+    content: cleanEvent.content ?? '',
+    sig: cleanEvent.sig ?? '',
+  };
+}
+
+function buildEmbedHtml(ev: NostrEvent): string {
+  const cleanEvent = getCleanNostrEvent(ev);
+  const serializedJson = JSON.stringify(cleanEvent).replace(/'/g, '&#39;');
+  return `${NOSTR_WIDGETS_SCRIPT_TAG}<nostr-note data='${serializedJson}'></nostr-note>`;
+}
+
+function buildShareNoteUrl(eventId: string): string {
+  try {
+    const noteId = nip19.noteEncode(eventId);
+    return `${window.location.origin}/?note=${encodeURIComponent(noteId)}`;
+  } catch {
+    return `${window.location.origin}/?note=${encodeURIComponent(eventId)}`;
+  }
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function eventHasImage(ev: NostrEvent): boolean {
   if (IMAGE_URL_REGEX.test(ev.content || '')) {
     return true;
@@ -148,7 +240,11 @@ function eventHasImage(ev: NostrEvent): boolean {
           return true;
         }
       }
-      if ((t[0] === 'url' || t[0] === 'r') && typeof t[1] === 'string' && IMAGE_URL_REGEX.test(t[1])) {
+      if (
+        (t[0] === 'url' || t[0] === 'r') &&
+        typeof t[1] === 'string' &&
+        IMAGE_URL_REGEX.test(t[1])
+      ) {
         return true;
       }
     }
@@ -374,6 +470,14 @@ export function ProfileModal({
   const [bookmarkItems, setBookmarkItems] = useState<ProfileFeedItem[]>([]);
   const [loadingBookmarks, setLoadingBookmarks] = useState(false);
 
+  const [openMenuEntryKey, setOpenMenuEntryKey] = useState<string | null>(null);
+  const [isSyncingBookmarkId, setIsSyncingBookmarkId] = useState<string | null>(null);
+  const [copiedAction, setCopiedAction] = useState<{
+    entryKey: string;
+    type: 'share' | 'embed';
+  } | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+
   const [reactionsByPost, setReactionsByPost] = useState<Record<string, NostrEvent[]>>({});
   const [myReactionsMap, setMyReactionsMap] = useState<Record<string, StoredReactionInfo>>({});
   const [repostedMap, setRepostedMap] = useState<Record<string, boolean>>({});
@@ -416,6 +520,29 @@ export function ProfileModal({
       window.removeEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
     };
   }, []);
+
+  useEffect(() => {
+    if (!openMenuEntryKey) return;
+
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuEntryKey(null);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuEntryKey(null);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuEntryKey]);
 
   const isGuest = !auth?.pubkey;
   const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
@@ -616,6 +743,8 @@ export function ProfileModal({
       setIsEditing(false);
       setShowScrollTop(false);
       setGuestPromptMsg(null);
+      setOpenMenuEntryKey(null);
+      setCopiedAction(null);
       setZapTargetEvent(null);
       setRepostTargetEvent(null);
       setComposerMode(null);
@@ -627,6 +756,8 @@ export function ProfileModal({
     setActiveTab('posts');
     setShowScrollTop(false);
     setGuestPromptMsg(null);
+    setOpenMenuEntryKey(null);
+    setCopiedAction(null);
     if (modalScrollRef.current) {
       modalScrollRef.current.scrollTop = 0;
     }
@@ -752,6 +883,10 @@ export function ProfileModal({
   }, [isOpen, pubkey, auth?.pubkey]);
 
   useEffect(() => {
+    setOpenMenuEntryKey(null);
+  }, [activeTab]);
+
+  useEffect(() => {
     if (!isOpen || activeTab !== 'bookmarks') return;
 
     let isMounted = true;
@@ -764,12 +899,11 @@ export function ProfileModal({
         let remoteIds: string[] = [];
 
         if (auth?.pubkey) {
-          const listEvents = await pool.querySync(relays, {
-            kinds: [10003, 30003, 30001],
-            authors: [auth.pubkey],
-            limit: 30,
-          } as any);
-          remoteIds = extractEventIdsFromListEvents(listEvents);
+          const { ids, latestKind10003 } = await fetchNip51Bookmarks(auth.pubkey, relays);
+          remoteIds = ids;
+          if (latestKind10003) {
+            latestBookmarkListCache.set(auth.pubkey, latestKind10003);
+          }
         }
 
         const mergedIds = Array.from(new Set([...localIds, ...remoteIds]));
@@ -802,7 +936,7 @@ export function ProfileModal({
           }
         }
 
-                const orderedEvents = mergedIds
+        const orderedEvents = mergedIds
           .map((id) => eventById.get(id))
           .filter((ev): ev is NostrEvent => Boolean(ev))
           .sort((a, b) => b.created_at - a.created_at);
@@ -966,6 +1100,101 @@ export function ProfileModal({
     } catch {}
   };
 
+  const handleToggleBookmark = async (e: React.MouseEvent, targetEv: NostrEvent) => {
+    e.stopPropagation();
+    if (isSyncingBookmarkId === targetEv.id) return;
+
+    const currentIds = loadBookmarkedIds();
+    const currentlyBookmarked =
+      bookmarkIds.includes(targetEv.id) || currentIds.includes(targetEv.id);
+    const nextBookmarked = !currentlyBookmarked;
+    const nextLocalIds = nextBookmarked
+      ? Array.from(new Set([targetEv.id, ...currentIds]))
+      : currentIds.filter((id) => id !== targetEv.id);
+
+    saveBookmarkedIds(nextLocalIds);
+    setBookmarkIds(nextLocalIds);
+    setOpenMenuEntryKey(null);
+
+    if (!auth?.pubkey) return;
+
+    setIsSyncingBookmarkId(targetEv.id);
+    try {
+      const readRelays = getReadTargetRelays();
+      const { latestKind10003 } = await fetchNip51Bookmarks(auth.pubkey, readRelays);
+
+      const baseTags = Array.isArray(latestKind10003?.tags) ? latestKind10003.tags : [];
+      const filteredTags = baseTags.filter((t) => !(t[0] === 'e' && t[1] === targetEv.id));
+      const nextTags = nextBookmarked
+        ? [...filteredTags, ['e', targetEv.id]]
+        : filteredTags;
+
+      const template = {
+        kind: 10003,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: nextTags,
+        content: latestKind10003?.content ?? '',
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('ブックマークリスト（kind:10003）の署名に失敗しました。');
+      }
+
+      latestBookmarkListCache.set(auth.pubkey, signedEvent);
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+    } catch (err) {
+      console.error('NIP-51 ブックマーク同期エラー:', err);
+      saveBookmarkedIds(currentIds);
+      setBookmarkIds(currentIds);
+      alert('リレーへのブックマーク同期に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsSyncingBookmarkId(null);
+    }
+  };
+
+  const handleShareLink = async (
+    e: React.MouseEvent,
+    entryKey: string,
+    targetEv: NostrEvent
+  ) => {
+    e.stopPropagation();
+    const shareUrl = buildShareNoteUrl(targetEv.id);
+    const ok = await copyTextToClipboard(shareUrl);
+    if (ok) {
+      setCopiedAction({ entryKey, type: 'share' });
+      setTimeout(() => {
+        setCopiedAction((prev) =>
+          prev?.entryKey === entryKey && prev.type === 'share' ? null : prev
+        );
+        setOpenMenuEntryKey((prev) => (prev === entryKey ? null : prev));
+      }, 900);
+    } else {
+      alert('リンクのコピーに失敗しました。');
+    }
+  };
+
+  const handleCopyEmbedHtml = async (
+    e: React.MouseEvent,
+    entryKey: string,
+    targetEv: NostrEvent
+  ) => {
+    e.stopPropagation();
+    const embedHtml = buildEmbedHtml(targetEv);
+    const ok = await copyTextToClipboard(embedHtml);
+    if (ok) {
+      setCopiedAction({ entryKey, type: 'embed' });
+      setTimeout(() => {
+        setCopiedAction((prev) =>
+          prev?.entryKey === entryKey && prev.type === 'embed' ? null : prev
+        );
+        setOpenMenuEntryKey((prev) => (prev === entryKey ? null : prev));
+      }, 900);
+    } else {
+      alert('埋め込みHTMLのコピーに失敗しました。');
+    }
+  };
+
   const handleToggleFollow = async () => {
     if (isGuest) {
       promptGuestAction('フォローするにはログインまたは新規登録が必要です。');
@@ -1110,9 +1339,99 @@ export function ProfileModal({
     }
   };
 
-  const renderFeedItem = (item: ProfileFeedItem) => {
+  const renderMoreMenu = (entryKey: string, ev: NostrEvent, isFirstItem: boolean) => {
+    const isMenuOpen = openMenuEntryKey === entryKey;
+    const isBookmarked = bookmarkIds.includes(ev.id);
+    const isSyncing = isSyncingBookmarkId === ev.id;
+    const isShareCopied = copiedAction?.entryKey === entryKey && copiedAction.type === 'share';
+    const isEmbedCopied = copiedAction?.entryKey === entryKey && copiedAction.type === 'embed';
+
+    return (
+      <div
+        ref={isMenuOpen ? menuContainerRef : undefined}
+        className="relative flex flex-col items-end gap-1 flex-shrink-0"
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenMenuEntryKey((prev) => (prev === entryKey ? null : entryKey));
+          }}
+          aria-label="その他の操作"
+          title="その他の操作"
+          className={`inline-flex items-center justify-center w-7 h-6 rounded-full transition cursor-pointer ${
+            isMenuOpen
+              ? isDark
+                ? 'bg-slate-700 text-white'
+                : 'bg-slate-200 text-slate-900'
+              : isDark
+                ? 'hover:bg-white/10 text-slate-300'
+                : 'hover:bg-slate-200/70 text-slate-600'
+          }`}
+        >
+          <MoreHorizontal size={15} strokeWidth={2} />
+        </button>
+
+        {isMenuOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute right-0 ${
+              isFirstItem ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+            } w-48 rounded-xl border border-slate-700 bg-[#151D28] text-slate-100 shadow-2xl py-1 z-50 text-xs`}
+          >
+            <button
+              type="button"
+              onClick={(e) => handleToggleBookmark(e, ev)}
+              disabled={isSyncing}
+              className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer disabled:opacity-60"
+            >
+              {isSyncing ? (
+                <Loader2 size={14} strokeWidth={1.8} className="animate-spin" />
+              ) : (
+                <Bookmark
+                  size={14}
+                  strokeWidth={1.8}
+                  className={isBookmarked ? 'text-amber-400 fill-amber-400' : ''}
+                />
+              )}
+              <span>{isBookmarked ? 'ブックマーク解除' : 'ブックマーク'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => handleShareLink(e, entryKey, ev)}
+              className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer"
+            >
+              {isShareCopied ? (
+                <Check size={14} strokeWidth={2} className="text-emerald-400" />
+              ) : (
+                <Share2 size={14} strokeWidth={1.8} />
+              )}
+              <span>{isShareCopied ? 'リンクをコピーしました' : 'リンクを共有'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => handleCopyEmbedHtml(e, entryKey, ev)}
+              className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer"
+            >
+              {isEmbedCopied ? (
+                <Check size={14} strokeWidth={2} className="text-emerald-400" />
+              ) : (
+                <Code2 size={14} strokeWidth={1.8} />
+              )}
+              <span>{isEmbedCopied ? 'HTMLをコピーしました' : '投稿を埋め込む'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderFeedItem = (item: ProfileFeedItem, index = 0) => {
     const { entryKey, sortTime, displayEvent: ev, repostEvent } = item;
     const isRepost = Boolean(repostEvent);
+    const isMenuOpen = openMenuEntryKey === entryKey;
 
     const authorInfo =
       ev.pubkey === pubkey
@@ -1137,7 +1456,9 @@ export function ProfileModal({
           if (selection && selection.toString().trim().length > 0) return;
           onOpenThread?.(ev);
         }}
-        className={`p-4 border-b transition-colors cursor-pointer min-w-0 ${
+        className={`relative p-4 border-b transition-colors cursor-pointer min-w-0 ${
+          isMenuOpen ? (isDark ? 'z-20 bg-slate-900' : 'z-20 bg-white') : ''
+        } ${
           isDark
             ? 'border-slate-800/80 hover:bg-white/[0.04]'
             : 'border-slate-200/80 hover:bg-black/[0.02]'
@@ -1202,9 +1523,9 @@ export function ProfileModal({
 
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex items-center justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
+              className="flex items-start justify-between gap-2 mt-3 text-xs min-w-0"
             >
-              <div className="flex items-center min-w-0">
+              <div className="flex items-center min-w-0 pt-0.5 opacity-80">
                 <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
@@ -1318,11 +1639,14 @@ export function ProfileModal({
                 </div>
               </div>
 
-              {clientName && (
-                <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
-                  via <span className="font-semibold">{clientName}</span>
-                </span>
-              )}
+              <div className="flex flex-col items-end gap-1 ml-auto flex-shrink-0">
+                {renderMoreMenu(entryKey, ev, index === 0)}
+                {clientName && (
+                  <span className="opacity-60 text-[11px] truncate max-w-[110px] leading-tight">
+                    via <span className="font-semibold">{clientName}</span>
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -1752,7 +2076,7 @@ export function ProfileModal({
                     </div>
                   ) : (
                     <>
-                      {feedItems.map(renderFeedItem)}
+                      {feedItems.map((item, idx) => renderFeedItem(item, idx))}
                       {hasMorePosts && (
                         <div className="p-4 flex justify-center">
                           <button
@@ -1795,7 +2119,7 @@ export function ProfileModal({
                       画像付きの投稿はまだありません
                     </div>
                   ) : (
-                    mediaFeedItems.map(renderFeedItem)
+                    mediaFeedItems.map((item, idx) => renderFeedItem(item, idx))
                   )}
                 </>
               )}
@@ -1811,7 +2135,7 @@ export function ProfileModal({
                       ブックマークはまだありません
                     </div>
                   ) : (
-                    visibleBookmarkItems.map(renderFeedItem)
+                    visibleBookmarkItems.map((item, idx) => renderFeedItem(item, idx))
                   )}
                 </>
               )}
