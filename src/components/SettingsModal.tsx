@@ -351,7 +351,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="w-full py-2.5 px-4 hover:bg-gray-100 dark:hover:bg-gray-700/80 text-xs flex items-center justify-between transition rounded-t-xl text-left"
             >
               <div>
-                <div className="font-bold">プロフィール画像を読み込む</div>
+                <div className="font-bold">プロフィール画像読み込み</div>
                 <div className="text-[11px] text-gray-500 dark:text-gray-400">
                   {loadProfilePictures
                     ? '読み込みあり（未設定時はダミーアイコン）'
@@ -362,12 +362,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {loadProfilePictures ? (
                   <>
                     <Check size={15} strokeWidth={2.4} className="text-emerald-500" />
-                    <span>オン</span>
+                    <span>あり</span>
                   </>
                 ) : (
                   <>
                     <Square size={15} strokeWidth={2} className="opacity-60" />
-                    <span>オフ</span>
+                    <span>なし</span>
                   </>
                 )}
               </span>
