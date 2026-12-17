@@ -31,6 +31,10 @@ import {
   type StoredAuth,
 } from '../lib/nostr';
 import {
+  loadProfilePicturesSetting,
+  AVATAR_SETTINGS_CHANGED_EVENT,
+} from '../lib/avatarSettings';
+import {
   fetchUserProfileBadges,
   getYakitofuUrl,
   type ProfileBadgeItem,
@@ -43,6 +47,7 @@ import {
   type StoredReactionInfo,
 } from '../lib/customReactions';
 import { useBackButton } from '../hooks/useBackButton';
+import { DummyAvatar } from './DummyAvatar';
 import { PostContent } from './post/PostContent';
 import { MentionText } from './post/MentionText';
 import { EmbeddedNoteCard } from './post/EmbeddedNoteCard';
@@ -279,6 +284,9 @@ export function ProfileModal({
   const [metadata, setMetadata] = useState<ProfileMetadata | null>(initialProfile ?? null);
   const [rawContentObj, setRawContentObj] = useState<Record<string, any>>({});
   const [loadingProfile, setLoadingProfile] = useState(false);
+  const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
+    loadProfilePicturesSetting()
+  );
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [guestPromptMsg, setGuestPromptMsg] = useState<string | null>(null);
@@ -311,6 +319,22 @@ export function ProfileModal({
   const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
 
   const [isEditing, setIsEditing] = useState(false);
+
+  useEffect(() => {
+    const handleAvatarSettingChanged = (event: Event) => {
+      const customEvent = event as CustomEvent<boolean>;
+      if (typeof customEvent.detail === 'boolean') {
+        setLoadProfilePictures(customEvent.detail);
+      } else {
+        setLoadProfilePictures(loadProfilePicturesSetting());
+      }
+    };
+
+    window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    return () => {
+      window.removeEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    };
+  }, []);
 
   const isGuest = !auth?.pubkey;
   const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
@@ -937,7 +961,7 @@ export function ProfileModal({
         )}
 
         <div className="flex items-start gap-3 min-w-0">
-          {authorInfo.picture ? (
+          {loadProfilePictures && authorInfo.picture ? (
             <img
               src={authorInfo.picture}
               alt={authorInfo.name}
@@ -951,18 +975,18 @@ export function ProfileModal({
               }`}
             />
           ) : (
-            <div
+            <DummyAvatar
+              pubkey={ev.pubkey}
+              alt={authorInfo.name}
               onClick={(e) => {
                 if (!onSelectUser) return;
                 e.stopPropagation();
                 onSelectUser(ev.pubkey);
               }}
-              className={`w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+              className={`w-10 h-10 rounded-full object-cover flex-shrink-0 ${
                 onSelectUser ? 'hover:opacity-85 cursor-pointer transition' : ''
               }`}
-            >
-              {authorInfo.name.slice(0, 2).toUpperCase()}
-            </div>
+            />
           )}
 
           <div className="flex-1 min-w-0">
@@ -1216,7 +1240,7 @@ export function ProfileModal({
               }`}
             >
               <div className="-mt-10 mb-3 flex items-end justify-between gap-2 flex-wrap">
-                {metadata?.picture ? (
+                {loadProfilePictures && metadata?.picture ? (
                   <img
                     src={metadata.picture}
                     alt={displayName}
@@ -1225,13 +1249,13 @@ export function ProfileModal({
                     }`}
                   />
                 ) : (
-                  <div
-                    className={`relative z-10 w-20 h-20 rounded-full flex-shrink-0 border-4 bg-slate-700 text-white flex items-center justify-center text-lg font-bold ${
+                  <DummyAvatar
+                    pubkey={pubkey}
+                    alt={displayName}
+                    className={`relative z-10 w-20 h-20 rounded-full object-cover flex-shrink-0 border-4 ${
                       isDark ? 'border-black' : 'border-white'
                     }`}
-                  >
-                    {displayName.slice(0, 2).toUpperCase()}
-                  </div>
+                  />
                 )}
 
                 <div className="flex items-center gap-2 flex-wrap">
