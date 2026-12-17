@@ -532,7 +532,6 @@ function PostCardInner({
     }
   }, [post.id]);
 
-  // 同じ post.id（他のリポストや親投稿など）でリアクションが更新されたら同期する
   useEffect(() => {
     const handleReactionSync = (event: Event) => {
       const customEvent = event as CustomEvent<ReactionSyncDetail>;
@@ -783,12 +782,10 @@ function PostCardInner({
       ? Array.from(new Set([post.id, ...currentIds]))
       : currentIds.filter((id) => id !== post.id);
 
-    // 1. ローカル状態を即座に更新
     saveBookmarkedIds(nextLocalIds);
     setIsBookmarked(nextBookmarked);
     setIsMoreMenuOpen(false);
 
-    // 2. ログイン中なら NIP-51 kind:10003 を署名＆リレーへ送信
     if (!activePubkey) return;
 
     setIsSyncingBookmark(true);
@@ -1336,9 +1333,9 @@ function PostCardInner({
 
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex items-start justify-between gap-2 mt-3 text-xs opacity-80 min-w-0"
+            className="flex items-start justify-between gap-2 mt-3 text-xs min-w-0"
           >
-            <div className="flex items-center min-w-0 pt-0.5">
+            <div className="flex items-center min-w-0 pt-0.5 opacity-80">
               <div className="w-20 flex items-center flex-shrink-0">
                 <button
                   type="button"
@@ -1490,13 +1487,13 @@ function PostCardInner({
               {isMoreMenuOpen && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 bottom-full mb-1.5 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xl py-1 z-30 text-xs"
+                  className="absolute right-0 bottom-full mb-1.5 w-48 rounded-xl border border-slate-700 bg-[#151D28] text-slate-100 shadow-2xl py-1 z-50 text-xs"
                 >
                   <button
                     type="button"
                     onClick={handleToggleBookmark}
                     disabled={isSyncingBookmark}
-                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-60"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer disabled:opacity-60"
                   >
                     {isSyncingBookmark ? (
                       <Loader2 size={14} strokeWidth={1.8} className="animate-spin" />
@@ -1513,7 +1510,7 @@ function PostCardInner({
                   <button
                     type="button"
                     onClick={handleShareLink}
-                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer"
                   >
                     {shareCopied ? (
                       <Check size={14} strokeWidth={2} className="text-emerald-400" />
@@ -1526,7 +1523,7 @@ function PostCardInner({
                   <button
                     type="button"
                     onClick={handleCopyEmbedHtml}
-                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer"
                   >
                     {embedCopied ? (
                       <Check size={14} strokeWidth={2} className="text-emerald-400" />
