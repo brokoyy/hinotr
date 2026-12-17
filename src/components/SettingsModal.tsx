@@ -31,6 +31,10 @@ import {
   saveMediaCompressionSettings,
   type MediaCompressionSettings,
 } from '../lib/mediaCompression';
+import {
+  loadProfilePicturesSetting,
+  saveProfilePicturesSetting,
+} from '../lib/avatarSettings';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -56,6 +60,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [localCompression, setLocalCompression] = useState<MediaCompressionSettings>(() =>
     compressionSettings ?? loadMediaCompressionSettings()
+  );
+  const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
+    loadProfilePicturesSetting()
   );
   const [confirmNsecLogout, setConfirmNsecLogout] = useState(false);
   const [showNsecValue, setShowNsecValue] = useState(false);
@@ -93,6 +100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setLoadProfilePictures(loadProfilePicturesSetting());
       setRelayConfigs(loadStoredRelayConfigs());
       setRelayError(null);
       setRelayStatusMessage(null);
@@ -131,6 +139,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setLocalCompression(next);
     saveMediaCompressionSettings(next);
     onChangeCompressionSettings?.(next);
+  };
+
+  const handleToggleProfilePictures = () => {
+    const next = !loadProfilePictures;
+    setLoadProfilePictures(next);
+    saveProfilePicturesSetting(next);
   };
 
   // リレー追加
@@ -325,18 +339,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* 画像・動画の圧縮設定 */}
+        {/* 表示・メディア設定 */}
         <div className="space-y-3">
           <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">
-            画像・動画の圧縮設定
+            表示・メディア設定
           </h3>
           <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 divide-y divide-gray-200 dark:divide-gray-700">
+            <button
+              type="button"
+              onClick={handleToggleProfilePictures}
+              className="w-full py-2.5 px-4 hover:bg-gray-100 dark:hover:bg-gray-700/80 text-xs flex items-center justify-between transition rounded-t-xl text-left"
+            >
+              <div>
+                <div className="font-bold">プロフィール画像を読み込む</div>
+                <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                  {loadProfilePictures
+                    ? '読み込みあり（未設定時はダミーアイコン）'
+                    : '読み込みなし（ダミーアイコンを表示）'}
+                </div>
+              </div>
+              <span className="font-bold inline-flex items-center gap-1">
+                {loadProfilePictures ? (
+                  <>
+                    <Check size={15} strokeWidth={2.4} className="text-emerald-500" />
+                    <span>オン</span>
+                  </>
+                ) : (
+                  <>
+                    <Square size={15} strokeWidth={2} className="opacity-60" />
+                    <span>オフ</span>
+                  </>
+                )}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() =>
                 updateCompression({ compressImage: !currentCompression.compressImage })
               }
-              className="w-full py-2.5 px-4 hover:bg-gray-100 dark:hover:bg-gray-700/80 text-xs flex items-center justify-between transition rounded-t-xl text-left"
+              className="w-full py-2.5 px-4 hover:bg-gray-100 dark:hover:bg-gray-700/80 text-xs flex items-center justify-between transition text-left"
             >
               <div>
                 <div className="font-bold">画像圧縮</div>
