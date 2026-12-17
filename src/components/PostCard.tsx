@@ -33,12 +33,17 @@ import {
   compressVideoFile,
 } from '../lib/mediaCompression';
 import {
+  loadProfilePicturesSetting,
+  AVATAR_SETTINGS_CHANGED_EVENT,
+} from '../lib/avatarSettings';
+import {
   pickRandomCustomReaction,
   parseStoredReaction,
   serializeStoredReaction,
   resolveReactionImageUrl,
   type StoredReactionInfo,
 } from '../lib/customReactions';
+import { DummyAvatar } from './DummyAvatar';
 import { PostContent } from './post/PostContent';
 import { RepostChoiceModal } from './post/RepostChoiceModal';
 import { PostComposerModal, type ComposerMode } from './post/PostComposerModal';
@@ -268,6 +273,25 @@ function PostCardInner({
   );
   const [replyTargetProfile, setReplyTargetProfile] = useState<Profile | null>(null);
   const [replyTargetPubkey, setReplyTargetPubkey] = useState<string | null>(null);
+  const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
+    loadProfilePicturesSetting()
+  );
+
+  useEffect(() => {
+    const handleAvatarSettingChanged = (event: Event) => {
+      const customEvent = event as CustomEvent<boolean>;
+      if (typeof customEvent.detail === 'boolean') {
+        setLoadProfilePictures(customEvent.detail);
+      } else {
+        setLoadProfilePictures(loadProfilePicturesSetting());
+      }
+    };
+
+    window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    return () => {
+      window.removeEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    };
+  }, []);
 
   const nsfwReason = getContentWarningReason(post);
   const isNsfw = Boolean(nsfwReason);
@@ -875,7 +899,7 @@ function PostCardInner({
       )}
 
       <div className="flex items-start gap-3 min-w-0">
-        {profile?.picture ? (
+        {loadProfilePictures && profile?.picture ? (
           <img
             src={profile.picture}
             alt={displayName}
@@ -884,12 +908,12 @@ function PostCardInner({
             className="w-10 h-10 rounded-full object-cover bg-slate-700 flex-shrink-0 cursor-pointer hover:opacity-85 transition"
           />
         ) : (
-          <div
+          <DummyAvatar
+            pubkey={post.pubkey}
+            alt={displayName}
             onClick={handleUserClick}
-            className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-          >
-            {displayName.slice(0, 2).toUpperCase()}
-          </div>
+            className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+          />
         )}
 
         <div className="flex-1 min-w-0">
