@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { nip19 } from 'nostr-tools';
 import type { Event as NostrEvent } from 'nostr-tools';
 import {
@@ -10,6 +10,12 @@ import {
   AlertTriangle,
   Eye,
   EyeOff,
+  MoreHorizontal,
+  Bookmark,
+  Share2,
+  Code2,
+  Check,
+  Loader2,
 } from 'lucide-react';
 import type { AppMode, TimelinePost, Theme } from '../types/nostr';
 import {
@@ -60,6 +66,133 @@ interface Profile {
   display_name?: string;
   picture?: string;
   lud16?: string;
+}
+
+const BOOKMARKS_STORAGE_KEY = 'hinotr_bookmarks';
+const BOOKMARKS_SYNC_EVENT = 'hinotr:bookmarks-updated';
+const NOSTR_WIDGETS_SCRIPT_TAG =
+  '<script type="module" src="https://cdn.jsdelivr.net/npm/nostr-widgets/dist/nostr-widgets.js"></script>';
+
+const latestBookmarkListCache = new Map<string, NostrEvent>();
+
+function loadBookmarkedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBookmarkedIds(ids: string[]) {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  try {
+    localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(uniqueIds));
+    window.dispatchEvent(
+      new CustomEvent<string[]>(BOOKMARKS_SYNC_EVENT, { detail: uniqueIds })
+    );
+  } catch {}
+}
+
+function extractEventIdsFromListEvents(events: NostrEvent[]): string[] {
+  const ids: string[] = [];
+  for (const ev of events) {
+    if (!Array.isArray(ev?.tags)) continue;
+    for (const tag of ev.tags) {
+      if (tag[0] === 'e' && typeof tag[1] === 'string' && tag[1]) {
+        ids.push(tag[1]);
+      }
+    }
+  }
+  return Array.from(new Set(ids));
+}
+
+async function fetchNip51Bookmarks(
+  pubkey: string,
+  relays: string[]
+): Promise<{ ids: string[]; latestKind10003: NostrEvent | null }> {
+  const events = await pool.querySync(relays, {
+    kinds: [10003, 30003, 30001],
+    authors: [pubkey],
+    limit: 30,
+  } as any);
+
+  const kind10003Events = events
+    .filter((ev) => ev.kind === 10003)
+    .sort((a, b) => b.created_at - a.created_at);
+
+  const latestKind10003 =
+    kind10003Events[0] || latestBookmarkListCache.get(pubkey) || null;
+
+  if (latestKind10003) {
+    latestBookmarkListCache.set(pubkey, latestKind10003);
+  }
+
+  const ids = extractEventIdsFromListEvents(events);
+  return { ids, latestKind10003 };
+}
+
+function getCleanNostrEvent(ev: NostrEvent): NostrEvent {
+  const {
+    repostedBy: _repostedBy,
+    reactions: _reactions,
+    replyCount: _replyCount,
+    timelineKey: _timelineKey,
+    sortTimestamp: _sortTimestamp,
+    ...cleanEvent
+  } = ev as any;
+
+  return {
+    id: cleanEvent.id,
+    pubkey: cleanEvent.pubkey,
+    created_at: cleanEvent.created_at,
+    kind: cleanEvent.kind,
+    tags: Array.isArray(cleanEvent.tags) ? cleanEvent.tags : [],
+    content: cleanEvent.content ?? '',
+    sig: cleanEvent.sig ?? '',
+  };
+}
+
+function buildEmbedHtml(ev: NostrEvent): string {
+  const cleanEvent = getCleanNostrEvent(ev);
+  const serializedJson = JSON.stringify(cleanEvent).replace(/'/g, '&#39;');
+  return `${NOSTR_WIDGETS_SCRIPT_TAG}<nostr-note data='${serializedJson}'></nostr-note>`;
+}
+
+function buildShareNoteUrl(eventId: string): string {
+  try {
+    const noteId = nip19.noteEncode(eventId);
+    return `${window.location.origin}/?note=${encodeURIComponent(noteId)}`;
+  } catch {
+    return `${window.location.origin}/?note=${encodeURIComponent(eventId)}`;
+  }
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 const ANY_NOSTR_BEACON_REGEX =
@@ -147,6 +280,12 @@ function getPublishTargetRelays(): string[] {
   );
 }
 
+function getReadTargetRelays(): string[] {
+  return Array.from(
+    new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+  );
+}
+
 export function ThreadModal({
   post,
   onClose,
@@ -167,9 +306,20 @@ export function ThreadModal({
   const [allThreadReactions, setAllThreadReactions] = useState<Record<string, NostrEvent[]>>({});
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
   const [loading, setLoading] = useState(false);
+  const [isProfilesResolved, setIsProfilesResolved] = useState(false);
+  const [avatarErrors, setAvatarErrors] = useState<Record<string, boolean>>({});
   const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
     loadProfilePicturesSetting()
   );
+
+  const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(() => loadBookmarkedIds());
+  const [openMenuEventId, setOpenMenuEventId] = useState<string | null>(null);
+  const [isSyncingBookmarkId, setIsSyncingBookmarkId] = useState<string | null>(null);
+  const [copiedAction, setCopiedAction] = useState<{
+    eventId: string;
+    type: 'share' | 'embed';
+  } | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
 
   const [revealedNsfwMap, setRevealedNsfwMap] = useState<Record<string, boolean>>({});
 
@@ -187,6 +337,63 @@ export function ThreadModal({
   const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
 
   useEffect(() => {
+    const handleBookmarksSync = (event: Event) => {
+      const customEvent = event as CustomEvent<string[]>;
+      const ids = Array.isArray(customEvent.detail) ? customEvent.detail : loadBookmarkedIds();
+      setBookmarkedIds(ids);
+    };
+    window.addEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
+    return () => {
+      window.removeEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!auth?.pubkey) return;
+    let isMounted = true;
+    const relays = getReadTargetRelays();
+
+    fetchNip51Bookmarks(auth.pubkey, relays)
+      .then(({ ids }) => {
+        if (!isMounted) return;
+        const currentLocal = loadBookmarkedIds();
+        const merged = Array.from(new Set([...currentLocal, ...ids]));
+        if (merged.length !== currentLocal.length) {
+          saveBookmarkedIds(merged);
+        }
+        setBookmarkedIds(merged);
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+    };
+  }, [auth?.pubkey]);
+
+  useEffect(() => {
+    if (!openMenuEventId) return;
+
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuEventId(null);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuEventId(null);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuEventId]);
+
+  useEffect(() => {
     const handleAvatarSettingChanged = (event: Event) => {
       const customEvent = event as CustomEvent<boolean>;
       if (typeof customEvent.detail === 'boolean') {
@@ -194,6 +401,7 @@ export function ThreadModal({
       } else {
         setLoadProfilePictures(loadProfilePicturesSetting());
       }
+      setAvatarErrors({});
     };
 
     window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
@@ -204,6 +412,7 @@ export function ThreadModal({
 
   useEffect(() => {
     setFocusedPost(post);
+    setOpenMenuEventId(null);
   }, [post]);
 
   useEffect(() => {
@@ -211,15 +420,15 @@ export function ThreadModal({
 
     let isMounted = true;
     setLoading(true);
+    setIsProfilesResolved(false);
+    setOpenMenuEventId(null);
     setParentEvents([]);
     setChildReplies([]);
     setReactions([]);
     setReposts([]);
     setAllThreadReactions({});
 
-    const relays = Array.from(
-      new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
-    );
+    const relays = getReadTargetRelays();
 
     const loadThread = async () => {
       try {
@@ -374,8 +583,14 @@ export function ThreadModal({
           }
           setProfiles((prev) => ({ ...prev, ...map }));
         }
+        if (isMounted) {
+          setIsProfilesResolved(true);
+        }
       } catch (err) {
         console.error('スレッド取得エラー:', err);
+        if (isMounted) {
+          setIsProfilesResolved(true);
+        }
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -425,6 +640,90 @@ export function ThreadModal({
   const formatShortTime = (ts: number) => {
     const d = new Date(ts * 1000);
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
+  const handleToggleBookmark = async (targetEv: NostrEvent) => {
+    if (isSyncingBookmarkId === targetEv.id) return;
+
+    const currentIds = loadBookmarkedIds();
+    const currentlyBookmarked =
+      bookmarkedIds.includes(targetEv.id) || currentIds.includes(targetEv.id);
+    const nextBookmarked = !currentlyBookmarked;
+    const nextLocalIds = nextBookmarked
+      ? Array.from(new Set([targetEv.id, ...currentIds]))
+      : currentIds.filter((id) => id !== targetEv.id);
+
+    saveBookmarkedIds(nextLocalIds);
+    setBookmarkedIds(nextLocalIds);
+    setOpenMenuEventId(null);
+
+    if (!auth?.pubkey) return;
+
+    setIsSyncingBookmarkId(targetEv.id);
+    try {
+      const readRelays = getReadTargetRelays();
+      const { latestKind10003 } = await fetchNip51Bookmarks(auth.pubkey, readRelays);
+
+      const baseTags = Array.isArray(latestKind10003?.tags) ? latestKind10003.tags : [];
+      const filteredTags = baseTags.filter((t) => !(t[0] === 'e' && t[1] === targetEv.id));
+      const nextTags = nextBookmarked
+        ? [...filteredTags, ['e', targetEv.id]]
+        : filteredTags;
+
+      const template = {
+        kind: 10003,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: nextTags,
+        content: latestKind10003?.content ?? '',
+      };
+
+      const signedEvent = await signNostrEvent(template, auth);
+      if (!signedEvent) {
+        throw new Error('ブックマークリスト（kind:10003）の署名に失敗しました。');
+      }
+
+      latestBookmarkListCache.set(auth.pubkey, signedEvent);
+      await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
+    } catch (err) {
+      console.error('NIP-51 ブックマーク同期エラー:', err);
+      saveBookmarkedIds(currentIds);
+      setBookmarkedIds(currentIds);
+      alert('リレーへのブックマーク同期に失敗しました。ログイン状態を確認してください。');
+    } finally {
+      setIsSyncingBookmarkId(null);
+    }
+  };
+
+  const handleShareLink = async (targetEv: NostrEvent) => {
+    const shareUrl = buildShareNoteUrl(targetEv.id);
+    const ok = await copyTextToClipboard(shareUrl);
+    if (ok) {
+      setCopiedAction({ eventId: targetEv.id, type: 'share' });
+      setTimeout(() => {
+        setCopiedAction((prev) =>
+          prev?.eventId === targetEv.id && prev.type === 'share' ? null : prev
+        );
+        setOpenMenuEventId((prev) => (prev === targetEv.id ? null : prev));
+      }, 900);
+    } else {
+      alert('リンクのコピーに失敗しました。');
+    }
+  };
+
+  const handleCopyEmbedHtml = async (targetEv: NostrEvent) => {
+    const embedHtml = buildEmbedHtml(targetEv);
+    const ok = await copyTextToClipboard(embedHtml);
+    if (ok) {
+      setCopiedAction({ eventId: targetEv.id, type: 'embed' });
+      setTimeout(() => {
+        setCopiedAction((prev) =>
+          prev?.eventId === targetEv.id && prev.type === 'embed' ? null : prev
+        );
+        setOpenMenuEventId((prev) => (prev === targetEv.id ? null : prev));
+      }, 900);
+    } else {
+      alert('埋め込みHTMLのコピーに失敗しました。');
+    }
   };
 
   const handleReactionClick = async (targetEv: NostrEvent) => {
@@ -582,6 +881,168 @@ export function ThreadModal({
     onSelectUser?.(pk, prof ?? null);
   };
 
+  const renderAvatarElement = (
+    pk: string,
+    label: string,
+    sizeClass: string,
+    titleText?: string,
+    onClickFn?: (e: React.MouseEvent) => void
+  ) => {
+    const prof = profiles[pk];
+    const hasError = Boolean(avatarErrors[pk]);
+
+    if (!loadProfilePictures) {
+      return (
+        <DummyAvatar
+          pubkey={pk}
+          alt={label}
+          title={titleText}
+          onClick={onClickFn}
+          className={`${sizeClass} rounded-full object-cover flex-shrink-0 ${
+            onClickFn ? 'cursor-pointer hover:opacity-85 transition' : ''
+          }`}
+        />
+      );
+    }
+
+    if (prof?.picture && !hasError) {
+      return (
+        <img
+          src={prof.picture}
+          alt={label}
+          title={titleText}
+          decoding="async"
+          onClick={onClickFn}
+          onError={() => setAvatarErrors((prev) => ({ ...prev, [pk]: true }))}
+          className={`${sizeClass} rounded-full object-cover bg-slate-700 flex-shrink-0 ${
+            onClickFn ? 'cursor-pointer hover:opacity-85 transition' : ''
+          }`}
+        />
+      );
+    }
+
+    if (!isProfilesResolved && !prof) {
+      return (
+        <div
+          onClick={onClickFn}
+          aria-hidden="true"
+          className={`${sizeClass} rounded-full bg-slate-700/50 flex-shrink-0 ${
+            onClickFn ? 'cursor-pointer' : ''
+          }`}
+        />
+      );
+    }
+
+    return (
+      <DummyAvatar
+        pubkey={pk}
+        alt={label}
+        title={titleText}
+        onClick={onClickFn}
+        className={`${sizeClass} rounded-full object-cover flex-shrink-0 ${
+          onClickFn ? 'cursor-pointer hover:opacity-85 transition' : ''
+        }`}
+      />
+    );
+  };
+
+  const renderMoreMenu = (ev: NostrEvent) => {
+    const isMenuOpen = openMenuEventId === ev.id;
+    const isBookmarked = bookmarkedIds.includes(ev.id);
+    const isSyncing = isSyncingBookmarkId === ev.id;
+    const isShareCopied = copiedAction?.eventId === ev.id && copiedAction.type === 'share';
+    const isEmbedCopied = copiedAction?.eventId === ev.id && copiedAction.type === 'embed';
+
+    return (
+      <div
+        ref={isMenuOpen ? menuContainerRef : undefined}
+        className="relative flex flex-col items-end gap-1 flex-shrink-0"
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenMenuEventId((prev) => (prev === ev.id ? null : ev.id));
+          }}
+          aria-label="その他の操作"
+          title="その他の操作"
+          className={`inline-flex items-center justify-center w-7 h-6 rounded-full transition cursor-pointer ${
+            isMenuOpen
+              ? isDark
+                ? 'bg-slate-700 text-white'
+                : 'bg-slate-200 text-slate-900'
+              : isDark
+                ? 'hover:bg-white/10 text-slate-300'
+                : 'hover:bg-slate-200/70 text-slate-600'
+          }`}
+        >
+          <MoreHorizontal size={15} strokeWidth={2} />
+        </button>
+
+        {isMenuOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute right-0 bottom-full mb-1.5 w-48 rounded-xl border shadow-xl py-1 z-30 text-xs ${
+              isDark
+                ? 'border-slate-700 bg-slate-900 text-slate-100'
+                : 'border-slate-200 bg-white text-slate-900'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => handleToggleBookmark(ev)}
+              disabled={isSyncing}
+              className={`w-full px-3 py-2 text-left flex items-center gap-2 transition cursor-pointer disabled:opacity-60 ${
+                isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              }`}
+            >
+              {isSyncing ? (
+                <Loader2 size={14} strokeWidth={1.8} className="animate-spin" />
+              ) : (
+                <Bookmark
+                  size={14}
+                  strokeWidth={1.8}
+                  className={isBookmarked ? 'text-amber-400 fill-amber-400' : ''}
+                />
+              )}
+              <span>{isBookmarked ? 'ブックマーク解除' : 'ブックマーク'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleShareLink(ev)}
+              className={`w-full px-3 py-2 text-left flex items-center gap-2 transition cursor-pointer ${
+                isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              }`}
+            >
+              {isShareCopied ? (
+                <Check size={14} strokeWidth={2} className="text-emerald-400" />
+              ) : (
+                <Share2 size={14} strokeWidth={1.8} />
+              )}
+              <span>{isShareCopied ? 'リンクをコピーしました' : 'リンクを共有'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCopyEmbedHtml(ev)}
+              className={`w-full px-3 py-2 text-left flex items-center gap-2 transition cursor-pointer ${
+                isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              }`}
+            >
+              {isEmbedCopied ? (
+                <Check size={14} strokeWidth={2} className="text-emerald-400" />
+              ) : (
+                <Code2 size={14} strokeWidth={1.8} />
+              )}
+              <span>{isEmbedCopied ? 'HTMLをコピーしました' : '投稿を埋め込む'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderPostItem = (ev: NostrEvent, isMain = false) => {
     const p = profiles[ev.pubkey];
     const name = getDisplayName(ev.pubkey);
@@ -618,7 +1079,9 @@ export function ThreadModal({
           if (isNsfw && !isNsfwRevealed) return;
           handleSelectPost(ev);
         }}
-        className={`p-4 border-b transition ${
+        className={`relative p-4 border-b transition ${
+          openMenuEventId === ev.id ? 'z-20' : ''
+        } ${
           !isMain && !(isNsfw && !isNsfwRevealed)
             ? isDark
               ? 'cursor-pointer hover:bg-white/[0.03]'
@@ -635,20 +1098,8 @@ export function ThreadModal({
         }`}
       >
         <div className="flex items-start gap-3 min-w-0">
-          {loadProfilePictures && p?.picture ? (
-            <img
-              src={p.picture}
-              alt={name}
-              onClick={(e) => handleAvatarClick(e, ev.pubkey, p)}
-              className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-            />
-          ) : (
-            <DummyAvatar
-              pubkey={ev.pubkey}
-              alt={name}
-              onClick={(e) => handleAvatarClick(e, ev.pubkey, p)}
-              className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-            />
+          {renderAvatarElement(ev.pubkey, name, 'w-10 h-10', undefined, (e) =>
+            handleAvatarClick(e, ev.pubkey, p)
           )}
 
           <div className="flex-1 min-w-0">
@@ -733,9 +1184,9 @@ export function ThreadModal({
 
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex items-center justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
+              className="flex items-start justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
             >
-              <div className="flex items-center min-w-0">
+              <div className="flex items-center min-w-0 pt-0.5">
                 <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
@@ -840,17 +1291,32 @@ export function ThreadModal({
                 </div>
               </div>
 
-              {!isMain && clientName && (
-                <span className="opacity-60 text-[11px] truncate max-w-[110px] flex-shrink-0 ml-auto">
-                  via <span className="font-semibold">{clientName}</span>
-                </span>
+              {!isMain && (
+                <div className="flex flex-col items-end gap-1 ml-auto flex-shrink-0">
+                  {renderMoreMenu(ev)}
+                  {clientName && (
+                    <span className="opacity-60 text-[11px] truncate max-w-[120px] leading-tight">
+                      via <span className="font-semibold">{clientName}</span>
+                    </span>
+                  )}
+                </div>
               )}
             </div>
 
             {isMain && (
-              <div className="flex items-center justify-between gap-2 mt-3 text-xs opacity-60">
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex items-end justify-between gap-2 mt-3 text-xs opacity-60"
+              >
                 <span>{formatTime(ev.created_at)}</span>
-                {clientName && <span>via {clientName}</span>}
+                <div className="flex flex-col items-end gap-1 ml-auto flex-shrink-0">
+                  {renderMoreMenu(ev)}
+                  {clientName && (
+                    <span className="text-[11px] truncate max-w-[120px] leading-tight">
+                      via <span className="font-semibold">{clientName}</span>
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -926,26 +1392,17 @@ export function ThreadModal({
               <span className="font-semibold flex-shrink-0">{reposts.length}</span>
               <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
                 {reposts.map((repostEv) => {
-                  const rp = profiles[repostEv.pubkey];
                   const rName = getDisplayName(repostEv.pubkey);
-                  return loadProfilePictures && rp?.picture ? (
-                    <img
-                      key={repostEv.id}
-                      src={rp.picture}
-                      alt={rName}
-                      title={rName}
-                      onClick={(e) => handleAvatarClick(e, repostEv.pubkey, rp)}
-                      className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-                    />
-                  ) : (
-                    <DummyAvatar
-                      key={repostEv.id}
-                      pubkey={repostEv.pubkey}
-                      alt={rName}
-                      title={rName}
-                      onClick={(e) => handleAvatarClick(e, repostEv.pubkey, rp)}
-                      className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-                    />
+                  return (
+                    <div key={repostEv.id} className="flex-shrink-0">
+                      {renderAvatarElement(
+                        repostEv.pubkey,
+                        rName,
+                        'w-6 h-6',
+                        rName,
+                        (e) => handleAvatarClick(e, repostEv.pubkey, profiles[repostEv.pubkey])
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -994,26 +1451,17 @@ export function ThreadModal({
                   <span className="font-semibold flex-shrink-0">{group.events.length}</span>
                   <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
                     {group.events.map((r) => {
-                      const rp = profiles[r.pubkey];
                       const rName = getDisplayName(r.pubkey);
-                      return loadProfilePictures && rp?.picture ? (
-                        <img
-                          key={r.id}
-                          src={rp.picture}
-                          alt={rName}
-                          title={rName}
-                          onClick={(e) => handleAvatarClick(e, r.pubkey, rp)}
-                          className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-                        />
-                      ) : (
-                        <DummyAvatar
-                          key={r.id}
-                          pubkey={r.pubkey}
-                          alt={rName}
-                          title={rName}
-                          onClick={(e) => handleAvatarClick(e, r.pubkey, rp)}
-                          className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-                        />
+                      return (
+                        <div key={r.id} className="flex-shrink-0">
+                          {renderAvatarElement(
+                            r.pubkey,
+                            rName,
+                            'w-6 h-6',
+                            rName,
+                            (e) => handleAvatarClick(e, r.pubkey, profiles[r.pubkey])
+                          )}
+                        </div>
                       );
                     })}
                   </div>
