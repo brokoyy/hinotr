@@ -1,14 +1,19 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { MessageCircle, Repeat2, Star, Sparkles, Award, Check, Loader2, ExternalLink } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import type { NotificationItem } from '../hooks/useNostrNotifications';
 import type { StoredAuth } from '../lib/nostr';
+import {
+  loadProfilePicturesSetting,
+  AVATAR_SETTINGS_CHANGED_EVENT,
+} from '../lib/avatarSettings';
 import {
   extractBadgeCoordinateFromEvent,
   getYakitofuUrl,
   publishBadgeToProfile,
 } from '../lib/badges';
 import { nip19 } from 'nostr-tools';
+import { DummyAvatar } from './DummyAvatar';
 import { ParsedContent } from './EmojiParser';
 
 interface NotificationsModalProps {
@@ -43,6 +48,25 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   const [equippingId, setEquippingId] = useState<string | null>(null);
   const [equippedIds, setEquippedIds] = useState<Record<string, boolean>>({});
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
+    loadProfilePicturesSetting()
+  );
+
+  useEffect(() => {
+    const handleAvatarSettingChanged = (event: Event) => {
+      const customEvent = event as CustomEvent<boolean>;
+      if (typeof customEvent.detail === 'boolean') {
+        setLoadProfilePictures(customEvent.detail);
+      } else {
+        setLoadProfilePictures(loadProfilePicturesSetting());
+      }
+    };
+
+    window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    return () => {
+      window.removeEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -199,6 +223,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           {notifications.map((item) => {
             const badge = getNotificationBadge(item.kind);
             const profile = item.userProfile;
+            const userLabel = profile?.display_name || profile?.name || formatPubkey(item.pubkey);
             const isReply = item.kind === 1 || item.kind === 1111;
             const isBadgeAward = item.kind === 8;
             const badgeImage = item.badgeInfo?.thumb || item.badgeInfo?.image;
@@ -230,17 +255,21 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   </span>
 
                   <div className="flex items-center gap-1.5 min-w-0">
-                    {profile?.picture ? (
+                    {loadProfilePictures && profile?.picture ? (
                       <img
                         src={profile.picture}
-                        alt="Avatar"
+                        alt={userLabel}
                         className="w-5 h-5 rounded-full object-cover flex-shrink-0"
                       />
                     ) : (
-                      <div className="w-5 h-5 rounded-full bg-slate-400 animate-pulse flex-shrink-0" />
+                      <DummyAvatar
+                        pubkey={item.pubkey}
+                        alt={userLabel}
+                        className="w-5 h-5 rounded-full object-cover flex-shrink-0"
+                      />
                     )}
                     <span className="font-medium opacity-90 truncate max-w-[140px]">
-                      {profile?.display_name || profile?.name || formatPubkey(item.pubkey)}
+                      {userLabel}
                     </span>
                   </div>
                 </div>
