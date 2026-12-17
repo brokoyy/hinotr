@@ -982,9 +982,9 @@ export function ThreadModal({
         {isMenuOpen && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`absolute right-0 bottom-full mb-1.5 w-48 rounded-xl border shadow-xl py-1 z-30 text-xs ${
+            className={`absolute right-0 bottom-full mb-1.5 w-48 rounded-xl border shadow-2xl py-1 z-50 text-xs ${
               isDark
-                ? 'border-slate-700 bg-slate-900 text-slate-100'
+                ? 'border-slate-700 bg-[#151D28] text-slate-100'
                 : 'border-slate-200 bg-white text-slate-900'
             }`}
           >
@@ -1184,9 +1184,9 @@ export function ThreadModal({
 
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex items-start justify-between gap-2 mt-3 text-xs opacity-75 min-w-0"
+              className="flex items-start justify-between gap-2 mt-3 text-xs min-w-0"
             >
-              <div className="flex items-center min-w-0 pt-0.5">
+              <div className="flex items-center min-w-0 pt-0.5 opacity-75">
                 <div className="w-20 flex items-center flex-shrink-0">
                   <button
                     type="button"
@@ -1306,13 +1306,13 @@ export function ThreadModal({
             {isMain && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="flex items-end justify-between gap-2 mt-3 text-xs opacity-60"
+                className="flex items-end justify-between gap-2 mt-3 text-xs"
               >
-                <span>{formatTime(ev.created_at)}</span>
+                <span className="opacity-60">{formatTime(ev.created_at)}</span>
                 <div className="flex flex-col items-end gap-1 ml-auto flex-shrink-0">
                   {renderMoreMenu(ev)}
                   {clientName && (
-                    <span className="text-[11px] truncate max-w-[120px] leading-tight">
+                    <span className="text-[11px] opacity-60 truncate max-w-[120px] leading-tight">
                       via <span className="font-semibold">{clientName}</span>
                     </span>
                   )}
