@@ -23,6 +23,10 @@ import {
   type StoredAuth,
 } from '../lib/nostr';
 import {
+  loadProfilePicturesSetting,
+  AVATAR_SETTINGS_CHANGED_EVENT,
+} from '../lib/avatarSettings';
+import {
   pickRandomCustomReaction,
   parseStoredReaction,
   serializeStoredReaction,
@@ -30,6 +34,7 @@ import {
   type StoredReactionInfo,
 } from '../lib/customReactions';
 import { useBackButton } from '../hooks/useBackButton';
+import { DummyAvatar } from './DummyAvatar';
 import { PostContent } from './post/PostContent';
 import { RepostChoiceModal } from './post/RepostChoiceModal';
 import { PostComposerModal, type ComposerMode } from './post/PostComposerModal';
@@ -162,6 +167,9 @@ export function ThreadModal({
   const [allThreadReactions, setAllThreadReactions] = useState<Record<string, NostrEvent[]>>({});
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
   const [loading, setLoading] = useState(false);
+  const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
+    loadProfilePicturesSetting()
+  );
 
   const [revealedNsfwMap, setRevealedNsfwMap] = useState<Record<string, boolean>>({});
 
@@ -177,6 +185,22 @@ export function ThreadModal({
 
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
   const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
+
+  useEffect(() => {
+    const handleAvatarSettingChanged = (event: Event) => {
+      const customEvent = event as CustomEvent<boolean>;
+      if (typeof customEvent.detail === 'boolean') {
+        setLoadProfilePictures(customEvent.detail);
+      } else {
+        setLoadProfilePictures(loadProfilePicturesSetting());
+      }
+    };
+
+    window.addEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    return () => {
+      window.removeEventListener(AVATAR_SETTINGS_CHANGED_EVENT, handleAvatarSettingChanged);
+    };
+  }, []);
 
   useEffect(() => {
     setFocusedPost(post);
@@ -611,7 +635,7 @@ export function ThreadModal({
         }`}
       >
         <div className="flex items-start gap-3 min-w-0">
-          {p?.picture ? (
+          {loadProfilePictures && p?.picture ? (
             <img
               src={p.picture}
               alt={name}
@@ -619,12 +643,12 @@ export function ThreadModal({
               className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
             />
           ) : (
-            <div
+            <DummyAvatar
+              pubkey={ev.pubkey}
+              alt={name}
               onClick={(e) => handleAvatarClick(e, ev.pubkey, p)}
-              className="w-10 h-10 rounded-full bg-slate-700 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 cursor-pointer hover:opacity-85 transition"
-            >
-              {name.slice(0, 2).toUpperCase()}
-            </div>
+              className="w-10 h-10 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+            />
           )}
 
           <div className="flex-1 min-w-0">
@@ -904,7 +928,7 @@ export function ThreadModal({
                 {reposts.map((repostEv) => {
                   const rp = profiles[repostEv.pubkey];
                   const rName = getDisplayName(repostEv.pubkey);
-                  return rp?.picture ? (
+                  return loadProfilePictures && rp?.picture ? (
                     <img
                       key={repostEv.id}
                       src={rp.picture}
@@ -914,15 +938,14 @@ export function ThreadModal({
                       className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
                     />
                   ) : (
-                    <span
+                    <DummyAvatar
                       key={repostEv.id}
+                      pubkey={repostEv.pubkey}
+                      alt={rName}
+                      title={rName}
                       onClick={(e) => handleAvatarClick(e, repostEv.pubkey, rp)}
-                      className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 cursor-pointer hover:opacity-85 transition ${
-                        isDark ? 'bg-white/10 text-slate-200' : 'bg-black/5 text-slate-800'
-                      }`}
-                    >
-                      {rName}
-                    </span>
+                      className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+                    />
                   );
                 })}
               </div>
@@ -973,7 +996,7 @@ export function ThreadModal({
                     {group.events.map((r) => {
                       const rp = profiles[r.pubkey];
                       const rName = getDisplayName(r.pubkey);
-                      return rp?.picture ? (
+                      return loadProfilePictures && rp?.picture ? (
                         <img
                           key={r.id}
                           src={rp.picture}
@@ -983,15 +1006,14 @@ export function ThreadModal({
                           className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
                         />
                       ) : (
-                        <span
+                        <DummyAvatar
                           key={r.id}
+                          pubkey={r.pubkey}
+                          alt={rName}
+                          title={rName}
                           onClick={(e) => handleAvatarClick(e, r.pubkey, rp)}
-                          className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 cursor-pointer hover:opacity-85 transition ${
-                            isDark ? 'bg-white/10 text-slate-200' : 'bg-black/5 text-slate-800'
-                          }`}
-                        >
-                          {rName}
-                        </span>
+                          className="w-6 h-6 rounded-full object-cover flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+                        />
                       );
                     })}
                   </div>
