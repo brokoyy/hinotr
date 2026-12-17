@@ -132,7 +132,7 @@ export const HINOTR_NIP89_D_TAG = 'hinotr';
 export const HINOTR_NIP89_ADDRESS = `31990:${HINOTR_CREATOR_PUBKEY_HEX}:${HINOTR_NIP89_D_TAG}`;
 export const HINOTR_NIP89_RELAY_HINT = 'wss://relay.nostr.band';
 export const DEFAULT_HINOTR_PICTURE_URL =
-  'https://image.nostr.build/e40f52752a223579738b5a382f55d77a2afa3a41aa72d85ecf3fd3876b44c108.png';
+  'https://image.nostr.build/86c2bbd711f9ee006f850cb57bdb3386076ae56b657f2e8d686115c9af3ed48c.png';
 
 export function buildClientTag(): string[] {
   return [
