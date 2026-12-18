@@ -44,10 +44,10 @@ const CUSTOM_EMOJI_DISPLAY_ORDER: string[] = [
   'RRlightblue',
   'RRblue',
   'RRviolet',
-  'brotherhood',
   "we'llbealright",
   'TyphoonNo15',
   'GDrainbow',
+  'RRmeisai',
 ];
 
 // emojibase 公式グループ番号に合わせたマッピング:
