@@ -407,6 +407,7 @@ export function ThreadModal({
   const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
     loadProfilePicturesSetting()
   );
+  const [resolvedPubkey, setResolvedPubkey] = useState<string | null>(auth?.pubkey ?? null);
 
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(() => loadBookmarkedIds());
   const [openMenuEventId, setOpenMenuEventId] = useState<string | null>(null);
@@ -433,6 +434,23 @@ export function ThreadModal({
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
   const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
 
+  const activePubkey = auth?.pubkey ?? resolvedPubkey;
+
+  useEffect(() => {
+    if (auth?.pubkey) {
+      setResolvedPubkey(auth.pubkey);
+      return;
+    }
+    if ((window as any).nostr?.getPublicKey) {
+      (window as any).nostr
+        .getPublicKey()
+        .then((pk: string) => {
+          if (pk) setResolvedPubkey(pk);
+        })
+        .catch(() => {});
+    }
+  }, [auth?.pubkey]);
+
   useEffect(() => {
     const handleBookmarksSync = (event: Event) => {
       const customEvent = event as CustomEvent<string[]>;
@@ -446,11 +464,11 @@ export function ThreadModal({
   }, []);
 
   useEffect(() => {
-    if (!auth?.pubkey) return;
+    if (!activePubkey) return;
     let isMounted = true;
     const relays = getReadTargetRelays();
 
-    fetchNip51Bookmarks(auth.pubkey, relays)
+    fetchNip51Bookmarks(activePubkey, relays)
       .then(({ ids }) => {
         if (!isMounted) return;
         const currentLocal = loadBookmarkedIds();
@@ -465,7 +483,7 @@ export function ThreadModal({
     return () => {
       isMounted = false;
     };
-  }, [auth?.pubkey]);
+  }, [activePubkey]);
 
   useEffect(() => {
     if (!openMenuEventId) return;
@@ -621,7 +639,9 @@ export function ThreadModal({
                 limit: 200,
               } as any)
             : Promise.resolve([] as NostrEvent[]),
-          fetchRelayZapHistory(allEventIds, relays).catch(() => ({} as Record<string, ZapHistoryEntry[]>)),
+          fetchRelayZapHistory(allEventIds, relays).catch(
+            () => ({} as Record<string, ZapHistoryEntry[]>)
+          ),
         ]);
 
         if (!isMounted) return;
@@ -648,8 +668,8 @@ export function ThreadModal({
             const saved = parseStoredReaction(localStorage.getItem(`hinotr_reaction_${evId}`));
             if (saved) initialMyReactions[evId] = saved;
           } catch {}
-          if (auth?.pubkey) {
-            const mine = (reactionsByTarget[evId] || []).find((r) => r.pubkey === auth.pubkey);
+          if (activePubkey) {
+            const mine = (reactionsByTarget[evId] || []).find((r) => r.pubkey === activePubkey);
             if (mine) {
               const emojiTag = mine.tags?.find((t) => t[0] === 'emoji' && t[1] && t[2]);
               const restored: StoredReactionInfo = {
@@ -694,7 +714,7 @@ export function ThreadModal({
           ...fetchedReposts.map((e) => e.pubkey),
           ...zapSenders,
         ]);
-        if (auth?.pubkey) pubkeysToFetch.add(auth.pubkey);
+        if (activePubkey) pubkeysToFetch.add(activePubkey);
 
         if (pubkeysToFetch.size > 0) {
           const profileEvents = await pool.querySync(relays, {
@@ -734,7 +754,7 @@ export function ThreadModal({
     return () => {
       isMounted = false;
     };
-  }, [focusedPost, auth?.pubkey]);
+  }, [focusedPost, activePubkey]);
 
   if (!post || !focusedPost) return null;
 
@@ -791,12 +811,12 @@ export function ThreadModal({
     setBookmarkedIds(nextLocalIds);
     setOpenMenuEventId(null);
 
-    if (!auth?.pubkey) return;
+    if (!activePubkey) return;
 
     setIsSyncingBookmarkId(targetEv.id);
     try {
       const readRelays = getReadTargetRelays();
-      const { latestKind10003 } = await fetchNip51Bookmarks(auth.pubkey, readRelays);
+      const { latestKind10003 } = await fetchNip51Bookmarks(activePubkey, readRelays);
 
       const baseTags = Array.isArray(latestKind10003?.tags) ? latestKind10003.tags : [];
       const filteredTags = baseTags.filter((t) => !(t[0] === 'e' && t[1] === targetEv.id));
@@ -816,7 +836,7 @@ export function ThreadModal({
         throw new Error('ブックマークリスト（kind:10003）の署名に失敗しました。');
       }
 
-      latestBookmarkListCache.set(auth.pubkey, signedEvent);
+      latestBookmarkListCache.set(activePubkey, signedEvent);
       await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
     } catch (err) {
       console.error('NIP-51 ブックマーク同期エラー:', err);
@@ -1199,15 +1219,19 @@ export function ThreadModal({
 
     const evReactions = allThreadReactions[ev.id] || [];
     const myReaction = myReactionsMap[ev.id];
-    const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
+    const hasMyOnRelay = activePubkey ? evReactions.some((r) => r.pubkey === activePubkey) : false;
     const reactionCount =
       myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
     const hasReposted = Boolean(repostedMap[ev.id]);
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
 
     const zapEntries = zapHistoryMap[ev.id] || [];
-    const historySats = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
-    const zappedSats = Math.max(zappedSatsMap[ev.id] || 0, historySats);
+    const myZapSatsFromHistory = activePubkey
+      ? zapEntries
+          .filter((entry) => entry.senderPubkey === activePubkey)
+          .reduce((sum, entry) => sum + (entry.amountSats || 0), 0)
+      : 0;
+    const myZappedSats = Math.max(zappedSatsMap[ev.id] || 0, myZapSatsFromHistory);
 
     const itemReplyCount = isMain ? childReplies.length : 0;
     const itemRepostCount = isMain ? reposts.length : 0;
@@ -1418,15 +1442,15 @@ export function ThreadModal({
                     aria-label="Zap"
                     title={p?.lud16 ? `Zap (${p.lud16})` : 'Zap'}
                     className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                      zappedSats > 0
+                      myZappedSats > 0
                         ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
                         : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
                     }`}
                   >
                     <Zap size={14} strokeWidth={1.9} />
-                    {zappedSats > 0 && (
+                    {myZappedSats > 0 && (
                       <span className="text-[11px] font-mono font-bold leading-none">
-                        {formatZapAmount(zappedSats)}
+                        {formatZapAmount(myZappedSats)}
                       </span>
                     )}
                   </button>
@@ -1468,9 +1492,9 @@ export function ThreadModal({
   };
 
   const focusedZapEntries = zapHistoryMap[focusedPost.id] || [];
-  const focusedZapTotalSats = Math.max(
-    zappedSatsMap[focusedPost.id] || 0,
-    focusedZapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0)
+  const focusedZapTotalSats = focusedZapEntries.reduce(
+    (sum, entry) => sum + (entry.amountSats || 0),
+    0
   );
 
   return (
@@ -1719,7 +1743,7 @@ export function ThreadModal({
           recordLocalZapHistory({
             id: entryId,
             targetEventId: zapTargetEvent.id,
-            senderPubkey: auth?.pubkey || 'unknown',
+            senderPubkey: activePubkey || 'unknown',
             amountSats,
             createdAt: nowSec,
             comment,
