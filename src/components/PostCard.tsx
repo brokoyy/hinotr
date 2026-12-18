@@ -50,7 +50,6 @@ import {
 } from '../lib/customReactions';
 import {
   fetchRelayZapHistory,
-  formatShortPubkey,
   loadLocalZapHistory,
   mergeZapHistory,
   recordLocalZapHistory,
@@ -670,7 +669,6 @@ function PostCardInner({
   const [zapEntries, setZapEntries] = useState<ZapHistoryEntry[]>(() =>
     loadLocalZapHistory(post.id)
   );
-  const [zapProfiles, setZapProfiles] = useState<Record<string, string>>({});
 
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
 
@@ -687,6 +685,7 @@ function PostCardInner({
 
   useEffect(() => {
     setZapEntries(loadLocalZapHistory(post.id));
+    setZappedSatsTotal(0);
   }, [post.id]);
 
   useEffect(() => {
@@ -707,44 +706,6 @@ function PostCardInner({
     window.addEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
     return () => window.removeEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
   }, [post.id]);
-
-  useEffect(() => {
-    if (!loadProfilePictures || zapEntries.length === 0) return;
-    let active = true;
-    const relays = getReadTargetRelays();
-    const missing = Array.from(
-      new Set(
-        zapEntries
-          .map((e) => e.senderPubkey)
-          .filter(
-            (pk) =>
-              pk &&
-              pk !== 'unknown' &&
-              !profileCache.has(pk) &&
-              !(pk in zapProfiles)
-          )
-      )
-    );
-    if (missing.length === 0) return;
-
-    Promise.all(
-      missing.map(async (pk) => {
-        const prof = await fetchProfileCached(pk, relays);
-        return [pk, prof?.picture || ''] as const;
-      })
-    ).then((pairs) => {
-      if (!active) return;
-      setZapProfiles((prev) => {
-        const next = { ...prev };
-        for (const [pk, pic] of pairs) next[pk] = pic;
-        return next;
-      });
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [zapEntries, loadProfilePictures, zapProfiles]);
 
   useEffect(() => {
     if (auth?.pubkey) {
@@ -869,29 +830,6 @@ function PostCardInner({
         const localZaps = loadLocalZapHistory(post.id);
         const mergedZaps = mergeZapHistory(localZaps, relayZaps);
         setZapEntries(mergedZaps);
-
-        const senderPubkeys = Array.from(
-          new Set(
-            mergedZaps
-              .map((z) => z.senderPubkey)
-              .filter((pk) => pk && pk !== 'unknown' && pk !== post.pubkey)
-          )
-        );
-        if (senderPubkeys.length > 0) {
-          const pairs = await Promise.all(
-            senderPubkeys.map(async (pk) => {
-              const prof = await fetchProfileCached(pk, relays);
-              return [pk, prof?.picture || ''] as const;
-            })
-          );
-          if (isMounted) {
-            setZapProfiles((prev) => {
-              const next = { ...prev };
-              for (const [pk, pic] of pairs) next[pk] = pic;
-              return next;
-            });
-          }
-        }
 
         const existingCached = countsCache.get(post.id)?.reactions ?? [];
         const mergedMap = new Map<string, NostrEvent>();
@@ -1372,8 +1310,13 @@ function PostCardInner({
       ? fetchedExtraReactions.length + 1
       : fetchedExtraReactions.length;
 
-  const historySatsTotal = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
-  const hasMyZap = zappedSatsTotal > 0;
+  const myZapSatsFromHistory = activePubkey
+    ? zapEntries
+        .filter((entry) => entry.senderPubkey === activePubkey)
+        .reduce((sum, entry) => sum + (entry.amountSats || 0), 0)
+    : 0;
+  const myZappedSats = Math.max(zappedSatsTotal, myZapSatsFromHistory);
+  const hasMyZap = myZappedSats > 0;
 
   const hasReplyCount = replyCount > 0;
   const hasRepostCount = repostCount > 0;
@@ -1653,7 +1596,7 @@ function PostCardInner({
                   <Zap size={14} strokeWidth={1.9} />
                   {hasMyZap && (
                     <span className="text-[11px] font-mono font-bold leading-none">
-                      {formatZapAmount(zappedSatsTotal)}
+                      {formatZapAmount(myZappedSats)}
                     </span>
                   )}
                 </button>
@@ -1741,55 +1684,6 @@ function PostCardInner({
               )}
             </div>
           </div>
-
-          {(zapEntries.length > 0 || historySatsTotal > 0) && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="mt-2 flex items-center gap-1.5 flex-wrap"
-            >
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300">
-                <Zap size={11} strokeWidth={2} />
-                <span>{historySatsTotal.toLocaleString()} sats</span>
-                <span className="opacity-75">({zapEntries.length}件)</span>
-              </span>
-
-              {zapEntries.slice(0, 6).map((entry) => {
-                const pic =
-                  entry.senderPubkey === post.pubkey
-                    ? profile?.picture
-                    : profileCache.get(entry.senderPubkey)?.picture ||
-                      zapProfiles[entry.senderPubkey];
-
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectUser?.(entry.senderPubkey, null);
-                    }}
-                    title={`${formatShortPubkey(entry.senderPubkey)} (${entry.amountSats.toLocaleString()} sats)`}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono border border-amber-400/25 bg-amber-400/5 text-amber-200 hover:bg-amber-400/15 transition cursor-pointer"
-                  >
-                    {loadProfilePictures && pic ? (
-                      <img
-                        src={pic}
-                        alt=""
-                        decoding="async"
-                        className="w-4 h-4 rounded-full object-cover flex-shrink-0 bg-slate-700"
-                      />
-                    ) : (
-                      <DummyAvatar
-                        pubkey={entry.senderPubkey}
-                        className="w-4 h-4 rounded-full object-cover flex-shrink-0"
-                      />
-                    )}
-                    <span>{formatZapAmount(entry.amountSats)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
           {isInlineReplyOpen && (
             <form
