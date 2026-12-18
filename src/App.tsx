@@ -113,6 +113,16 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>('PHANTOM');
   const [hinotoriDate, setHinotoriDate] = useState<string>(() => getDefaultHinotoriDateString());
   const [hinotoriFocusTimestamp, setHinotoriFocusTimestamp] = useState<number | null>(null);
+  const hinotoriAnchorClockRef = useRef<{ hours: number; minutes: number; seconds: number }>(
+    (() => {
+      const now = new Date();
+      return {
+        hours: now.getHours(),
+        minutes: now.getMinutes(),
+        seconds: now.getSeconds(),
+      };
+    })()
+  );
   const [badgeRefreshKey, setBadgeRefreshKey] = useState(0);
 
   const [theme, setTheme] = useState<Theme>(() => {
@@ -151,6 +161,8 @@ export default function App() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const pubkey = auth?.pubkey ?? null;
+  const todayStr = getDefaultHinotoriDateString();
+  const isHistoricalDateMode = mode === 'HINOTORI' && hinotoriDate !== todayStr;
 
   const [lastReadTime, setLastReadTime] = useState<number>(() => {
     try {
@@ -274,23 +286,43 @@ export default function App() {
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
 
-  const handleChangeHinotoriDate = useCallback((nextDate: string) => {
+  const buildTimestampForDateAndClock = useCallback((dateStr: string) => {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const { hours, minutes, seconds } = hinotoriAnchorClockRef.current;
+    const dt = new Date(y || 1970, (m || 1) - 1, d || 1, hours, minutes, seconds, 0);
+    return Math.floor(dt.getTime() / 1000);
+  }, []);
+
+  const handleChangeHinotoriDate = useCallback(
+    (nextDate: string) => {
+      setHinotoriDate(nextDate);
+      if (nextDate === getDefaultHinotoriDateString()) {
+        setHinotoriFocusTimestamp(null);
+        setMode('PHANTOM');
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      } else {
+        setHinotoriFocusTimestamp(buildTimestampForDateAndClock(nextDate));
+        setMode('HINOTORI');
+      }
+    },
+    [buildTimestampForDateAndClock]
+  );
+
+  const handleReturnToTodayPhantom = useCallback(() => {
+    setHinotoriDate(getDefaultHinotoriDateString());
     setHinotoriFocusTimestamp(null);
-    setHinotoriDate(nextDate);
-    if (nextDate === getDefaultHinotoriDateString()) {
-      setMode('PHANTOM');
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    } else {
+    setMode('PHANTOM');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleJumpToSelectedDateSameTime = useCallback(() => {
+    const currentDate = hinotoriDate || getDefaultHinotoriDateString();
+    if (currentDate !== getDefaultHinotoriDateString()) {
+      setHinotoriFocusTimestamp(buildTimestampForDateAndClock(currentDate));
       setMode('HINOTORI');
+      return;
     }
-  }, []);
 
-  const handleSelectPhantom = useCallback(() => {
-    setHinotoriFocusTimestamp(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const handleJumpToHinotoriBoundary = useCallback(() => {
     const nowSec = Math.floor(Date.now() / 1000);
     const boundaryTs = nowSec - BOUNDARY_30M_SECONDS;
 
@@ -317,24 +349,23 @@ export default function App() {
           ? oldestTs
           : boundaryTs;
 
-    setHinotoriDate(getDefaultHinotoriDateString());
     setHinotoriFocusTimestamp(targetTs);
     setMode('HINOTORI');
 
     if (posts.length === 0 || bestOlderOrEqualTs === null) {
       loadMoreHinotori?.();
     }
-  }, [posts, loadMoreHinotori]);
+  }, [hinotoriDate, buildTimestampForDateAndClock, posts, loadMoreHinotori]);
 
   const handleHinotoriFocusApplied = useCallback(() => {
     setHinotoriFocusTimestamp(null);
   }, []);
 
   useEffect(() => {
-    if (isAtTop && pendingPosts.length > 0) {
+    if (!isHistoricalDateMode && isAtTop && pendingPosts.length > 0) {
       loadNewPosts();
     }
-  }, [isAtTop, pendingPosts.length, loadNewPosts]);
+  }, [isHistoricalDateMode, isAtTop, pendingPosts.length, loadNewPosts]);
 
   const hasUnread = notifications.length > 0 && notifications[0].created_at > lastReadTime;
 
@@ -467,8 +498,8 @@ export default function App() {
           }}
           hinotoriDate={hinotoriDate}
           onChangeHinotoriDate={handleChangeHinotoriDate}
-          onSelectPhantom={handleSelectPhantom}
-          onSelectHinotori={handleJumpToHinotoriBoundary}
+          onSelectPhantom={handleReturnToTodayPhantom}
+          onSelectHinotori={handleJumpToSelectedDateSameTime}
         />
 
         <main className="flex-1 flex flex-col min-w-0">
@@ -490,7 +521,8 @@ export default function App() {
           {pubkey && posts.length > 0 && (
             <Timeline
               posts={posts}
-              pendingPosts={pendingPosts}
+              pendingPosts={isHistoricalDateMode ? [] : pendingPosts}
+              hideNewPostsBanner={isHistoricalDateMode}
               onLoadNew={loadNewPosts}
               onAtTopChange={setIsAtTop}
               onAutoModeChange={setMode}
@@ -503,7 +535,9 @@ export default function App() {
                 setPostDraftContent('');
                 setIsPostFormOpen(true);
               }}
-              onLoadMoreFromPhantom={handleJumpToHinotoriBoundary}
+              onLoadMoreFromPhantom={handleJumpToSelectedDateSameTime}
+              onJumpToTop={handleJumpToSelectedDateSameTime}
+              onReturnToToday={handleReturnToTodayPhantom}
               onLoadMoreHinotori={loadMoreHinotori}
               isLoadingMoreHinotori={isLoadingMoreHinotori}
               hinotoriDate={hinotoriDate}
