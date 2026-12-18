@@ -50,6 +50,15 @@ import {
   resolveReactionImageUrl,
   type StoredReactionInfo,
 } from '../lib/customReactions';
+import {
+  fetchRelayZapHistory,
+  formatShortPubkey,
+  loadLocalZapHistory,
+  mergeZapHistory,
+  recordLocalZapHistory,
+  ZAP_HISTORY_UPDATED_EVENT,
+  type ZapHistoryEntry,
+} from '../lib/zapHistory';
 import { useBackButton } from '../hooks/useBackButton';
 import { DummyAvatar } from './DummyAvatar';
 import { PostContent } from './post/PostContent';
@@ -574,6 +583,10 @@ export function ProfileModal({
 
   const [zapTargetEvent, setZapTargetEvent] = useState<NostrEvent | null>(null);
   const [zappedCountByPost, setZappedCountByPost] = useState<Record<string, number>>({});
+  const [zapHistoryByPost, setZapHistoryByPost] = useState<
+    Record<string, ZapHistoryEntry[]>
+  >({});
+  const [expandedZapEntryKey, setExpandedZapEntryKey] = useState<string | null>(null);
 
   const [repostTargetEvent, setRepostTargetEvent] = useState<NostrEvent | null>(null);
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
@@ -607,6 +620,30 @@ export function ProfileModal({
     return () => {
       window.removeEventListener(BOOKMARKS_SYNC_EVENT, handleBookmarksSync);
     };
+  }, []);
+
+  useEffect(() => {
+    const handleZapUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        targetEventId?: string;
+        entries?: ZapHistoryEntry[];
+      }>).detail;
+      if (!detail?.targetEventId) return;
+
+      const targetId = detail.targetEventId;
+      setZapHistoryByPost((prev) => {
+        const current = prev[targetId] || [];
+        const relayOnly = current.filter((item) => item.source === 'relay');
+        const localEntries = detail.entries ?? loadLocalZapHistory(targetId);
+        return {
+          ...prev,
+          [targetId]: mergeZapHistory(localEntries, relayOnly),
+        };
+      });
+    };
+
+    window.addEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
+    return () => window.removeEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
   }, []);
 
   useEffect(() => {
@@ -758,28 +795,36 @@ export function ProfileModal({
     return { items, authors };
   };
 
-  const hydrateReactionsForPosts = async (
+  const hydrateReactionsAndZapsForPosts = async (
     targetPosts: NostrEvent[],
     relays: string[],
     onDone?: (
       rxMap: Record<string, NostrEvent[]>,
-      mineMap: Record<string, StoredReactionInfo>
+      mineMap: Record<string, StoredReactionInfo>,
+      zapMap: Record<string, ZapHistoryEntry[]>
     ) => void
   ) => {
     const postIds = Array.from(new Set(targetPosts.map((p) => p.id).filter(Boolean)));
     if (postIds.length === 0) return;
 
-    const fetchedReactions = await pool.querySync(relays, {
-      '#e': postIds,
-      kinds: [7],
-      limit: Math.max(200, postIds.length * 4),
-    } as any);
+    const [fetchedReactions, relayZapGrouped] = await Promise.all([
+      pool.querySync(relays, {
+        '#e': postIds,
+        kinds: [7],
+        limit: Math.max(200, postIds.length * 4),
+      } as any),
+      fetchRelayZapHistory(postIds, relays).catch(
+        () => ({} as Record<string, ZapHistoryEntry[]>)
+      ),
+    ]);
 
     const rxMap: Record<string, NostrEvent[]> = {};
     const initialMine: Record<string, StoredReactionInfo> = {};
+    const zapMap: Record<string, ZapHistoryEntry[]> = {};
 
     for (const id of postIds) {
       rxMap[id] = [];
+      zapMap[id] = mergeZapHistory(loadLocalZapHistory(id), relayZapGrouped[id] || []);
       try {
         const saved = parseStoredReaction(localStorage.getItem(`hinotr_reaction_${id}`));
         if (saved) initialMine[id] = saved;
@@ -809,7 +854,7 @@ export function ProfileModal({
       }
     }
 
-    onDone?.(rxMap, initialMine);
+    onDone?.(rxMap, initialMine, zapMap);
   };
 
   useEffect(() => {
@@ -832,6 +877,7 @@ export function ProfileModal({
       setShowScrollTop(false);
       setGuestPromptMsg(null);
       setOpenMenuEntryKey(null);
+      setExpandedZapEntryKey(null);
       setCopiedAction(null);
       setZapTargetEvent(null);
       setRepostTargetEvent(null);
@@ -845,6 +891,7 @@ export function ProfileModal({
     setShowScrollTop(false);
     setGuestPromptMsg(null);
     setOpenMenuEntryKey(null);
+    setExpandedZapEntryKey(null);
     setCopiedAction(null);
     if (modalScrollRef.current) {
       modalScrollRef.current.scrollTop = 0;
@@ -947,11 +994,16 @@ export function ProfileModal({
 
         const displayPosts = sortedItems.map((item) => item.displayEvent);
         if (displayPosts.length > 0) {
-          await hydrateReactionsForPosts(displayPosts, relays, (rxMap, initialMine) => {
-            if (!isMounted) return;
-            setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
-            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
-          });
+          await hydrateReactionsAndZapsForPosts(
+            displayPosts,
+            relays,
+            (rxMap, initialMine, zapMap) => {
+              if (!isMounted) return;
+              setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+              setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+              setZapHistoryByPost((prev) => ({ ...prev, ...zapMap }));
+            }
+          );
         }
       } catch (e) {
         console.error('プロフィール・投稿取得失敗:', e);
@@ -972,6 +1024,7 @@ export function ProfileModal({
 
   useEffect(() => {
     setOpenMenuEntryKey(null);
+    setExpandedZapEntryKey(null);
   }, [activeTab]);
 
   useEffect(() => {
@@ -1053,11 +1106,16 @@ export function ProfileModal({
         setBookmarkItems(items);
 
         if (orderedEvents.length > 0) {
-          await hydrateReactionsForPosts(orderedEvents, relays, (rxMap, initialMine) => {
-            if (!isMounted) return;
-            setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
-            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
-          });
+          await hydrateReactionsAndZapsForPosts(
+            orderedEvents,
+            relays,
+            (rxMap, initialMine, zapMap) => {
+              if (!isMounted) return;
+              setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+              setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+              setZapHistoryByPost((prev) => ({ ...prev, ...zapMap }));
+            }
+          );
         }
       } catch (e) {
         console.error('ブックマーク読み込み失敗:', e);
@@ -1121,10 +1179,15 @@ export function ProfileModal({
 
       const newlyAddedPosts = newlyAddedItems.map((item) => item.displayEvent);
       if (newlyAddedPosts.length > 0) {
-        await hydrateReactionsForPosts(newlyAddedPosts, relays, (rxMap, initialMine) => {
-          setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
-          setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
-        });
+        await hydrateReactionsAndZapsForPosts(
+          newlyAddedPosts,
+          relays,
+          (rxMap, initialMine, zapMap) => {
+            setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
+            setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
+            setZapHistoryByPost((prev) => ({ ...prev, ...zapMap }));
+          }
+        );
       }
     } catch (e) {
       console.error('過去投稿の追加取得失敗:', e);
@@ -1543,7 +1606,10 @@ export function ProfileModal({
       myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
     const hasReposted = Boolean(repostedMap[ev.id]);
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
-    const zappedSats = zappedCountByPost[ev.id] || 0;
+    const zapEntries = zapHistoryByPost[ev.id] ?? loadLocalZapHistory(ev.id);
+    const zapHistoryTotal = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
+    const zappedSats = Math.max(zappedCountByPost[ev.id] || 0, zapHistoryTotal);
+    const isZapExpanded = expandedZapEntryKey === entryKey;
     const clientName = getClientName(ev.tags);
 
     return (
@@ -1746,6 +1812,76 @@ export function ProfileModal({
                 )}
               </div>
             </div>
+
+            {(zapEntries.length > 0 || zappedSats > 0) && (
+              <div onClick={(e) => e.stopPropagation()} className="mt-2 space-y-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedZapEntryKey((prev) => (prev === entryKey ? null : entryKey))
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20 transition cursor-pointer"
+                  >
+                    <Zap size={11} strokeWidth={2} />
+                    <span>{zappedSats.toLocaleString()} sats</span>
+                    <span className="opacity-75">({zapEntries.length}件)</span>
+                  </button>
+
+                  {zapEntries.slice(0, 6).map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectUser?.(entry.senderPubkey, null);
+                      }}
+                      title={`${formatShortPubkey(entry.senderPubkey)} (${entry.amountSats.toLocaleString()} sats)`}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono border border-amber-400/25 bg-amber-400/5 text-amber-200 hover:bg-amber-400/15 transition cursor-pointer"
+                    >
+                      <DummyAvatar
+                        pubkey={entry.senderPubkey}
+                        className="w-4 h-4 rounded-full object-cover flex-shrink-0"
+                      />
+                      <span>{formatZapAmount(entry.amountSats)}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {isZapExpanded && zapEntries.length > 0 && (
+                  <div
+                    className={`rounded-xl border border-amber-400/30 p-2.5 text-xs space-y-1 ${
+                      isDark ? 'bg-slate-900/90 text-slate-100' : 'bg-amber-50/70 text-slate-900'
+                    }`}
+                  >
+                    {zapEntries.map((entry) => (
+                      <div
+                        key={`detail-${entry.id}`}
+                        className="flex items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => onSelectUser?.(entry.senderPubkey, null)}
+                            className="font-mono text-[11px] text-amber-400 hover:underline cursor-pointer"
+                          >
+                            {formatShortPubkey(entry.senderPubkey)}
+                          </button>
+                          {entry.comment && (
+                            <div className="text-[11px] opacity-85 break-words">
+                              {entry.comment}
+                            </div>
+                          )}
+                        </div>
+                        <span className="font-mono font-bold text-amber-400 flex-shrink-0">
+                          ⚡ {entry.amountSats.toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </article>
@@ -2276,10 +2412,25 @@ export function ProfileModal({
           targetEvent={zapTargetEvent}
           auth={auth}
           isDark={isDark}
-          onSuccess={(amountSats) => {
+          onSuccess={(amountSats, comment) => {
+            const targetId = zapTargetEvent.id;
+            const nowSec = Math.floor(Date.now() / 1000);
+            const entryId = `local-${targetId}-${nowSec}-${Math.random()
+              .toString(36)
+              .slice(2, 7)}`;
+
+            recordLocalZapHistory({
+              id: entryId,
+              targetEventId: targetId,
+              senderPubkey: auth?.pubkey || 'unknown',
+              amountSats,
+              createdAt: nowSec,
+              comment,
+            });
+
             setZappedCountByPost((prev) => ({
               ...prev,
-              [zapTargetEvent.id]: (prev[zapTargetEvent.id] || 0) + amountSats,
+              [targetId]: (prev[targetId] || 0) + amountSats,
             }));
           }}
         />
