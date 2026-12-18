@@ -199,12 +199,6 @@ function getCleanNostrEvent(post: PostCardPost): NostrEvent {
   };
 }
 
-function buildEmbedHtml(post: PostCardPost): string {
-  const cleanEvent = getCleanNostrEvent(post);
-  const serializedJson = JSON.stringify(cleanEvent).replace(/'/g, '&#39;');
-  return `${NOSTR_WIDGETS_SCRIPT_TAG}<nostr-note data='${serializedJson}'></nostr-note>`;
-}
-
 function buildShareNoteUrl(eventId: string): string {
   try {
     const noteId = nip19.noteEncode(eventId);
@@ -212,6 +206,18 @@ function buildShareNoteUrl(eventId: string): string {
   } catch {
     return `${window.location.origin}/?note=${encodeURIComponent(eventId)}`;
   }
+}
+
+function buildEmbedHtml(post: PostCardPost): string {
+  const cleanEvent = getCleanNostrEvent(post);
+  const serializedJson = JSON.stringify(cleanEvent).replace(/'/g, '&#39;');
+  const origin = window.location.origin;
+  const shareUrl = buildShareNoteUrl(post.id);
+  const iconUrl = `${origin}/Illumination.png`;
+
+  const patchScript = `<script>(function(){const targetHref=${JSON.stringify(shareUrl)};const iconSrc=${JSON.stringify(iconUrl)};function patchNote(el){const root=el.shadowRoot;if(!root)return;root.querySelectorAll('a').forEach((a)=>{const href=a.getAttribute('href')||'';if(href.includes('nostter')||a.querySelector('img,svg')){a.setAttribute('href',targetHref);a.setAttribute('target','_blank');a.setAttribute('rel','noopener noreferrer');}});root.querySelectorAll('img').forEach((img)=>{const src=img.getAttribute('src')||'';if(src.includes('nostter')||img.closest('a')){img.setAttribute('src',iconSrc);img.style.objectFit='contain';img.style.borderRadius='9999px';}});}function scan(){document.querySelectorAll('nostr-note').forEach((el)=>{patchNote(el);if(el.shadowRoot&&!el.__hinotrObs){el.__hinotrObs=new MutationObserver(()=>patchNote(el));el.__hinotrObs.observe(el.shadowRoot,{childList:true,subtree:true});}});}scan();new MutationObserver(scan).observe(document.body||document.documentElement,{childList:true,subtree:true});})();</script>`;
+
+  return `${NOSTR_WIDGETS_SCRIPT_TAG}<nostr-note data='${serializedJson}'></nostr-note>${patchScript}`;
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
