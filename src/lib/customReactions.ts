@@ -15,28 +15,29 @@ export interface StoredReactionInfo {
 }
 
 const RAW_PHANTOM_EMOJIS: Array<{ shortcode: string; url: string }> = [
-  { shortcode: 'GDrainbow', url: 'https://image.nostr.build/4726d05fc5476eebaf6adfb32f991689baa6e116b8c98d5e4e3910681fc487c6.png' },
-  { shortcode: 'GDred', url: 'https://image.nostr.build/5ce35114a4d1af584c9fbbaaa31cc8dcfde44f7901f8495c1d8bde1b6254f1e5.png' },
-  { shortcode: 'GDorange', url: 'https://image.nostr.build/59245834928d280176b166031d66f757a5b362451b68c2f6c454862fe44f8065.png' },
-  { shortcode: 'GDyellow', url: 'https://image.nostr.build/c63f0a01f94a432eb792cb964bd93920e28331a7043846e28d8e02155786b337.png' },
-  { shortcode: 'GDgreen', url: 'https://image.nostr.build/0fadc33e0b289a435a17c011efd18fec2d50e6662f87aa9db505c68de5a55e18.png' },
-  { shortcode: 'GDlightblue', url: 'https://image.nostr.build/dc1328651c34e572050d96fc99b7e5b3a22af9c45c3724575715605387673b63.png' },
-  { shortcode: 'GDblue', url: 'https://image.nostr.build/7f7fcd242efeeb75e80cd53bf303240fad64acb7550356ef208b9739b22adfe6.png' },
-  { shortcode: 'GDviolet', url: 'https://image.nostr.build/f4e59d9b40c28a1be62a9eeee04640daf928bfbee2256b3d8504c40ee851f737.png' },
-  { shortcode: 'brotherhood', url: 'https://image.nostr.build/f7d6f33d2ed92c56f4734c419eaec5dba46d0855f4e97027afd0a837aff4aefd.png' },
+  { shortcode: 'GDrainbow', url: 'https://image.nostr.build/4a6e3c9b379c405c649d4b6424d298490f132764535b7cb867909b4bf6254e4c.png' },
+  { shortcode: 'GDred', url: 'https://image.nostr.build/1377b4c594deac57bf1e49ddc879ffe74aeb637f04893485dc75a67cc812afc7.png' },
+  { shortcode: 'GDorange', url: 'https://image.nostr.build/67640a2532267275519a13610d090e7cf3ca77f0989594d203eab8dd3adeb36a.png' },
+  { shortcode: 'GDyellow', url: 'https://image.nostr.build/a9ec64da609d1f486f038426af7c648c53f755a45785d45ecc16980fcf4bcb84.png' },
+  { shortcode: 'GDgreen', url: 'https://image.nostr.build/8d318a8610816cc4ec8000925a5807b97f532a263faf0b3476df183ac1bae5e2.png' },
+  { shortcode: 'GDlightblue', url: 'https://image.nostr.build/2906c75e1ade37098ad7fa9d400c2359bd0f45e5e038e127f856f3f4d7ee89e0.png' },
+  { shortcode: 'GDblue', url: 'https://image.nostr.build/d7d9975b46ab7974080dae77da0b1950433bc3d5dc2032dc851c9f346d797457.png' },
+  { shortcode: 'GDviolet', url: 'https://image.nostr.build/c9d76900b540a4db6a5da34f299e01075a4756f46ab60a9435f73409debb4b0c.png' },
+  { shortcode: "we'llbealright", url: 'https://image.nostr.build/7e6acf427793796de83bf42d71e87f0250a8d3972f8479ce4f3334f6ca01d2df.png' },
 ];
 
 const RAW_HINOTORI_EMOJIS: Array<{ shortcode: string; url: string }> = [
-  { shortcode: 'RRred', url: 'https://image.nostr.build/b0da87818d60281f34f4e96f0575386b56ed1d50c391a5bce226e9873698878a.png' },
-  { shortcode: 'RRorange', url: 'https://image.nostr.build/e59db1e69b6565df54b5126fdadae988b5f1d6087896f5cfc3f2bd43ea933eec.png' },
-  { shortcode: 'RRyellow', url: 'https://image.nostr.build/e21d7cb0e260de91bff384d0cc79b2581bd68f87484291aff2495e43f3fd217d.png' },
-  { shortcode: 'RRgreen', url: 'https://image.nostr.build/9824498117ec33566abc62280067ba21d952ba2f6ec0b08594df3a678fd6399d.png' },
-  { shortcode: 'RRlightblue', url: 'https://image.nostr.build/e27fa5b32673db7c7508c409c620f10f20d9989e9dff04926a7cbe38e240a739.png' },
-  { shortcode: 'RRblue', url: 'https://image.nostr.build/7a82c03ecaf8b2dfe2732d42d1e2aada5995a7996892bcc93d7327002917fb22.png' },
-  { shortcode: 'RRviolet', url: 'https://image.nostr.build/addedd9daa82252c1fe2b37eed30eee47dea273c6f06c060b4d00d80f551cf9d.png' },
-  { shortcode: "we'llbealright", url: 'https://image.nostr.build/c537ac68e93cf6c33f7b078a2f6099c72724d87759d721f6d6068a97de9079d0.png' },
-  { shortcode: 'TyphoonNo15', url: 'https://image.nostr.build/f77874220c584dfe2ad968e0e0b03287b664557b11f8da30a0c585b14a0be71a.png' },
+  { shortcode: 'RRred', url: 'https://image.nostr.build/1bbc8df1e1c46fedb460d9b69030a2573404b9cc922afa8d408d032e750774a8.png' },
+  { shortcode: 'RRorange', url: 'https://image.nostr.build/cd6cbf6fecafbbaedb6b696ee4d977bc339619c0b87507f8db3bf071bc43ad6e.png' },
+  { shortcode: 'RRyellow', url: 'https://image.nostr.build/bbba4ebd97c3e35203d65be705a8bcc0c956fbc93b5f29b81d1e76d9f65bd9a1.png' },
+  { shortcode: 'RRgreen', url: 'https://image.nostr.build/75e22a06ed2a11baac9c236f7aef03805bfcd7d76f2b480d0dac05756b682920.png' },
+  { shortcode: 'RRlightblue', url: 'https://image.nostr.build/32c0a883edb924c4d6d47bd02c3266ef4c5f537d095d71d01f0edcf158236154.png' },
+  { shortcode: 'RRblue', url: 'https://image.nostr.build/0ab883d8d12684981648d33ae7636f569166a4a1cc50654d7274f98bfcdd20f9.png' },
+  { shortcode: 'RRviolet', url: 'https://image.nostr.build/ee01bcb6d0b36d6bc06bee1d14386ddf105a3158f21927fd165b9e734af74ab3.png' },
+  { shortcode: 'RRmeisai', url: 'https://image.nostr.build/d45b080bb3194b436310ea9b083c815aa0dd818180f68ef36b7d61966b990d40.png' },
+  { shortcode: 'TyphoonNo15', url: 'https://image.nostr.build/c4e672dc8f3f558691772edf543cdcfcf04e8b9ede6cb5110306372d9bb8f8e3.png' },
 ];
+
 
 function mapToCustomReactions(
   items: Array<{ shortcode: string; url: string }>
