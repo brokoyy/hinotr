@@ -670,7 +670,7 @@ function PostCardInner({
   const [zapEntries, setZapEntries] = useState<ZapHistoryEntry[]>(() =>
     loadLocalZapHistory(post.id)
   );
-  const [isZapHistoryOpen, setIsZapHistoryOpen] = useState(false);
+  const [zapProfiles, setZapProfiles] = useState<Record<string, string>>({});
 
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
 
@@ -687,7 +687,6 @@ function PostCardInner({
 
   useEffect(() => {
     setZapEntries(loadLocalZapHistory(post.id));
-    setIsZapHistoryOpen(false);
   }, [post.id]);
 
   useEffect(() => {
@@ -708,6 +707,44 @@ function PostCardInner({
     window.addEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
     return () => window.removeEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
   }, [post.id]);
+
+  useEffect(() => {
+    if (!loadProfilePictures || zapEntries.length === 0) return;
+    let active = true;
+    const relays = getReadTargetRelays();
+    const missing = Array.from(
+      new Set(
+        zapEntries
+          .map((e) => e.senderPubkey)
+          .filter(
+            (pk) =>
+              pk &&
+              pk !== 'unknown' &&
+              !profileCache.has(pk) &&
+              !(pk in zapProfiles)
+          )
+      )
+    );
+    if (missing.length === 0) return;
+
+    Promise.all(
+      missing.map(async (pk) => {
+        const prof = await fetchProfileCached(pk, relays);
+        return [pk, prof?.picture || ''] as const;
+      })
+    ).then((pairs) => {
+      if (!active) return;
+      setZapProfiles((prev) => {
+        const next = { ...prev };
+        for (const [pk, pic] of pairs) next[pk] = pic;
+        return next;
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [zapEntries, loadProfilePictures, zapProfiles]);
 
   useEffect(() => {
     if (auth?.pubkey) {
@@ -830,7 +867,31 @@ function PostCardInner({
 
         const relayZaps = zapGrouped[post.id] || [];
         const localZaps = loadLocalZapHistory(post.id);
-        setZapEntries(mergeZapHistory(localZaps, relayZaps));
+        const mergedZaps = mergeZapHistory(localZaps, relayZaps);
+        setZapEntries(mergedZaps);
+
+        const senderPubkeys = Array.from(
+          new Set(
+            mergedZaps
+              .map((z) => z.senderPubkey)
+              .filter((pk) => pk && pk !== 'unknown' && pk !== post.pubkey)
+          )
+        );
+        if (senderPubkeys.length > 0) {
+          const pairs = await Promise.all(
+            senderPubkeys.map(async (pk) => {
+              const prof = await fetchProfileCached(pk, relays);
+              return [pk, prof?.picture || ''] as const;
+            })
+          );
+          if (isMounted) {
+            setZapProfiles((prev) => {
+              const next = { ...prev };
+              for (const [pk, pic] of pairs) next[pk] = pic;
+              return next;
+            });
+          }
+        }
 
         const existingCached = countsCache.get(post.id)?.reactions ?? [];
         const mergedMap = new Map<string, NostrEvent>();
@@ -1312,7 +1373,7 @@ function PostCardInner({
       : fetchedExtraReactions.length;
 
   const historySatsTotal = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
-  const effectiveZappedSats = Math.max(zappedSatsTotal, historySatsTotal);
+  const hasMyZap = zappedSatsTotal > 0;
 
   const hasReplyCount = replyCount > 0;
   const hasRepostCount = repostCount > 0;
@@ -1584,15 +1645,15 @@ function PostCardInner({
                   aria-label="Zap"
                   title={profile?.lud16 ? `Zap (${profile.lud16})` : 'Zap'}
                   className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                    effectiveZappedSats > 0
+                    hasMyZap
                       ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
                       : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
                   }`}
                 >
                   <Zap size={14} strokeWidth={1.9} />
-                  {effectiveZappedSats > 0 && (
+                  {hasMyZap && (
                     <span className="text-[11px] font-mono font-bold leading-none">
-                      {formatZapAmount(effectiveZappedSats)}
+                      {formatZapAmount(zappedSatsTotal)}
                     </span>
                   )}
                 </button>
@@ -1681,20 +1742,25 @@ function PostCardInner({
             </div>
           </div>
 
-          {(zapEntries.length > 0 || effectiveZappedSats > 0) && (
-            <div onClick={(e) => e.stopPropagation()} className="mt-2 space-y-1.5">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setIsZapHistoryOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20 transition cursor-pointer"
-                >
-                  <Zap size={11} strokeWidth={2} />
-                  <span>{effectiveZappedSats.toLocaleString()} sats</span>
-                  <span className="opacity-75">({zapEntries.length}件)</span>
-                </button>
+          {(zapEntries.length > 0 || historySatsTotal > 0) && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-2 flex items-center gap-1.5 flex-wrap"
+            >
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300">
+                <Zap size={11} strokeWidth={2} />
+                <span>{historySatsTotal.toLocaleString()} sats</span>
+                <span className="opacity-75">({zapEntries.length}件)</span>
+              </span>
 
-                {zapEntries.slice(0, 6).map((entry) => (
+              {zapEntries.slice(0, 6).map((entry) => {
+                const pic =
+                  entry.senderPubkey === post.pubkey
+                    ? profile?.picture
+                    : profileCache.get(entry.senderPubkey)?.picture ||
+                      zapProfiles[entry.senderPubkey];
+
+                return (
                   <button
                     key={entry.id}
                     type="button"
@@ -1705,43 +1771,23 @@ function PostCardInner({
                     title={`${formatShortPubkey(entry.senderPubkey)} (${entry.amountSats.toLocaleString()} sats)`}
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono border border-amber-400/25 bg-amber-400/5 text-amber-200 hover:bg-amber-400/15 transition cursor-pointer"
                   >
-                    <DummyAvatar
-                      pubkey={entry.senderPubkey}
-                      className="w-4 h-4 rounded-full object-cover flex-shrink-0"
-                    />
+                    {loadProfilePictures && pic ? (
+                      <img
+                        src={pic}
+                        alt=""
+                        decoding="async"
+                        className="w-4 h-4 rounded-full object-cover flex-shrink-0 bg-slate-700"
+                      />
+                    ) : (
+                      <DummyAvatar
+                        pubkey={entry.senderPubkey}
+                        className="w-4 h-4 rounded-full object-cover flex-shrink-0"
+                      />
+                    )}
                     <span>{formatZapAmount(entry.amountSats)}</span>
                   </button>
-                ))}
-              </div>
-
-              {isZapHistoryOpen && zapEntries.length > 0 && (
-                <div className="rounded-xl border border-amber-400/30 bg-slate-900/90 text-slate-100 p-2.5 text-xs space-y-1">
-                  {zapEntries.map((entry) => (
-                    <div
-                      key={`detail-${entry.id}`}
-                      className="flex items-start justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => onSelectUser?.(entry.senderPubkey, null)}
-                          className="font-mono text-[11px] text-amber-300 hover:underline cursor-pointer"
-                        >
-                          {formatShortPubkey(entry.senderPubkey)}
-                        </button>
-                        {entry.comment && (
-                          <div className="text-[11px] opacity-85 break-words">
-                            {entry.comment}
-                          </div>
-                        )}
-                      </div>
-                      <span className="font-mono font-bold text-amber-300 flex-shrink-0">
-                        ⚡ {entry.amountSats.toLocaleString()}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                );
+              })}
             </div>
           )}
 
