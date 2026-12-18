@@ -243,9 +243,9 @@ export function PostContent({
         ...getReadRelays(),
         ...DEFAULT_RELAYS,
       ])
-        .map(normalizeRelayUrl)
-        .filter(Boolean)
-    );
+    )
+      .map((url) => normalizeRelayUrl(url))
+      .filter((url): url is string => Boolean(url));
 
     pool
       .querySync(queryRelays, {
