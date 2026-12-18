@@ -338,6 +338,7 @@ export function useNostrTimeline(
   const [pendingPosts, setPendingPosts] = useState<ExtendedTimelinePost[]>([]);
   const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
   const [isLoadingMoreHinotori, setIsLoadingMoreHinotori] = useState<boolean>(false);
+  const [isLoadingNewerHinotori, setIsLoadingNewerHinotori] = useState<boolean>(false);
 
   const [relays, setRelays] = useState<string[]>(() => getReadRelays());
 
@@ -373,6 +374,7 @@ export function useNostrTimeline(
   const metadataFetchedForPubkeyRef = useRef<string | null>(null);
   const oldestCursorRef = useRef<number | null>(null);
   const isFetchingMoreRef = useRef<boolean>(false);
+  const isFetchingNewerRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
 
   useEffect(() => {
@@ -501,6 +503,56 @@ export function useNostrTimeline(
     } finally {
       isFetchingMoreRef.current = false;
       setIsLoadingMoreHinotori(false);
+    }
+  }, [pubkey, registerReplyEvents, mergePosts]);
+
+  // 現在の先頭より新しい側（178分後まで）を追加取得
+  const loadNewerHinotori = useCallback(async () => {
+    if (!pubkey || isFetchingNewerRef.current) return;
+    isFetchingNewerRef.current = true;
+    setIsLoadingNewerHinotori(true);
+
+    try {
+      const currentPosts = timelinePostsRef.current;
+      const newestPostTime =
+        currentPosts.length > 0
+          ? Math.max(...currentPosts.map(getPostSortTime))
+          : getTargetEndTimestamp(hinotoriDateRef.current, hinotoriFocusRef.current);
+
+      const sinceTime = newestPostTime + 1;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const untilTime = Math.min(nowSec, sinceTime + LOAD_MORE_WINDOW_SECONDS);
+      if (sinceTime > untilTime) return;
+
+      const targetAuthors = Array.from(allowedAuthorsRef.current);
+      const targetRelays = relaysRef.current;
+
+      const rawEvents = await queryPostsByAuthorsChunked(
+        targetRelays,
+        targetAuthors,
+        {
+          kinds: [1, 6],
+          since: sinceTime,
+          until: untilTime,
+          limit: 120,
+        }
+      );
+
+      registerReplyEvents(rawEvents);
+
+      const formatted = await resolveTimelineEvents(
+        targetRelays,
+        rawEvents,
+        allowedAuthorsRef.current,
+        (ts) => ts >= sinceTime && ts <= untilTime
+      );
+
+      mergePosts(formatted);
+    } catch (err) {
+      console.error('未来投稿の追加読み込みエラー:', err);
+    } finally {
+      isFetchingNewerRef.current = false;
+      setIsLoadingNewerHinotori(false);
     }
   }, [pubkey, registerReplyEvents, mergePosts]);
 
@@ -809,6 +861,8 @@ export function useNostrTimeline(
     loadMoreHinotori,
     loadMore: loadMoreHinotori,
     isLoadingMoreHinotori,
+    loadNewerHinotori,
+    isLoadingNewerHinotori,
     relays,
     userProfile,
     hasLoadedOnce,
