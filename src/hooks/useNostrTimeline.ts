@@ -504,7 +504,7 @@ export function useNostrTimeline(
     }
   }, [pubkey, registerReplyEvents, mergePosts]);
 
-  // 初期取得（現在〜178分前、または指定日/フォーカス時刻〜178分前）＆メタデータ取得＆1秒ポーリング
+  // 初期取得（現在〜178分前、または指定日〜178分前）＆メタデータ取得＆1秒ポーリング
   useEffect(() => {
     if (!pubkey) {
       setTimelinePosts([]);
@@ -631,10 +631,7 @@ export function useNostrTimeline(
 
         allowedAuthorsRef.current = new Set(targetAuthors);
 
-        const endSec = getTargetEndTimestamp(
-          hinotoriDateRef.current,
-          hinotoriFocusRef.current
-        );
+        const endSec = getTargetEndTimestamp(hinotoriDateRef.current);
         const startSec = endSec - INITIAL_WINDOW_SECONDS;
         oldestCursorRef.current = startSec;
 
@@ -800,7 +797,6 @@ export function useNostrTimeline(
   }, [
     pubkey,
     hinotoriDate,
-    hinotoriFocusTimestamp,
     registerReplyEvents,
     applyReplyCounts,
   ]);
