@@ -389,7 +389,7 @@ export function Timeline({
           );
         })}
 
-        {handleLoadMoreClick && (
+        {posts.length > 0 && handleLoadMoreClick && (
           <div className="py-6 px-4 border-t border-gray-200/60 dark:border-white/10 flex flex-col items-center justify-center gap-2">
             <button
               type="button"
