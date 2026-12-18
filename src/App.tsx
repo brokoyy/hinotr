@@ -358,8 +358,12 @@ export default function App() {
   }, [hinotoriDate, buildTimestampForDateAndClock, posts, loadMoreHinotori]);
 
   const handleHinotoriFocusApplied = useCallback(() => {
+    // 今日以外の年月日指定中はフォーカス時刻を維持して再取得（今日への戻り）を防ぐ
+    if (hinotoriDate !== getDefaultHinotoriDateString()) {
+      return;
+    }
     setHinotoriFocusTimestamp(null);
-  }, []);
+  }, [hinotoriDate]);
 
   useEffect(() => {
     if (!isHistoricalDateMode && isAtTop && pendingPosts.length > 0) {
