@@ -13,7 +13,7 @@ interface ZapModalProps {
   targetEvent?: NostrEvent | null;
   auth?: StoredAuth | null;
   isDark?: boolean;
-  onSuccess?: (amountSats: number) => void;
+  onSuccess?: (amountSats: number, comment?: string) => void;
 }
 
 export const ZapModal: React.FC<ZapModalProps> = ({
@@ -84,6 +84,8 @@ export const ZapModal: React.FC<ZapModalProps> = ({
       return;
     }
 
+    const trimmedComment = comment.trim() || undefined;
+
     setIsSending(true);
     try {
       const result = await sendZap({
@@ -95,7 +97,7 @@ export const ZapModal: React.FC<ZapModalProps> = ({
         auth,
       });
 
-      onSuccess?.(effectiveAmount);
+      onSuccess?.(effectiveAmount, trimmedComment);
 
       if (result.paidViaWebLn) {
         setStatusMsg(`${effectiveAmount.toLocaleString()} sats の Zap を送信しました！`);
