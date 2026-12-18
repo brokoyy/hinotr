@@ -15,11 +15,12 @@ interface Rgb {
 }
 
 interface AvatarPalette {
-  hueDeg: number;
-  building: Rgb;
-  light: Rgb;
+  circle: Rgb;
+  text: Rgb;
+  artwork: Rgb;
 }
 
+const BASE_DUMMY_IMAGE_SRC = '/dummyicon.png';
 const renderedDataUrlCache = new Map<string, string>();
 let baseImagePromise: Promise<HTMLImageElement> | null = null;
 
@@ -27,6 +28,12 @@ function clampByte(n: number): number {
   if (n <= 0) return 0;
   if (n >= 255) return 255;
   return Math.round(n);
+}
+
+function clamp01(n: number): number {
+  if (n <= 0) return 0;
+  if (n >= 1) return 1;
+  return n;
 }
 
 function hashPubkey(pubkey: string): number {
@@ -41,8 +48,8 @@ function hashPubkey(pubkey: string): number {
 
 function hslToRgb(h: number, s: number, l: number): Rgb {
   const hue = ((h % 360) + 360) % 360;
-  const sat = Math.max(0, Math.min(1, s));
-  const light = Math.max(0, Math.min(1, l));
+  const sat = clamp01(s);
+  const light = clamp01(l);
 
   const c = (1 - Math.abs(2 * light - 1)) * sat;
   const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
@@ -79,45 +86,39 @@ function hslToRgb(h: number, s: number, l: number): Rgb {
   };
 }
 
-// RGB色相回転（夕焼けグラデーションと外周クリーム色を空の色相に合わせる用）
-function rotateHueRgb(r: number, g: number, b: number, angleDeg: number): Rgb {
-  const rad = (angleDeg * Math.PI) / 180;
-  const cosA = Math.cos(rad);
-  const sinA = Math.sin(rad);
+function buildPaletteForPubkey(pubkey: string): AvatarPalette {
+  const seed = hashPubkey(pubkey);
 
-  const sq3 = Math.sqrt(1 / 3);
-  const a11 = cosA + (1 - cosA) / 3;
-  const a12 = (1 - cosA) / 3 - sq3 * sinA;
-  const a13 = (1 - cosA) / 3 + sq3 * sinA;
+  // 3パーツ（丸・文字・絵柄）が混ざりにくく、かつ毎回違う組み合わせになるよう色相を分離
+  const circleHue = seed % 360;
+  const textOffset = 95 + ((seed >>> 8) % 120); // 95〜214度
+  const artworkOffset = 195 + ((seed >>> 16) % 120); // 195〜314度
 
-  const a21 = (1 - cosA) / 3 + sq3 * sinA;
-  const a22 = cosA + (1 - cosA) / 3;
-  const a23 = (1 - cosA) / 3 - sq3 * sinA;
+  const textHue = (circleHue + textOffset) % 360;
+  const artworkHue = (circleHue + artworkOffset) % 360;
 
-  const a31 = (1 - cosA) / 3 - sq3 * sinA;
-  const a32 = (1 - cosA) / 3 + sq3 * sinA;
-  const a33 = cosA + (1 - cosA) / 3;
+  const circleSat = 0.52 + (((seed >>> 20) % 28) / 100); // 0.52〜0.79
+  const circleLight = 0.68 + (((seed >>> 24) % 14) / 100); // 0.68〜0.81
+
+  const textSat = 0.72 + (((seed >>> 4) % 22) / 100); // 0.72〜0.93
+  const textLight = 0.42 + (((seed >>> 10) % 16) / 100); // 0.42〜0.57
+
+  const artworkSat = 0.58 + (((seed >>> 14) % 26) / 100); // 0.58〜0.83
+  const artworkLight = 0.28 + (((seed >>> 22) % 16) / 100); // 0.28〜0.43
 
   return {
-    r: clampByte(r * a11 + g * a12 + b * a13),
-    g: clampByte(r * a21 + g * a22 + b * a23),
-    b: clampByte(r * a31 + g * a32 + b * a33),
+    circle: hslToRgb(circleHue, circleSat, circleLight),
+    text: hslToRgb(textHue, textSat, textLight),
+    artwork: hslToRgb(artworkHue, artworkSat, artworkLight),
   };
 }
 
-function buildPaletteForPubkey(pubkey: string): AvatarPalette {
-  const seed = hashPubkey(pubkey);
-  // 0度（元の夕焼け）も含め、朝・昼・夕・夜など多彩な空になるよう色相を決定
-  const hueDeg = seed % 360;
-
-  // 建物は視認性を保つためやや落ち着いたトーン、光は映える明るいトーンを補色・対比寄りで選定
-  const buildingHue = (hueDeg + 145 + ((seed >>> 8) % 70)) % 360;
-  const lightHue = (buildingHue + 165) % 360;
-
+function mixRgb(base: Rgb, target: Rgb, factor: number): Rgb {
+  const t = clamp01(factor);
   return {
-    hueDeg,
-    building: hslToRgb(buildingHue, 0.45, 0.24),
-    light: hslToRgb(lightHue, 0.92, 0.68),
+    r: clampByte(base.r * (1 - t) + target.r * t),
+    g: clampByte(base.g * (1 - t) + target.g * t),
+    b: clampByte(base.b * (1 - t) + target.b * t),
   };
 }
 
@@ -133,7 +134,7 @@ function getBaseDummyImage(): Promise<HTMLImageElement> {
       baseImagePromise = null;
       reject(err);
     };
-    img.src = '/dummyicon.png';
+    img.src = BASE_DUMMY_IMAGE_SRC;
   });
 
   return baseImagePromise;
@@ -151,7 +152,7 @@ async function generateColoredDummyIcon(pubkey: string): Promise<string> {
   canvas.height = size;
 
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return '/dummyicon.png';
+  if (!ctx) return BASE_DUMMY_IMAGE_SRC;
 
   ctx.clearRect(0, 0, size, size);
   ctx.drawImage(img, 0, 0, size, size);
@@ -160,70 +161,73 @@ async function generateColoredDummyIcon(pubkey: string): Promise<string> {
   const data = imageData.data;
   const palette = buildPaletteForPubkey(cacheKey);
 
-  // 元画像の基準色：
-  // 外周クリーム色 ≈ (242, 224, 168) / 建物茶色 ≈ (74, 42, 18) / 光シアン ≈ (0, 255, 255)
+  // 基準色：
+  // 1. 絵柄（花・茎・葉＋hinotr）: 緑系（g が高く r, b が低い）＋ hinotr 領域の緑寄り滲み
+  // 2. 円周文字: 水色/シアン系（b が高く r が低い）
+  // 3. 丸（背景円）: サーモン/ピーチ系
   for (let i = 0; i < data.length; i += 4) {
     const alpha = data[i + 3];
     if (alpha === 0) continue;
+
+    const pixelIndex = i >> 2;
+    const x = pixelIndex % size;
+    const y = Math.floor(pixelIndex / size);
 
     const r = data[i];
     const g = data[i + 1];
     const b = data[i + 2];
 
-    // 1. シアン領域（光・窓・マンホール内部など）：BとGが高く、Rが低い
-    const cyanStrength = Math.min(1, Math.max(0, (Math.min(g, b) - r * 0.45) / 140));
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const chroma = maxC - minC;
+    const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 
-    // 2. 建物・シルエットの濃い茶色領域：Rが中〜低めでBが低く、明るさが低い
-    const maxChannel = Math.max(r, g, b);
-    const minChannel = Math.min(r, g, b);
-    const isWarmDark = r > b + 12 && maxChannel < 135 && minChannel < 95;
-    const buildingStrength = isWarmDark
-      ? Math.min(1, Math.max(0, (135 - maxChannel) / 85))
-      : 0;
+    // 花の細い白線・ハイライトは維持
+    const isHighlightWhite = luma > 0.84 && chroma < 38;
+    if (isHighlightWhite) continue;
 
-    // 3. 外周クリーム色領域：高明度かつ暖色寄りの淡い色
-    const isOuterCream = r > 205 && g > 185 && b > 125 && r >= b + 20;
+    const isHinotrBand = y >= size * 0.55 && y <= size * 0.82 && x >= size * 0.18 && x <= size * 0.82;
+    const rawArtworkScore = clamp01(((g - r) * 0.7 + (g - b) * 0.5) / 65);
+    const artworkScore = isHinotrBand
+      ? Math.max(rawArtworkScore, clamp01(((g - r) * 0.5 + (g - b) * 0.35) / 45))
+      : rawArtworkScore;
+    const textScore = isHinotrBand
+      ? 0
+      : clamp01(((b - r) * 0.75 + (b - g) * 0.25) / 65);
 
-    // 空・夕焼けグラデーションは色相回転で変化させる
-    let nextRgb = rotateHueRgb(r, g, b, palette.hueDeg);
+    const shadeFactor = clamp01(0.68 + luma * 0.55);
 
-    // 外周クリーム色は空の色相に少し寄せつつ、明るさを保って輪郭をわかりやすくする
-    if (isOuterCream) {
-      const shiftedBorder = rotateHueRgb(r, g, b, palette.hueDeg * 0.65);
-      nextRgb = {
-        r: clampByte(shiftedBorder.r * 0.65 + 235 * 0.35),
-        g: clampByte(shiftedBorder.g * 0.65 + 232 * 0.35),
-        b: clampByte(shiftedBorder.b * 0.65 + 225 * 0.35),
+    if (artworkScore > 0.2) {
+      const shaded = {
+        r: clampByte(palette.artwork.r * shadeFactor),
+        g: clampByte(palette.artwork.g * shadeFactor),
+        b: clampByte(palette.artwork.b * shadeFactor),
       };
+      const next = mixRgb({ r, g, b }, shaded, artworkScore);
+      data[i] = next.r;
+      data[i + 1] = next.g;
+      data[i + 2] = next.b;
+    } else if (textScore > 0.25) {
+      const shaded = {
+        r: clampByte(palette.text.r * shadeFactor),
+        g: clampByte(palette.text.g * shadeFactor),
+        b: clampByte(palette.text.b * shadeFactor),
+      };
+      const next = mixRgb({ r, g, b }, shaded, textScore);
+      data[i] = next.r;
+      data[i + 1] = next.g;
+      data[i + 2] = next.b;
+    } else {
+      const shaded = {
+        r: clampByte(palette.circle.r * shadeFactor),
+        g: clampByte(palette.circle.g * shadeFactor),
+        b: clampByte(palette.circle.b * shadeFactor),
+      };
+      const next = mixRgb({ r, g, b }, shaded, 0.92);
+      data[i] = next.r;
+      data[i + 1] = next.g;
+      data[i + 2] = next.b;
     }
-
-    // 建物色とシアン光色を合成
-    if (buildingStrength > 0) {
-      nextRgb = {
-        r: clampByte(nextRgb.r * (1 - buildingStrength) + palette.building.r * buildingStrength),
-        g: clampByte(nextRgb.g * (1 - buildingStrength) + palette.building.g * buildingStrength),
-        b: clampByte(nextRgb.b * (1 - buildingStrength) + palette.building.b * buildingStrength),
-      };
-    }
-
-    if (cyanStrength > 0) {
-      // 元シアンの明るさニュアンスも少し残して立体感をキープ
-      const brightnessFactor = 0.78 + (Math.min(g, b) / 255) * 0.28;
-      const targetLight = {
-        r: clampByte(palette.light.r * brightnessFactor),
-        g: clampByte(palette.light.g * brightnessFactor),
-        b: clampByte(palette.light.b * brightnessFactor),
-      };
-      nextRgb = {
-        r: clampByte(nextRgb.r * (1 - cyanStrength) + targetLight.r * cyanStrength),
-        g: clampByte(nextRgb.g * (1 - cyanStrength) + targetLight.g * cyanStrength),
-        b: clampByte(nextRgb.b * (1 - cyanStrength) + targetLight.b * cyanStrength),
-      };
-    }
-
-    data[i] = nextRgb.r;
-    data[i + 1] = nextRgb.g;
-    data[i + 2] = nextRgb.b;
   }
 
   ctx.putImageData(imageData, 0, 0);
@@ -239,7 +243,9 @@ function DummyAvatarInner({
   onClick,
   title,
 }: DummyAvatarProps) {
-  const [src, setSrc] = useState<string>(() => renderedDataUrlCache.get(pubkey) || '/dummyicon.png');
+  const [src, setSrc] = useState<string>(
+    () => renderedDataUrlCache.get(pubkey) || BASE_DUMMY_IMAGE_SRC
+  );
 
   useEffect(() => {
     let active = true;
@@ -249,7 +255,7 @@ function DummyAvatarInner({
       return;
     }
 
-    setSrc('/dummyicon.png');
+    setSrc(BASE_DUMMY_IMAGE_SRC);
     generateColoredDummyIcon(pubkey)
       .then((generatedUrl) => {
         if (active) {
@@ -258,7 +264,7 @@ function DummyAvatarInner({
       })
       .catch(() => {
         if (active) {
-          setSrc('/dummyicon.png');
+          setSrc(BASE_DUMMY_IMAGE_SRC);
         }
       });
 
