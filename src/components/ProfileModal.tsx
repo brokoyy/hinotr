@@ -586,7 +586,6 @@ export function ProfileModal({
   const [zapHistoryByPost, setZapHistoryByPost] = useState<
     Record<string, ZapHistoryEntry[]>
   >({});
-  const [expandedZapEntryKey, setExpandedZapEntryKey] = useState<string | null>(null);
 
   const [repostTargetEvent, setRepostTargetEvent] = useState<NostrEvent | null>(null);
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
@@ -801,7 +800,8 @@ export function ProfileModal({
     onDone?: (
       rxMap: Record<string, NostrEvent[]>,
       mineMap: Record<string, StoredReactionInfo>,
-      zapMap: Record<string, ZapHistoryEntry[]>
+      zapMap: Record<string, ZapHistoryEntry[]>,
+      zapSenderAuthors: Record<string, AuthorInfo>
     ) => void
   ) => {
     const postIds = Array.from(new Set(targetPosts.map((p) => p.id).filter(Boolean)));
@@ -821,10 +821,17 @@ export function ProfileModal({
     const rxMap: Record<string, NostrEvent[]> = {};
     const initialMine: Record<string, StoredReactionInfo> = {};
     const zapMap: Record<string, ZapHistoryEntry[]> = {};
+    const zapSenderPubkeys = new Set<string>();
 
     for (const id of postIds) {
       rxMap[id] = [];
-      zapMap[id] = mergeZapHistory(loadLocalZapHistory(id), relayZapGrouped[id] || []);
+      const merged = mergeZapHistory(loadLocalZapHistory(id), relayZapGrouped[id] || []);
+      zapMap[id] = merged;
+      for (const z of merged) {
+        if (z.senderPubkey && z.senderPubkey !== 'unknown' && z.senderPubkey !== pubkey) {
+          zapSenderPubkeys.add(z.senderPubkey);
+        }
+      }
       try {
         const saved = parseStoredReaction(localStorage.getItem(`hinotr_reaction_${id}`));
         if (saved) initialMine[id] = saved;
@@ -854,7 +861,14 @@ export function ProfileModal({
       }
     }
 
-    onDone?.(rxMap, initialMine, zapMap);
+    let zapSenderAuthors: Record<string, AuthorInfo> = {};
+    if (zapSenderPubkeys.size > 0) {
+      await hydrateAuthors(Array.from(zapSenderPubkeys), relays, (map) => {
+        zapSenderAuthors = map;
+      });
+    }
+
+    onDone?.(rxMap, initialMine, zapMap, zapSenderAuthors);
   };
 
   useEffect(() => {
@@ -877,7 +891,6 @@ export function ProfileModal({
       setShowScrollTop(false);
       setGuestPromptMsg(null);
       setOpenMenuEntryKey(null);
-      setExpandedZapEntryKey(null);
       setCopiedAction(null);
       setZapTargetEvent(null);
       setRepostTargetEvent(null);
@@ -891,7 +904,6 @@ export function ProfileModal({
     setShowScrollTop(false);
     setGuestPromptMsg(null);
     setOpenMenuEntryKey(null);
-    setExpandedZapEntryKey(null);
     setCopiedAction(null);
     if (modalScrollRef.current) {
       modalScrollRef.current.scrollTop = 0;
@@ -997,11 +1009,14 @@ export function ProfileModal({
           await hydrateReactionsAndZapsForPosts(
             displayPosts,
             relays,
-            (rxMap, initialMine, zapMap) => {
+            (rxMap, initialMine, zapMap, zapSenderAuthors) => {
               if (!isMounted) return;
               setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
               setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
               setZapHistoryByPost((prev) => ({ ...prev, ...zapMap }));
+              if (Object.keys(zapSenderAuthors).length > 0) {
+                setAuthorsMap((prev) => ({ ...prev, ...zapSenderAuthors }));
+              }
             }
           );
         }
@@ -1024,7 +1039,6 @@ export function ProfileModal({
 
   useEffect(() => {
     setOpenMenuEntryKey(null);
-    setExpandedZapEntryKey(null);
   }, [activeTab]);
 
   useEffect(() => {
@@ -1109,11 +1123,14 @@ export function ProfileModal({
           await hydrateReactionsAndZapsForPosts(
             orderedEvents,
             relays,
-            (rxMap, initialMine, zapMap) => {
+            (rxMap, initialMine, zapMap, zapSenderAuthors) => {
               if (!isMounted) return;
               setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
               setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
               setZapHistoryByPost((prev) => ({ ...prev, ...zapMap }));
+              if (Object.keys(zapSenderAuthors).length > 0) {
+                setAuthorsMap((prev) => ({ ...prev, ...zapSenderAuthors }));
+              }
             }
           );
         }
@@ -1182,10 +1199,13 @@ export function ProfileModal({
         await hydrateReactionsAndZapsForPosts(
           newlyAddedPosts,
           relays,
-          (rxMap, initialMine, zapMap) => {
+          (rxMap, initialMine, zapMap, zapSenderAuthors) => {
             setReactionsByPost((prev) => ({ ...prev, ...rxMap }));
             setMyReactionsMap((prev) => ({ ...prev, ...initialMine }));
             setZapHistoryByPost((prev) => ({ ...prev, ...zapMap }));
+            if (Object.keys(zapSenderAuthors).length > 0) {
+              setAuthorsMap((prev) => ({ ...prev, ...zapSenderAuthors }));
+            }
           }
         );
       }
@@ -1608,8 +1628,7 @@ export function ProfileModal({
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
     const zapEntries = zapHistoryByPost[ev.id] ?? loadLocalZapHistory(ev.id);
     const zapHistoryTotal = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
-    const zappedSats = Math.max(zappedCountByPost[ev.id] || 0, zapHistoryTotal);
-    const isZapExpanded = expandedZapEntryKey === entryKey;
+    const myZappedSats = zappedCountByPost[ev.id] || 0;
     const clientName = getClientName(ev.tags);
 
     return (
@@ -1788,15 +1807,15 @@ export function ProfileModal({
                     aria-label="Zap"
                     title={authorInfo.lud16 ? `Zap (${authorInfo.lud16})` : 'Zap'}
                     className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                      zappedSats > 0
+                      myZappedSats > 0
                         ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
                         : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
                     }`}
                   >
                     <Zap size={14} strokeWidth={1.9} />
-                    {zappedSats > 0 && (
+                    {myZappedSats > 0 && (
                       <span className="text-[11px] font-mono font-bold leading-none">
-                        {formatZapAmount(zappedSats)}
+                        {formatZapAmount(myZappedSats)}
                       </span>
                     )}
                   </button>
@@ -1813,22 +1832,24 @@ export function ProfileModal({
               </div>
             </div>
 
-            {(zapEntries.length > 0 || zappedSats > 0) && (
-              <div onClick={(e) => e.stopPropagation()} className="mt-2 space-y-1.5">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedZapEntryKey((prev) => (prev === entryKey ? null : entryKey))
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20 transition cursor-pointer"
-                  >
-                    <Zap size={11} strokeWidth={2} />
-                    <span>{zappedSats.toLocaleString()} sats</span>
-                    <span className="opacity-75">({zapEntries.length}件)</span>
-                  </button>
+            {(zapEntries.length > 0 || zapHistoryTotal > 0) && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-2 flex items-center gap-1.5 flex-wrap"
+              >
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300">
+                  <Zap size={11} strokeWidth={2} />
+                  <span>{zapHistoryTotal.toLocaleString()} sats</span>
+                  <span className="opacity-75">({zapEntries.length}件)</span>
+                </span>
 
-                  {zapEntries.slice(0, 6).map((entry) => (
+                {zapEntries.slice(0, 6).map((entry) => {
+                  const pic =
+                    entry.senderPubkey === pubkey
+                      ? metadata?.picture
+                      : authorsMap[entry.senderPubkey]?.picture;
+
+                  return (
                     <button
                       key={entry.id}
                       type="button"
@@ -1839,47 +1860,22 @@ export function ProfileModal({
                       title={`${formatShortPubkey(entry.senderPubkey)} (${entry.amountSats.toLocaleString()} sats)`}
                       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono border border-amber-400/25 bg-amber-400/5 text-amber-200 hover:bg-amber-400/15 transition cursor-pointer"
                     >
-                      <DummyAvatar
-                        pubkey={entry.senderPubkey}
-                        className="w-4 h-4 rounded-full object-cover flex-shrink-0"
-                      />
+                      {loadProfilePictures && pic ? (
+                        <img
+                          src={pic}
+                          alt=""
+                          className="w-4 h-4 rounded-full object-cover flex-shrink-0 bg-slate-700"
+                        />
+                      ) : (
+                        <DummyAvatar
+                          pubkey={entry.senderPubkey}
+                          className="w-4 h-4 rounded-full object-cover flex-shrink-0"
+                        />
+                      )}
                       <span>{formatZapAmount(entry.amountSats)}</span>
                     </button>
-                  ))}
-                </div>
-
-                {isZapExpanded && zapEntries.length > 0 && (
-                  <div
-                    className={`rounded-xl border border-amber-400/30 p-2.5 text-xs space-y-1 ${
-                      isDark ? 'bg-slate-900/90 text-slate-100' : 'bg-amber-50/70 text-slate-900'
-                    }`}
-                  >
-                    {zapEntries.map((entry) => (
-                      <div
-                        key={`detail-${entry.id}`}
-                        className="flex items-start justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => onSelectUser?.(entry.senderPubkey, null)}
-                            className="font-mono text-[11px] text-amber-400 hover:underline cursor-pointer"
-                          >
-                            {formatShortPubkey(entry.senderPubkey)}
-                          </button>
-                          {entry.comment && (
-                            <div className="text-[11px] opacity-85 break-words">
-                              {entry.comment}
-                            </div>
-                          )}
-                        </div>
-                        <span className="font-mono font-bold text-amber-400 flex-shrink-0">
-                          ⚡ {entry.amountSats.toLocaleString()}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                  );
+                })}
               </div>
             )}
           </div>
