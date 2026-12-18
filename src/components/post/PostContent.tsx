@@ -1,6 +1,8 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { nip19 } from 'nostr-tools';
 import { Play, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
+import { pool, getReadRelays, DEFAULT_RELAYS, normalizeRelayUrl } from '../../lib/nostr';
 import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
 import { MentionText } from './MentionText';
@@ -9,6 +11,7 @@ import {
   parseSfxSong,
   extractSfxSongTitleFromTags,
   SfxSongCard,
+  type SfxSongData,
 } from './SfxSongCard';
 import { ImageLightboxModal } from '../ImageLightboxModal';
 
@@ -22,6 +25,14 @@ const STANDALONE_EVENT_BEACON_REGEX =
 const INLINE_EVENT_BEACON_REGEX =
   /((?:nostr:)?(?:nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
+
+function extractSfxSongNaddr(text: string | undefined): string | null {
+  if (!text) return null;
+  const queryMatch = text.match(/[?&]song=(naddr1[0-9a-z]+)/i);
+  if (queryMatch?.[1]) return queryMatch[1];
+  const directMatch = text.match(/\b(naddr1[0-9a-z]+)\b/i);
+  return directMatch?.[1] ?? null;
+}
 
 function cleanUrl(rawUrl: string): string {
   return rawUrl.trim().replace(/[),.!?;:'"\]>]+$/, '');
@@ -191,16 +202,84 @@ export function PostContent({
 }: PostContentProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
+  const [fetchedSfxSong, setFetchedSfxSong] = useState<SfxSongData | null>(null);
 
-  const sfxSong = useMemo(() => {
+  const directSfxSong = useMemo(() => {
     const tagTitle = extractSfxSongTitleFromTags(tags);
     return parseSfxSong(content, tagTitle);
   }, [content, tags]);
 
-  if (sfxSong) {
+  useEffect(() => {
+    let cancelled = false;
+
+    if (directSfxSong) {
+      setFetchedSfxSong(null);
+      return;
+    }
+
+    const naddr = extractSfxSongNaddr(content);
+    if (!naddr) {
+      setFetchedSfxSong(null);
+      return;
+    }
+
+    let decoded: ReturnType<typeof nip19.decode> | null = null;
+    try {
+      decoded = nip19.decode(naddr);
+    } catch {
+      setFetchedSfxSong(null);
+      return;
+    }
+
+    if (!decoded || decoded.type !== 'naddr') {
+      setFetchedSfxSong(null);
+      return;
+    }
+
+    const { kind, pubkey: addrPubkey, identifier, relays: addrRelays } = decoded.data;
+    const queryRelays = Array.from(
+      new Set([
+        ...(Array.isArray(addrRelays) ? addrRelays : []),
+        ...getReadRelays(),
+        ...DEFAULT_RELAYS,
+      ])
+        .map(normalizeRelayUrl)
+        .filter(Boolean)
+    );
+
+    pool
+      .querySync(queryRelays, {
+        kinds: [kind],
+        authors: [addrPubkey],
+        ...(identifier ? { '#d': [identifier] } : {}),
+        limit: 1,
+      } as any)
+      .then((events) => {
+        if (cancelled) return;
+        const ev = events?.[0];
+        if (!ev) {
+          setFetchedSfxSong(null);
+          return;
+        }
+        const tagTitle = extractSfxSongTitleFromTags(ev.tags);
+        const parsed = parseSfxSong(ev.content, tagTitle);
+        setFetchedSfxSong(parsed);
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedSfxSong(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [directSfxSong, content]);
+
+  const sfxSong = directSfxSong ?? fetchedSfxSong;
+
+  if (directSfxSong) {
     return (
       <div className="min-w-0 max-w-full my-1">
-        <SfxSongCard song={sfxSong} compact={!isMain} />
+        <SfxSongCard song={directSfxSong} compact={!isMain} />
       </div>
     );
   }
@@ -431,6 +510,12 @@ export function PostContent({
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-950/85 to-transparent" />
         )}
       </div>
+
+      {sfxSong && (
+        <div className="mt-2.5">
+          <SfxSongCard song={sfxSong} compact={!isMain} />
+        </div>
+      )}
 
       {isLongPost && (
         <button
