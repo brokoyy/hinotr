@@ -358,7 +358,7 @@ export default function App() {
   }, [hinotoriDate, buildTimestampForDateAndClock, posts, loadMoreHinotori]);
 
   const handleHinotoriFocusApplied = useCallback(() => {
-    // 今日以外の年月日指定中はフォーカス時刻を維持して再取得（今日への戻り）を防ぐ
+    // フォーカス適用後は再取得を誘発しない（今日モードのみ null に戻す）
     if (hinotoriDate !== getDefaultHinotoriDateString()) {
       return;
     }
