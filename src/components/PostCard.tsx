@@ -101,8 +101,6 @@ interface ReactionSyncDetail {
 const REACTION_SYNC_EVENT = 'hinotr:reaction-updated';
 const BOOKMARKS_STORAGE_KEY = 'hinotr_bookmarks';
 const BOOKMARKS_SYNC_EVENT = 'hinotr:bookmarks-updated';
-const NOSTR_WIDGETS_SCRIPT_TAG =
-  '<script type="module" src="https://cdn.jsdelivr.net/npm/nostr-widgets/dist/nostr-widgets.js"></script>';
 
 const profileCache = new Map<string, Profile>();
 const countsCache = new Map<string, CachedCounts>();
@@ -178,27 +176,6 @@ async function fetchNip51Bookmarks(
   return { ids, latestKind10003 };
 }
 
-function getCleanNostrEvent(post: PostCardPost): NostrEvent {
-  const {
-    repostedBy: _repostedBy,
-    reactions: _reactions,
-    replyCount: _replyCount,
-    timelineKey: _timelineKey,
-    sortTimestamp: _sortTimestamp,
-    ...cleanEvent
-  } = post as any;
-
-  return {
-    id: cleanEvent.id,
-    pubkey: cleanEvent.pubkey,
-    created_at: cleanEvent.created_at,
-    kind: cleanEvent.kind,
-    tags: Array.isArray(cleanEvent.tags) ? cleanEvent.tags : [],
-    content: cleanEvent.content ?? '',
-    sig: cleanEvent.sig ?? '',
-  };
-}
-
 function buildShareNoteUrl(eventId: string): string {
   try {
     const noteId = nip19.noteEncode(eventId);
@@ -208,16 +185,122 @@ function buildShareNoteUrl(eventId: string): string {
   }
 }
 
-function buildEmbedHtml(post: PostCardPost): string {
-  const cleanEvent = getCleanNostrEvent(post);
-  const serializedJson = JSON.stringify(cleanEvent).replace(/'/g, '&#39;');
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatEmbedDate(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(
+    d.getDate()
+  ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+    d.getMinutes()
+  ).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function extractEmbedImageUrls(ev: NostrEvent): string[] {
+  const urls: string[] = [];
+  const imgRegex =
+    /https?:\/\/[^\s<>()]+(?:\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s<>()]*)?|i\.imgur\.com\/[^\s<>()]+)/gi;
+
+  for (const m of (ev.content || '').matchAll(imgRegex)) {
+    if (m[0] && !urls.includes(m[0])) urls.push(m[0]);
+  }
+
+  if (Array.isArray(ev.tags)) {
+    for (const t of ev.tags) {
+      if (t[0] === 'imeta') {
+        for (const part of t.slice(1)) {
+          if (part.startsWith('url ')) {
+            const u = part.slice(4).trim();
+            if (u && !urls.includes(u)) urls.push(u);
+          }
+        }
+      }
+    }
+  }
+
+  return urls;
+}
+
+function formatEmbedContentHtml(ev: NostrEvent, imageUrls: string[]): string {
+  let raw = ev.content || '';
+  for (const imgUrl of imageUrls) {
+    raw = raw.split(imgUrl).join('');
+  }
+  raw = raw.replace(/\n{3,}/g, '\n\n').trim();
+
+  const escaped = escapeHtml(raw);
+  const linked = escaped.replace(
+    /(https?:\/\/[^\s<>"]+)/g,
+    '<a href="$1" target="_blank" rel="noopener noreferrer" style="color:#0284c7;text-decoration:underline;word-break:break-all;">$1</a>'
+  );
+  return linked.replace(/\n/g, '<br>');
+}
+
+function buildEmbedHtml(
+  post: PostCardPost,
+  author?: { name?: string; handle?: string; picture?: string }
+): string {
   const origin = window.location.origin;
-  const shareUrl = buildShareNoteUrl(post.id);
-  const iconUrl = `${origin}/Illumination.png`;
+  const shareUrl = escapeHtml(buildShareNoteUrl(post.id));
+  const iconUrl = escapeHtml(`${origin}/Illumination.png`);
 
-  const patchScript = `<script>(function(){const targetHref=${JSON.stringify(shareUrl)};const iconSrc=${JSON.stringify(iconUrl)};function patchNote(el){const root=el.shadowRoot;if(!root)return;root.querySelectorAll('a').forEach((a)=>{const href=a.getAttribute('href')||'';if(href.includes('nostter')||a.querySelector('img,svg')){a.setAttribute('href',targetHref);a.setAttribute('target','_blank');a.setAttribute('rel','noopener noreferrer');}});root.querySelectorAll('img').forEach((img)=>{const src=img.getAttribute('src')||'';if(src.includes('nostter')||img.closest('a')){img.setAttribute('src',iconSrc);img.style.objectFit='contain';img.style.borderRadius='9999px';}});}function scan(){document.querySelectorAll('nostr-note').forEach((el)=>{patchNote(el);if(el.shadowRoot&&!el.__hinotrObs){el.__hinotrObs=new MutationObserver(()=>patchNote(el));el.__hinotrObs.observe(el.shadowRoot,{childList:true,subtree:true});}});}scan();new MutationObserver(scan).observe(document.body||document.documentElement,{childList:true,subtree:true});})();</script>`;
+  let npubShort = `${post.pubkey.slice(0, 8)}...`;
+  try {
+    const npub = nip19.npubEncode(post.pubkey);
+    npubShort = `${npub.slice(0, 10)}...${npub.slice(-4)}`;
+  } catch {}
 
-  return `${NOSTR_WIDGETS_SCRIPT_TAG}<nostr-note data='${serializedJson}'></nostr-note>${patchScript}`;
+  const displayName = escapeHtml(author?.name || post.pubkey.slice(0, 8));
+  const handleText = escapeHtml(author?.handle || `@${npubShort}`);
+  const createdAtText = escapeHtml(formatEmbedDate(post.created_at));
+  const imageUrls = extractEmbedImageUrls(post);
+  const bodyHtml = formatEmbedContentHtml(post, imageUrls);
+
+  const avatarHtml = author?.picture
+    ? `<img src="${escapeHtml(author.picture)}" alt="${displayName}" style="width:40px;height:40px;border-radius:9999px;object-fit:cover;flex-shrink:0;background:#334155;" />`
+    : `<div style="width:40px;height:40px;border-radius:9999px;background:#0284c7;color:#ffffff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;">${displayName.slice(0, 1)}</div>`;
+
+  const mediaHtml =
+    imageUrls.length > 0
+      ? `<div style="margin-top:10px;display:grid;gap:8px;">${imageUrls
+          .map(
+            (u) =>
+              `<a href="${shareUrl}" target="_blank" rel="noopener noreferrer" style="display:block;overflow:hidden;border-radius:10px;border:1px solid #e2e8f0;"><img src="${escapeHtml(
+                u
+              )}" alt="" style="display:block;width:100%;max-height:360px;object-fit:cover;" /></a>`
+          )
+          .join('')}</div>`
+      : '';
+
+  return [
+    `<div style="max-width:540px;border:1px solid #cbd5e1;border-radius:14px;padding:14px 16px;background:#ffffff;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.5;box-sizing:border-box;">`,
+    `  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">`,
+    `    <div style="display:flex;align-items:center;gap:10px;min-width:0;">`,
+    `      ${avatarHtml}`,
+    `      <div style="min-width:0;">`,
+    `        <div style="font-weight:700;font-size:14px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${displayName}</div>`,
+    `        <div style="font-size:12px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${handleText}</div>`,
+    `      </div>`,
+    `    </div>`,
+    `    <a href="${shareUrl}" target="_blank" rel="noopener noreferrer" title="hinotr で投稿を見る" aria-label="hinotr で投稿を見る" style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:9999px;flex-shrink:0;text-decoration:none;">`,
+    `      <img src="${iconUrl}" alt="hinotr" style="width:20px;height:20px;object-fit:contain;border-radius:9999px;display:block;" />`,
+    `    </a>`,
+    `  </div>`,
+    `  <div style="margin-top:10px;font-size:14px;color:#1e293b;word-break:break-word;">${bodyHtml}</div>`,
+    `  ${mediaHtml}`,
+    `  <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#64748b;">`,
+    `    <span>${createdAtText}</span>`,
+    `    <a href="${shareUrl}" target="_blank" rel="noopener noreferrer" style="color:#0284c7;text-decoration:none;font-weight:600;">hinotr で見る</a>`,
+    `  </div>`,
+    `</div>`,
+  ].join('');
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -846,9 +929,16 @@ function PostCardInner({
     }
   };
 
+  const displayName = profile?.display_name || profile?.name || post.pubkey.slice(0, 8);
+  const handleName = profile?.name ? `@${profile.name}` : formatPubkey(post.pubkey);
+
   const handleCopyEmbedHtml = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const embedHtml = buildEmbedHtml(post);
+    const embedHtml = buildEmbedHtml(post, {
+      name: displayName,
+      handle: handleName,
+      picture: profile?.picture,
+    });
     const ok = await copyTextToClipboard(embedHtml);
     if (ok) {
       setEmbedCopied(true);
@@ -1155,8 +1245,6 @@ function PostCardInner({
     }
   };
 
-  const displayName = profile?.display_name || profile?.name || post.pubkey.slice(0, 8);
-  const handleName = profile?.name ? `@${profile.name}` : formatPubkey(post.pubkey);
   const reposterName = post.repostedBy
     ? reposterProfile?.display_name ||
       reposterProfile?.name ||
