@@ -1872,8 +1872,8 @@ export function ProfileModal({
         ? 'border-orange-400 text-orange-300'
         : 'border-orange-500 text-orange-700'
       : isDark
-        ? 'border-sky-400 text-sky-300'
-        : 'border-sky-600 text-sky-800';
+        ? 'border-blue-400 text-blue-400'
+        : 'border-blue-600 text-blue-700';
 
   return (
     <div
