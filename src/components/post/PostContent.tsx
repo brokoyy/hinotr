@@ -206,7 +206,7 @@ export function PostContent({
 
   const directSfxSong = useMemo(() => {
     const tagTitle = extractSfxSongTitleFromTags(tags);
-    return parseSfxSong(content, tagTitle);
+    return parseSfxSong(content, tagTitle, tags);
   }, [content, tags]);
 
   useEffect(() => {
@@ -262,7 +262,7 @@ export function PostContent({
           return;
         }
         const tagTitle = extractSfxSongTitleFromTags(ev.tags);
-        const parsed = parseSfxSong(ev.content, tagTitle);
+        const parsed = parseSfxSong(ev.content, tagTitle, ev.tags);
         setFetchedSfxSong(parsed);
       })
       .catch(() => {
