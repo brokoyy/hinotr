@@ -70,8 +70,6 @@ interface Profile {
 
 const BOOKMARKS_STORAGE_KEY = 'hinotr_bookmarks';
 const BOOKMARKS_SYNC_EVENT = 'hinotr:bookmarks-updated';
-const NOSTR_WIDGETS_SCRIPT_TAG =
-  '<script type="module" src="https://cdn.jsdelivr.net/npm/nostr-widgets/dist/nostr-widgets.js"></script>';
 
 const latestBookmarkListCache = new Map<string, NostrEvent>();
 
@@ -136,33 +134,6 @@ async function fetchNip51Bookmarks(
   return { ids, latestKind10003 };
 }
 
-function getCleanNostrEvent(ev: NostrEvent): NostrEvent {
-  const {
-    repostedBy: _repostedBy,
-    reactions: _reactions,
-    replyCount: _replyCount,
-    timelineKey: _timelineKey,
-    sortTimestamp: _sortTimestamp,
-    ...cleanEvent
-  } = ev as any;
-
-  return {
-    id: cleanEvent.id,
-    pubkey: cleanEvent.pubkey,
-    created_at: cleanEvent.created_at,
-    kind: cleanEvent.kind,
-    tags: Array.isArray(cleanEvent.tags) ? cleanEvent.tags : [],
-    content: cleanEvent.content ?? '',
-    sig: cleanEvent.sig ?? '',
-  };
-}
-
-function buildEmbedHtml(ev: NostrEvent): string {
-  const cleanEvent = getCleanNostrEvent(ev);
-  const serializedJson = JSON.stringify(cleanEvent).replace(/'/g, '&#39;');
-  return `${NOSTR_WIDGETS_SCRIPT_TAG}<nostr-note data='${serializedJson}'></nostr-note>`;
-}
-
 function buildShareNoteUrl(eventId: string): string {
   try {
     const noteId = nip19.noteEncode(eventId);
@@ -170,6 +141,123 @@ function buildShareNoteUrl(eventId: string): string {
   } catch {
     return `${window.location.origin}/?note=${encodeURIComponent(eventId)}`;
   }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatEmbedDate(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(
+    d.getDate()
+  ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+    d.getMinutes()
+  ).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function extractEmbedImageUrls(ev: NostrEvent): string[] {
+  const urls: string[] = [];
+  const imgRegex =
+    /https?:\/\/[^\s<>()]+(?:\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s<>()]*)?|i\.imgur\.com\/[^\s<>()]+)/gi;
+
+  for (const m of (ev.content || '').matchAll(imgRegex)) {
+    if (m[0] && !urls.includes(m[0])) urls.push(m[0]);
+  }
+
+  if (Array.isArray(ev.tags)) {
+    for (const t of ev.tags) {
+      if (t[0] === 'imeta') {
+        for (const part of t.slice(1)) {
+          if (part.startsWith('url ')) {
+            const u = part.slice(4).trim();
+            if (u && !urls.includes(u)) urls.push(u);
+          }
+        }
+      }
+    }
+  }
+
+  return urls;
+}
+
+function formatEmbedContentHtml(ev: NostrEvent, imageUrls: string[]): string {
+  let raw = ev.content || '';
+  for (const imgUrl of imageUrls) {
+    raw = raw.split(imgUrl).join('');
+  }
+  raw = raw.replace(/\n{3,}/g, '\n\n').trim();
+
+  const escaped = escapeHtml(raw);
+  const linked = escaped.replace(
+    /(https?:\/\/[^\s<>"]+)/g,
+    '<a href="$1" target="_blank" rel="noopener noreferrer" style="color:#0284c7;text-decoration:underline;word-break:break-all;">$1</a>'
+  );
+  return linked.replace(/\n/g, '<br>');
+}
+
+function buildEmbedHtml(
+  ev: NostrEvent,
+  author?: { name?: string; handle?: string; picture?: string }
+): string {
+  const origin = window.location.origin;
+  const shareUrl = escapeHtml(buildShareNoteUrl(ev.id));
+  const iconUrl = escapeHtml(`${origin}/Illumination.png`);
+
+  let npubShort = `${ev.pubkey.slice(0, 8)}...`;
+  try {
+    const npub = nip19.npubEncode(ev.pubkey);
+    npubShort = `${npub.slice(0, 10)}...${npub.slice(-4)}`;
+  } catch {}
+
+  const displayName = escapeHtml(author?.name || ev.pubkey.slice(0, 8));
+  const handleText = escapeHtml(author?.handle || `@${npubShort}`);
+  const createdAtText = escapeHtml(formatEmbedDate(ev.created_at));
+  const imageUrls = extractEmbedImageUrls(ev);
+  const bodyHtml = formatEmbedContentHtml(ev, imageUrls);
+
+  const avatarHtml = author?.picture
+    ? `<img src="${escapeHtml(author.picture)}" alt="${displayName}" style="width:40px;height:40px;border-radius:9999px;object-fit:cover;flex-shrink:0;background:#334155;" />`
+    : `<div style="width:40px;height:40px;border-radius:9999px;background:#0284c7;color:#ffffff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;">${displayName.slice(0, 1)}</div>`;
+
+  const mediaHtml =
+    imageUrls.length > 0
+      ? `<div style="margin-top:10px;display:grid;gap:8px;">${imageUrls
+          .map(
+            (u) =>
+              `<a href="${shareUrl}" target="_blank" rel="noopener noreferrer" style="display:block;overflow:hidden;border-radius:10px;border:1px solid #e2e8f0;"><img src="${escapeHtml(
+                u
+              )}" alt="" style="display:block;width:100%;max-height:360px;object-fit:cover;" /></a>`
+          )
+          .join('')}</div>`
+      : '';
+
+  return [
+    `<div style="max-width:540px;border:1px solid #cbd5e1;border-radius:14px;padding:14px 16px;background:#ffffff;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.5;box-sizing:border-box;">`,
+    `  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">`,
+    `    <div style="display:flex;align-items:center;gap:10px;min-width:0;">`,
+    `      ${avatarHtml}`,
+    `      <div style="min-width:0;">`,
+    `        <div style="font-weight:700;font-size:14px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${displayName}</div>`,
+    `        <div style="font-size:12px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${handleText}</div>`,
+    `      </div>`,
+    `    </div>`,
+    `    <a href="${shareUrl}" target="_blank" rel="noopener noreferrer" title="hinotr で投稿を見る" aria-label="hinotr で投稿を見る" style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;flex-shrink:0;text-decoration:none;">`,
+    `      <img src="${iconUrl}" alt="hinotr" style="width:28px;height:28px;object-fit:contain;display:block;" />`,
+    `    </a>`,
+    `  </div>`,
+    `  <div style="margin-top:10px;font-size:14px;color:#1e293b;word-break:break-word;">${bodyHtml}</div>`,
+    `  ${mediaHtml}`,
+    `  <div style="margin-top:10px;display:flex;align-items:center;justify-content:flex-start;font-size:12px;color:#64748b;">`,
+    `    <span>${createdAtText}</span>`,
+    `  </div>`,
+    `</div>`,
+  ].join('');
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -711,7 +799,12 @@ export function ThreadModal({
   };
 
   const handleCopyEmbedHtml = async (targetEv: NostrEvent) => {
-    const embedHtml = buildEmbedHtml(targetEv);
+    const authorProf = profiles[targetEv.pubkey];
+    const embedHtml = buildEmbedHtml(targetEv, {
+      name: getDisplayName(targetEv.pubkey),
+      handle: getHandle(targetEv.pubkey),
+      picture: authorProf?.picture,
+    });
     const ok = await copyTextToClipboard(embedHtml);
     if (ok) {
       setCopiedAction({ eventId: targetEv.id, type: 'embed' });
