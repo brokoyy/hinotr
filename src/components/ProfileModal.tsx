@@ -52,7 +52,6 @@ import {
 } from '../lib/customReactions';
 import {
   fetchRelayZapHistory,
-  formatShortPubkey,
   loadLocalZapHistory,
   mergeZapHistory,
   recordLocalZapHistory,
@@ -548,6 +547,7 @@ export function ProfileModal({
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [guestPromptMsg, setGuestPromptMsg] = useState<string | null>(null);
+  const [resolvedPubkey, setResolvedPubkey] = useState<string | null>(auth?.pubkey ?? null);
 
   const [badges, setBadges] = useState<ProfileBadgeItem[]>([]);
   const [isBadgesExpanded, setIsBadgesExpanded] = useState(false);
@@ -592,6 +592,23 @@ export function ProfileModal({
   const [composerTargetEvent, setComposerTargetEvent] = useState<NostrEvent | null>(null);
 
   const [isEditing, setIsEditing] = useState(false);
+
+  const activePubkey = auth?.pubkey ?? resolvedPubkey;
+
+  useEffect(() => {
+    if (auth?.pubkey) {
+      setResolvedPubkey(auth.pubkey);
+      return;
+    }
+    if ((window as any).nostr?.getPublicKey) {
+      (window as any).nostr
+        .getPublicKey()
+        .then((pk: string) => {
+          if (pk) setResolvedPubkey(pk);
+        })
+        .catch(() => {});
+    }
+  }, [auth?.pubkey]);
 
   useEffect(() => {
     const handleAvatarSettingChanged = (event: Event) => {
@@ -845,7 +862,7 @@ export function ProfileModal({
         if (!rxMap[targetId].some((ex) => ex.id === r.id)) {
           rxMap[targetId].push(r);
         }
-        if (auth?.pubkey && r.pubkey === auth.pubkey) {
+        if (activePubkey && r.pubkey === activePubkey) {
           const emojiTag = r.tags?.find((t) => t[0] === 'emoji' && t[1] && t[2]);
           const restored: StoredReactionInfo = {
             shortcode: emojiTag?.[1],
@@ -940,11 +957,11 @@ export function ProfileModal({
           } as any),
         ];
 
-        if (auth?.pubkey && auth.pubkey !== pubkey) {
+        if (activePubkey && activePubkey !== pubkey) {
           queries.push(
             pool.querySync(relays, {
               kinds: [3],
-              authors: [auth.pubkey],
+              authors: [activePubkey],
               limit: 5,
             } as any)
           );
@@ -1035,7 +1052,7 @@ export function ProfileModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, pubkey, auth?.pubkey]);
+  }, [isOpen, pubkey, activePubkey]);
 
   useEffect(() => {
     setOpenMenuEntryKey(null);
@@ -1053,11 +1070,11 @@ export function ProfileModal({
         const localIds = loadBookmarkedIds();
         let remoteIds: string[] = [];
 
-        if (auth?.pubkey) {
-          const { ids, latestKind10003 } = await fetchNip51Bookmarks(auth.pubkey, relays);
+        if (activePubkey) {
+          const { ids, latestKind10003 } = await fetchNip51Bookmarks(activePubkey, relays);
           remoteIds = ids;
           if (latestKind10003) {
-            latestBookmarkListCache.set(auth.pubkey, latestKind10003);
+            latestBookmarkListCache.set(activePubkey, latestKind10003);
           }
         }
 
@@ -1148,7 +1165,7 @@ export function ProfileModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, activeTab, auth?.pubkey, pubkey]);
+  }, [isOpen, activeTab, activePubkey, pubkey]);
 
   const handleModalScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const scrollTop = e.currentTarget.scrollTop || 0;
@@ -1287,12 +1304,12 @@ export function ProfileModal({
     setBookmarkIds(nextLocalIds);
     setOpenMenuEntryKey(null);
 
-    if (!auth?.pubkey) return;
+    if (!activePubkey) return;
 
     setIsSyncingBookmarkId(targetEv.id);
     try {
       const readRelays = getReadTargetRelays();
-      const { latestKind10003 } = await fetchNip51Bookmarks(auth.pubkey, readRelays);
+      const { latestKind10003 } = await fetchNip51Bookmarks(activePubkey, readRelays);
 
       const baseTags = Array.isArray(latestKind10003?.tags) ? latestKind10003.tags : [];
       const filteredTags = baseTags.filter((t) => !(t[0] === 'e' && t[1] === targetEv.id));
@@ -1312,7 +1329,7 @@ export function ProfileModal({
         throw new Error('ブックマークリスト（kind:10003）の署名に失敗しました。');
       }
 
-      latestBookmarkListCache.set(auth.pubkey, signedEvent);
+      latestBookmarkListCache.set(activePubkey, signedEvent);
       await Promise.allSettled(pool.publish(getPublishTargetRelays(), signedEvent as any));
     } catch (err) {
       console.error('NIP-51 ブックマーク同期エラー:', err);
@@ -1621,14 +1638,18 @@ export function ProfileModal({
 
     const evReactions = reactionsByPost[ev.id] || [];
     const myReaction = myReactionsMap[ev.id];
-    const hasMyOnRelay = auth?.pubkey ? evReactions.some((r) => r.pubkey === auth.pubkey) : false;
+    const hasMyOnRelay = activePubkey ? evReactions.some((r) => r.pubkey === activePubkey) : false;
     const reactionCount =
       myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
     const hasReposted = Boolean(repostedMap[ev.id]);
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
     const zapEntries = zapHistoryByPost[ev.id] ?? loadLocalZapHistory(ev.id);
-    const zapHistoryTotal = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
-    const myZappedSats = zappedCountByPost[ev.id] || 0;
+    const myZapSatsFromHistory = activePubkey
+      ? zapEntries
+          .filter((entry) => entry.senderPubkey === activePubkey)
+          .reduce((sum, entry) => sum + (entry.amountSats || 0), 0)
+      : 0;
+    const myZappedSats = Math.max(zappedCountByPost[ev.id] || 0, myZapSatsFromHistory);
     const clientName = getClientName(ev.tags);
 
     return (
@@ -1831,53 +1852,6 @@ export function ProfileModal({
                 )}
               </div>
             </div>
-
-            {(zapEntries.length > 0 || zapHistoryTotal > 0) && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="mt-2 flex items-center gap-1.5 flex-wrap"
-              >
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300">
-                  <Zap size={11} strokeWidth={2} />
-                  <span>{zapHistoryTotal.toLocaleString()} sats</span>
-                  <span className="opacity-75">({zapEntries.length}件)</span>
-                </span>
-
-                {zapEntries.slice(0, 6).map((entry) => {
-                  const pic =
-                    entry.senderPubkey === pubkey
-                      ? metadata?.picture
-                      : authorsMap[entry.senderPubkey]?.picture;
-
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectUser?.(entry.senderPubkey, null);
-                      }}
-                      title={`${formatShortPubkey(entry.senderPubkey)} (${entry.amountSats.toLocaleString()} sats)`}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono border border-amber-400/25 bg-amber-400/5 text-amber-200 hover:bg-amber-400/15 transition cursor-pointer"
-                    >
-                      {loadProfilePictures && pic ? (
-                        <img
-                          src={pic}
-                          alt=""
-                          className="w-4 h-4 rounded-full object-cover flex-shrink-0 bg-slate-700"
-                        />
-                      ) : (
-                        <DummyAvatar
-                          pubkey={entry.senderPubkey}
-                          className="w-4 h-4 rounded-full object-cover flex-shrink-0"
-                        />
-                      )}
-                      <span>{formatZapAmount(entry.amountSats)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
       </article>
@@ -2418,7 +2392,7 @@ export function ProfileModal({
             recordLocalZapHistory({
               id: entryId,
               targetEventId: targetId,
-              senderPubkey: auth?.pubkey || 'unknown',
+              senderPubkey: activePubkey || 'unknown',
               amountSats,
               createdAt: nowSec,
               comment,
