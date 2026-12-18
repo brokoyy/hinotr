@@ -13,7 +13,14 @@ export interface SfxSongData {
   bpm: number;
   loop?: boolean;
   tracks: SfxSongTrack[];
+  /** フォーク元の原曲トラック数（指定がない場合はフォーク判定・分割のフォールバックに使用） */
+  originalTrackCount?: number;
+  /** フォーク元情報があるか */
+  isFork?: boolean;
+  forkSourceTitle?: string;
 }
+
+export type SfxForkPlayMode = 'original' | 'overlay' | 'added';
 
 const NOTE_FREQ_MAP: Record<string, number> = {
   C4: 261.63,
@@ -74,7 +81,54 @@ export function extractSfxSongTitleFromTags(tags?: string[][]): string | undefin
   return undefined;
 }
 
-export function parseSfxSong(rawText: string, fallbackTitle?: string): SfxSongData | null {
+export function extractSfxForkMetaFromTags(tags?: string[][]): {
+  isFork: boolean;
+  originalTrackCount?: number;
+  forkSourceTitle?: string;
+} {
+  if (!Array.isArray(tags)) return { isFork: false };
+
+  let isFork = false;
+  let originalTrackCount: number | undefined;
+  let forkSourceTitle: string | undefined;
+
+  for (const tag of tags) {
+    if (!Array.isArray(tag) || !tag[0]) continue;
+    const key = tag[0].toLowerCase();
+    const val = typeof tag[1] === 'string' ? tag[1].trim() : '';
+
+    if (key === 'fork' || key === 'fork_of' || key === 'base' || key === 'parent') {
+      isFork = true;
+      if (val && !forkSourceTitle) forkSourceTitle = val;
+    }
+    if (
+      key === 'base_tracks' ||
+      key === 'original_tracks' ||
+      key === 'original_track_count' ||
+      key === 'fork_base_tracks'
+    ) {
+      const num = Number(val);
+      if (Number.isFinite(num) && num > 0) {
+        originalTrackCount = Math.floor(num);
+        isFork = true;
+      }
+    }
+    if (key === 'fork_title' || key === 'base_title') {
+      if (val) {
+        forkSourceTitle = val;
+        isFork = true;
+      }
+    }
+  }
+
+  return { isFork, originalTrackCount, forkSourceTitle };
+}
+
+export function parseSfxSong(
+  rawText: string,
+  fallbackTitle?: string,
+  tags?: string[][]
+): SfxSongData | null {
   if (!rawText) return null;
   const trimmed = rawText.trim();
   const startIdx = trimmed.indexOf('{');
@@ -106,12 +160,35 @@ export function parseSfxSong(rawText: string, fallbackTitle?: string): SfxSongDa
         ? candidate.title.trim()
         : fallbackTitle?.trim() || 'Untitled Song';
 
+    const tagMeta = extractSfxForkMetaFromTags(tags);
+    const rawOriginalCount =
+      typeof candidate.originalTrackCount === 'number'
+        ? candidate.originalTrackCount
+        : typeof candidate.baseTrackCount === 'number'
+          ? candidate.baseTrackCount
+          : tagMeta.originalTrackCount;
+
+    const isFork =
+      Boolean(candidate.isFork) ||
+      Boolean(candidate.forkOf) ||
+      Boolean(candidate.forkFrom) ||
+      tagMeta.isFork ||
+      (typeof rawOriginalCount === 'number' &&
+        rawOriginalCount > 0 &&
+        rawOriginalCount < candidate.tracks.length);
+
     return {
       version: typeof candidate.version === 'number' ? candidate.version : 1,
       title: resolvedTitle,
       bpm,
       loop: Boolean(candidate.loop),
       tracks: candidate.tracks,
+      originalTrackCount: rawOriginalCount,
+      isFork,
+      forkSourceTitle:
+        typeof candidate.forkSourceTitle === 'string'
+          ? candidate.forkSourceTitle
+          : tagMeta.forkSourceTitle,
     };
   } catch {
     return null;
@@ -131,17 +208,74 @@ function createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer 
 interface SfxSongCardProps {
   song: SfxSongData;
   compact?: boolean;
+  /** 外部から原曲トラック数を明示したい場合 */
+  originalTrackCount?: number;
 }
 
-export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false }) => {
+const MODE_LABELS: Record<SfxForkPlayMode, string> = {
+  original: '原曲のみ',
+  overlay: 'フォーク重ね聴き',
+  added: '追加トラックのみ',
+};
+
+export const SfxSongCard: React.FC<SfxSongCardProps> = ({
+  song,
+  compact = false,
+  originalTrackCount,
+}) => {
+  const [playMode, setPlayMode] = useState<SfxForkPlayMode>('overlay');
   const [isPlaying, setIsPlaying] = useState(false);
+
   const audioCtxRef = useRef<AudioContext | null>(null);
   const loopTimerRef = useRef<number | null>(null);
   const activeNodesRef = useRef<Array<{ stop?: () => void; disconnect?: () => void }>>([]);
+  const playModeRef = useRef<SfxForkPlayMode>(playMode);
+  playModeRef.current = playMode;
+
+  const {
+    hasForkModes,
+    splitIndex,
+    originalTracks,
+    addedTracks,
+    activeTracks,
+  } = useMemo(() => {
+    const total = song.tracks.length;
+    const explicitCount = originalTrackCount ?? song.originalTrackCount;
+
+    let resolvedSplit = 0;
+    let canSplit = false;
+
+    if (typeof explicitCount === 'number' && explicitCount > 0 && explicitCount < total) {
+      resolvedSplit = explicitCount;
+      canSplit = true;
+    } else if (song.isFork && total >= 2) {
+      // メタ情報にトラック数がない場合は半分を原曲・後半を追加とみなす
+      resolvedSplit = Math.floor(total / 2);
+      canSplit = resolvedSplit > 0 && resolvedSplit < total;
+    }
+
+    const orig = canSplit ? song.tracks.slice(0, resolvedSplit) : song.tracks;
+    const added = canSplit ? song.tracks.slice(resolvedSplit) : [];
+
+    let active = song.tracks;
+    if (canSplit) {
+      if (playMode === 'original') active = orig;
+      else if (playMode === 'added') active = added;
+      else active = song.tracks;
+    }
+
+    return {
+      hasForkModes: canSplit,
+      splitIndex: resolvedSplit,
+      originalTracks: orig,
+      addedTracks: added,
+      activeTracks: active,
+    };
+  }, [song.tracks, song.isFork, song.originalTrackCount, originalTrackCount, playMode]);
 
   const totalBeats = useMemo(() => {
     let maxBeats = 0;
-    for (const track of song.tracks) {
+    for (const track of activeTracks) {
       let sum = 0;
       for (const step of track.steps || []) {
         const beats = typeof step?.[1] === 'number' && step[1] > 0 ? step[1] : 0;
@@ -150,7 +284,7 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
       if (sum > maxBeats) maxBeats = sum;
     }
     return maxBeats;
-  }, [song.tracks]);
+  }, [activeTracks]);
 
   const stopPlayback = useCallback(() => {
     if (loopTimerRef.current !== null) {
@@ -170,11 +304,16 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
   }, []);
 
   const scheduleCycle = useCallback(
-    (ctx: AudioContext) => {
+    (ctx: AudioContext, tracksToPlay: SfxSongTrack[], beatsLen: number) => {
+      if (tracksToPlay.length === 0 || beatsLen <= 0) {
+        stopPlayback();
+        return;
+      }
+
       const secPerBeat = 60 / Math.max(20, Math.min(400, song.bpm || 120));
       const startTime = ctx.currentTime + 0.03;
 
-      for (const track of song.tracks) {
+      for (const track of tracksToPlay) {
         let cursorSec = startTime;
         const baseVol =
           typeof track.volume === 'number'
@@ -234,16 +373,35 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
         }
       }
 
-      const cycleDurationSec = Math.max(0.1, totalBeats * secPerBeat);
+      const cycleDurationSec = Math.max(0.1, beatsLen * secPerBeat);
       loopTimerRef.current = window.setTimeout(() => {
         if (song.loop && audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-          scheduleCycle(audioCtxRef.current);
+          scheduleCycle(audioCtxRef.current, tracksToPlay, beatsLen);
         } else {
           stopPlayback();
         }
       }, Math.ceil(cycleDurationSec * 1000));
     },
-    [song, totalBeats, stopPlayback]
+    [song.bpm, song.loop, stopPlayback]
+  );
+
+  const startPlaybackWith = useCallback(
+    async (tracksToPlay: SfxSongTrack[], beatsLen: number) => {
+      if (tracksToPlay.length === 0 || beatsLen <= 0) return;
+
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = audioCtxRef.current || new AudioCtx();
+      audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+
+      setIsPlaying(true);
+      scheduleCycle(ctx, tracksToPlay, beatsLen);
+    },
+    [scheduleCycle]
   );
 
   const handleTogglePlay = async (e: React.MouseEvent) => {
@@ -254,19 +412,34 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
       return;
     }
 
-    if (totalBeats <= 0) return;
+    await startPlaybackWith(activeTracks, totalBeats);
+  };
 
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
+  const handleSelectMode = async (e: React.MouseEvent, nextMode: SfxForkPlayMode) => {
+    e.stopPropagation();
+    if (nextMode === playMode) return;
 
-    const ctx = audioCtxRef.current || new AudioCtx();
-    audioCtxRef.current = ctx;
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
+    const wasPlaying = isPlaying;
+    stopPlayback();
+    setPlayMode(nextMode);
+
+    if (wasPlaying) {
+      let nextTracks = song.tracks;
+      if (hasForkModes) {
+        if (nextMode === 'original') nextTracks = originalTracks;
+        else if (nextMode === 'added') nextTracks = addedTracks;
+      }
+      let nextBeats = 0;
+      for (const track of nextTracks) {
+        let sum = 0;
+        for (const step of track.steps || []) {
+          const beats = typeof step?.[1] === 'number' && step[1] > 0 ? step[1] : 0;
+          sum += beats;
+        }
+        if (sum > nextBeats) nextBeats = sum;
+      }
+      await startPlaybackWith(nextTracks, nextBeats);
     }
-
-    setIsPlaying(true);
-    scheduleCycle(ctx);
   };
 
   useEffect(() => {
@@ -288,7 +461,7 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
         <button
           type="button"
           onClick={handleTogglePlay}
-          aria-label={isPlaying ? '停止' : '再生'}
+          aria-label={isPlaying ? '停止' : `${MODE_LABELS[playMode]}を再生`}
           className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition cursor-pointer ${
             isPlaying
               ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
@@ -303,7 +476,7 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
         </button>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[11px] text-amber-300/90 font-semibold">
+          <div className="flex items-center gap-1.5 text-[11px] text-amber-300/90 font-semibold flex-wrap">
             <Music size={12} className="flex-shrink-0" />
             <span>SFX SONG</span>
             <span className="opacity-60">•</span>
@@ -314,24 +487,80 @@ export const SfxSongCard: React.FC<SfxSongCardProps> = ({ song, compact = false 
                 <span>LOOP</span>
               </>
             )}
+            {hasForkModes && (
+              <>
+                <span className="opacity-60">•</span>
+                <span className="text-pink-300">FORK</span>
+              </>
+            )}
           </div>
           <div className="text-sm font-bold truncate mt-0.5">{song.title}</div>
+          {song.forkSourceTitle && (
+            <div className="text-[11px] text-slate-400 truncate">
+              元: {song.forkSourceTitle}
+            </div>
+          )}
         </div>
 
         <div className="text-[11px] font-mono opacity-70 flex-shrink-0">
-          {song.tracks.length} tr
+          {activeTracks.length}/{song.tracks.length} tr
         </div>
       </div>
 
+      {hasForkModes && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {(['original', 'overlay', 'added'] as SfxForkPlayMode[]).map((m) => {
+            const selected = playMode === m;
+            const count =
+              m === 'original'
+                ? originalTracks.length
+                : m === 'added'
+                  ? addedTracks.length
+                  : song.tracks.length;
+
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={(e) => handleSelectMode(e, m)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                  selected
+                    ? 'bg-pink-500/25 border-pink-400 text-pink-200'
+                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {MODE_LABELS[m]} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-        {song.tracks.map((tr, idx) => (
-          <span
-            key={`${tr.wave}-${idx}`}
-            className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-200"
-          >
-            #{idx + 1} {tr.wave} ({tr.steps?.length ?? 0})
-          </span>
-        ))}
+        {song.tracks.map((tr, idx) => {
+          const isPartOfActive =
+            !hasForkModes ||
+            playMode === 'overlay' ||
+            (playMode === 'original' && idx < splitIndex) ||
+            (playMode === 'added' && idx >= splitIndex);
+
+          const isAddedTrack = hasForkModes && idx >= splitIndex;
+
+          return (
+            <span
+              key={`${tr.wave}-${idx}`}
+              className={`text-[10px] font-mono px-2 py-0.5 rounded-full transition ${
+                isPartOfActive
+                  ? isAddedTrack
+                    ? 'bg-pink-500/20 text-pink-200 border border-pink-400/30'
+                    : 'bg-white/10 text-slate-200'
+                  : 'bg-white/[0.03] text-slate-500 line-through'
+              }`}
+            >
+              #{idx + 1} {tr.wave} ({tr.steps?.length ?? 0})
+            </span>
+          );
+        })}
       </div>
     </div>
   );
