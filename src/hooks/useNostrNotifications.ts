@@ -6,6 +6,7 @@ import {
   fetchBadgeDefinitionsByCoordinates,
   type BadgeDefinition,
 } from '../lib/badges';
+import { parseZapReceiptEvent, type ZapHistoryEntry } from '../lib/zapHistory';
 
 export interface UserProfileMeta {
   name?: string;
@@ -13,17 +14,92 @@ export interface UserProfileMeta {
   picture?: string;
 }
 
+export interface ZapNotificationInfo {
+  senderPubkey: string;
+  amountSats: number;
+  comment?: string;
+  targetEventId?: string;
+}
+
 export interface NotificationItem extends NostrEvent {
   targetEvent?: NostrEvent;
   userProfile?: UserProfileMeta;
   badgeInfo?: BadgeDefinition;
   badgeCoordinate?: string;
+  zapInfo?: ZapNotificationInfo;
 }
 
 const STORAGE_KEY_NOTIFICATIONS = 'hinotr_notifications_v1';
 const REALTIME_WATCH_INTERVAL_MS = 1000;
 
+function parseZapReceiptForNotification(event: NostrEvent): ZapHistoryEntry | null {
+  if (event.kind !== 9735) return null;
+
+  const parsed = parseZapReceiptEvent(event);
+  if (parsed) return parsed;
+
+  // プロフィール宛てなど `e` タグがない kind:9735 にも対応
+  const bolt11Tag = event.tags.find((t) => t[0] === 'bolt11' && t[1]);
+  const descTag = event.tags.find((t) => t[0] === 'description' && t[1]);
+  const pTag = event.tags.find((t) => t[0] === 'p' && t[1]);
+
+  let senderPubkey = pTag?.[1] || event.pubkey;
+  let comment = '';
+  let amountSats = 0;
+
+  if (descTag?.[1]) {
+    try {
+      const zapRequest = JSON.parse(descTag[1]) as {
+        pubkey?: string;
+        content?: string;
+        tags?: string[][];
+      };
+      if (zapRequest.pubkey) senderPubkey = zapRequest.pubkey;
+      if (typeof zapRequest.content === 'string') comment = zapRequest.content.trim();
+
+      const amountTag = zapRequest.tags?.find((t) => t[0] === 'amount' && t[1]);
+      if (amountTag?.[1]) {
+        const msats = Number(amountTag[1]);
+        if (Number.isFinite(msats) && msats > 0) {
+          amountSats = Math.round(msats / 1000);
+        }
+      }
+    } catch {}
+  }
+
+  if (amountSats <= 0 && bolt11Tag?.[1]) {
+    const match = bolt11Tag[1].toLowerCase().match(/^ln(?:bc|tb|tbs|bcrt)(\d+)([munp])?/);
+    if (match) {
+      const num = Number(match[1]);
+      if (Number.isFinite(num) && num > 0) {
+        const unit = match[2];
+        if (!unit) amountSats = num * 100_000_000;
+        else if (unit === 'm') amountSats = Math.round(num * 100_000);
+        else if (unit === 'u') amountSats = Math.round(num * 100);
+        else if (unit === 'n') amountSats = Math.round(num * 0.1);
+        else if (unit === 'p') amountSats = Math.round(num * 0.0001);
+      }
+    }
+  }
+
+  const eTag = event.tags.find((t) => t[0] === 'e' && t[1]);
+  return {
+    id: event.id,
+    targetEventId: eTag?.[1] || '',
+    senderPubkey,
+    amountSats,
+    createdAt: event.created_at,
+    comment: comment || undefined,
+    source: 'relay',
+  };
+}
+
 function getTargetEventId(event: NostrEvent): string | undefined {
+  if (event.kind === 9735) {
+    const zap = parseZapReceiptForNotification(event);
+    if (zap?.targetEventId) return zap.targetEventId;
+  }
+
   const eTags = event.tags.filter((tag) => tag[0] === 'e' && tag[1]);
   if (eTags.length > 0) {
     const replyTag = eTags.find((tag) => tag[3] === 'reply');
@@ -37,6 +113,14 @@ function getTargetEventId(event: NostrEvent): string | undefined {
   }
 
   return undefined;
+}
+
+function getActorPubkey(event: NostrEvent): string {
+  if (event.kind === 9735) {
+    const zap = parseZapReceiptForNotification(event);
+    if (zap?.senderPubkey) return zap.senderPubkey;
+  }
+  return event.pubkey;
 }
 
 function subscribeFilterSafe(
@@ -155,17 +239,18 @@ export function useNostrNotifications(pubkey: string | null) {
         metaTimers.push(setTimeout(stopTarget, 5000));
       }
 
-      if (!requestedProfilePubkeys.has(event.pubkey)) {
-        requestedProfilePubkeys.add(event.pubkey);
+      const actorPubkey = getActorPubkey(event);
+      if (actorPubkey && !requestedProfilePubkeys.has(actorPubkey)) {
+        requestedProfilePubkeys.add(actorPubkey);
         const stopProfile = subscribeFilterSafe(
           relayTargets,
-          { kinds: [0], authors: [event.pubkey], limit: 1 } as Filter,
+          { kinds: [0], authors: [actorPubkey], limit: 1 } as Filter,
           (profileEvent) => {
             if (!isMounted) return;
             try {
               const parsedProfile = JSON.parse(profileEvent.content) as UserProfileMeta;
               setProfiles((prev) =>
-                prev[event.pubkey] ? prev : { ...prev, [event.pubkey]: parsedProfile }
+                prev[actorPubkey] ? prev : { ...prev, [actorPubkey]: parsedProfile }
               );
             } catch {}
           },
@@ -177,7 +262,12 @@ export function useNostrNotifications(pubkey: string | null) {
     };
 
     const handleEvent = (event: NostrEvent) => {
-      if (!isMounted || !event?.id || !event?.pubkey || event.pubkey === pubkey) return;
+      if (!isMounted || !event?.id || !event?.pubkey) return;
+      if (event.kind !== 9735 && event.pubkey === pubkey) return;
+
+      const actorPubkey = getActorPubkey(event);
+      if (event.kind === 9735 && actorPubkey === pubkey) return;
+
       ensureMeta(event);
 
       if ((event.created_at || 0) > latestCreatedAtRef.current) {
@@ -209,7 +299,7 @@ export function useNostrNotifications(pubkey: string | null) {
     const startSubscriptions = (sinceTs?: number) => {
       const pFilter: Filter = {
         '#p': [pubkey],
-        kinds: [1, 6, 7, 8, 1111],
+        kinds: [1, 6, 7, 8, 1111, 9735],
         ...(sinceTs && sinceTs > 0 ? { since: sinceTs } : { limit: 50 }),
       };
 
@@ -278,6 +368,7 @@ export function useNostrNotifications(pubkey: string | null) {
     return rawEvents
       .map((event) => {
         const targetId = getTargetEventId(event);
+        const actorPubkey = getActorPubkey(event);
         const badgeCoord =
           event.kind === 8 ? extractBadgeCoordinateFromEvent(event) || undefined : undefined;
         const parsedFromCoord = (() => {
@@ -292,12 +383,23 @@ export function useNostrNotifications(pubkey: string | null) {
           };
         })();
 
+        const zapParsed =
+          event.kind === 9735 ? parseZapReceiptForNotification(event) : null;
+
         return {
           ...event,
           targetEvent: targetId ? targetEvents[targetId] : undefined,
-          userProfile: profiles[event.pubkey],
+          userProfile: profiles[actorPubkey],
           badgeCoordinate: badgeCoord,
           badgeInfo: badgeCoord ? badgeDefs[badgeCoord] || parsedFromCoord : undefined,
+          zapInfo: zapParsed
+            ? {
+                senderPubkey: zapParsed.senderPubkey,
+                amountSats: zapParsed.amountSats,
+                comment: zapParsed.comment,
+                targetEventId: zapParsed.targetEventId || undefined,
+              }
+            : undefined,
         };
       })
       .sort((a, b) => b.created_at - a.created_at);
