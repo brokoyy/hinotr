@@ -275,6 +275,8 @@ export default function App() {
     loadNewPosts,
     loadMoreHinotori,
     isLoadingMoreHinotori,
+    loadNewerHinotori,
+    isLoadingNewerHinotori,
     relays,
     userProfile,
   } = useNostrTimeline(
@@ -544,6 +546,8 @@ export default function App() {
               onReturnToToday={handleReturnToTodayPhantom}
               onLoadMoreHinotori={loadMoreHinotori}
               isLoadingMoreHinotori={isLoadingMoreHinotori}
+              onLoadMoreNewerHinotori={loadNewerHinotori}
+              isLoadingNewerHinotori={isLoadingNewerHinotori}
               hinotoriDate={hinotoriDate}
               hinotoriFocusTimestamp={hinotoriFocusTimestamp}
               onHinotoriFocusApplied={handleHinotoriFocusApplied}
