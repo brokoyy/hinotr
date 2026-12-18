@@ -1,6 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { Play, ExternalLink, X } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { Play, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
@@ -11,6 +10,7 @@ import {
   extractSfxSongTitleFromTags,
   SfxSongCard,
 } from './SfxSongCard';
+import { ImageLightboxModal } from '../ImageLightboxModal';
 
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
@@ -191,17 +191,6 @@ export function PostContent({
 }: PostContentProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!zoomedImageUrl) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setZoomedImageUrl(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [zoomedImageUrl]);
 
   const sfxSong = useMemo(() => {
     const tagTitle = extractSfxSongTitleFromTags(tags);
@@ -456,38 +445,11 @@ export function PostContent({
         </button>
       )}
 
-      {zoomedImageUrl &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              setZoomedImageUrl(null);
-            }}
-            className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setZoomedImageUrl(null);
-              }}
-              aria-label="画像を閉じる"
-              title="閉じる"
-              className="fixed top-4 right-4 z-[10000] w-10 h-10 rounded-full bg-black/75 hover:bg-black text-white border border-white/20 flex items-center justify-center transition cursor-pointer"
-            >
-              <X size={20} />
-            </button>
-
-            <img
-              src={zoomedImageUrl}
-              alt="拡大表示"
-              onClick={(e) => e.stopPropagation()}
-              className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-2xl"
-            />
-          </div>,
-          document.body
-        )}
+      <ImageLightboxModal
+        imageUrl={zoomedImageUrl}
+        alt="拡大表示"
+        onClose={() => setZoomedImageUrl(null)}
+      />
     </div>
   );
 }
