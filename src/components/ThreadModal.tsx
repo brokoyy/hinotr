@@ -39,6 +39,14 @@ import {
   resolveReactionImageUrl,
   type StoredReactionInfo,
 } from '../lib/customReactions';
+import {
+  fetchRelayZapHistory,
+  loadLocalZapHistory,
+  recordLocalZapHistory,
+  mergeZapHistory,
+  ZAP_HISTORY_UPDATED_EVENT,
+  type ZapHistoryEntry,
+} from '../lib/zapHistory';
 import { useBackButton } from '../hooks/useBackButton';
 import { DummyAvatar } from './DummyAvatar';
 import { PostContent } from './post/PostContent';
@@ -418,6 +426,7 @@ export function ThreadModal({
 
   const [zapTargetEvent, setZapTargetEvent] = useState<NostrEvent | null>(null);
   const [zappedSatsMap, setZappedSatsMap] = useState<Record<string, number>>({});
+  const [zapHistoryMap, setZapHistoryMap] = useState<Record<string, ZapHistoryEntry[]>>({});
 
   const [repostTargetEvent, setRepostTargetEvent] = useState<NostrEvent | null>(null);
 
@@ -504,6 +513,27 @@ export function ThreadModal({
   }, [post]);
 
   useEffect(() => {
+    const handleZapUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{
+        targetEventId?: string;
+        entries?: ZapHistoryEntry[];
+      }>).detail;
+      const targetId = detail?.targetEventId;
+      if (!targetId) return;
+
+      setZapHistoryMap((prev) => {
+        const currentRelay = (prev[targetId] || []).filter((item) => item.source === 'relay');
+        const localEntries = detail?.entries ?? loadLocalZapHistory(targetId);
+        const merged = mergeZapHistory(localEntries, currentRelay);
+        return { ...prev, [targetId]: merged };
+      });
+    };
+
+    window.addEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
+    return () => window.removeEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
+  }, []);
+
+  useEffect(() => {
     if (!focusedPost) return;
 
     let isMounted = true;
@@ -583,14 +613,16 @@ export function ThreadModal({
           ])
         );
 
-        const fetchedAllReactions =
+        const [fetchedAllReactions, relayZapGrouped] = await Promise.all([
           allEventIds.length > 0
-            ? await pool.querySync(relays, {
+            ? pool.querySync(relays, {
                 '#e': allEventIds,
                 kinds: [7],
                 limit: 200,
               } as any)
-            : [];
+            : Promise.resolve([] as NostrEvent[]),
+          fetchRelayZapHistory(allEventIds, relays).catch(() => ({} as Record<string, ZapHistoryEntry[]>)),
+        ]);
 
         if (!isMounted) return;
 
@@ -634,12 +666,25 @@ export function ThreadModal({
           }
         }
 
+        const mergedZapMap: Record<string, ZapHistoryEntry[]> = {};
+        for (const evId of allEventIds) {
+          const localEntries = loadLocalZapHistory(evId);
+          const relayEntries = relayZapGrouped[evId] || [];
+          mergedZapMap[evId] = mergeZapHistory(localEntries, relayEntries);
+        }
+
         setParentEvents(sortedParents);
         setChildReplies(sortedReplies);
         setReactions(focusedReactions);
         setAllThreadReactions(reactionsByTarget);
         setMyReactionsMap((prev) => ({ ...prev, ...initialMyReactions }));
         setReposts(fetchedReposts);
+        setZapHistoryMap((prev) => ({ ...prev, ...mergedZapMap }));
+
+        const zapSenders = Object.values(mergedZapMap)
+          .flat()
+          .map((entry) => entry.senderPubkey)
+          .filter(Boolean);
 
         const pubkeysToFetch = new Set<string>([
           focusedPost.pubkey,
@@ -647,6 +692,7 @@ export function ThreadModal({
           ...sortedReplies.map((e) => e.pubkey),
           ...fetchedAllReactions.map((e) => e.pubkey),
           ...fetchedReposts.map((e) => e.pubkey),
+          ...zapSenders,
         ]);
         if (auth?.pubkey) pubkeysToFetch.add(auth.pubkey);
 
@@ -1158,7 +1204,10 @@ export function ThreadModal({
       myReaction && !hasMyOnRelay ? evReactions.length + 1 : evReactions.length;
     const hasReposted = Boolean(repostedMap[ev.id]);
     const hasReactionBadge = Boolean(myReaction) || reactionCount > 0;
-    const zappedSats = zappedSatsMap[ev.id] || 0;
+
+    const zapEntries = zapHistoryMap[ev.id] || [];
+    const historySats = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
+    const zappedSats = Math.max(zappedSatsMap[ev.id] || 0, historySats);
 
     const itemReplyCount = isMain ? childReplies.length : 0;
     const itemRepostCount = isMain ? reposts.length : 0;
@@ -1418,6 +1467,12 @@ export function ThreadModal({
     );
   };
 
+  const focusedZapEntries = zapHistoryMap[focusedPost.id] || [];
+  const focusedZapTotalSats = Math.max(
+    zappedSatsMap[focusedPost.id] || 0,
+    focusedZapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0)
+  );
+
   return (
     <div
       className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${
@@ -1561,6 +1616,72 @@ export function ThreadModal({
                 </div>
               ))
             )}
+
+            {/* Zap履歴一覧 */}
+            <div
+              className={`px-4 py-2.5 rounded-xl border text-sm flex flex-col gap-2 min-w-0 ${
+                focusedZapEntries.length === 0 && focusedZapTotalSats === 0
+                  ? 'opacity-60'
+                  : ''
+              } ${
+                isDark
+                  ? 'border-amber-400/30 bg-amber-400/[0.03]'
+                  : 'border-amber-300/70 bg-amber-50/40'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Zap
+                  size={14}
+                  strokeWidth={1.9}
+                  className="text-amber-400 flex-shrink-0"
+                />
+                <span className="font-semibold font-mono text-amber-400 flex-shrink-0">
+                  {focusedZapTotalSats.toLocaleString()} sats
+                </span>
+                <span className="text-xs opacity-65 flex-shrink-0">
+                  ({focusedZapEntries.length}件)
+                </span>
+                <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
+                  {focusedZapEntries.map((entry) => {
+                    const senderName = getDisplayName(entry.senderPubkey);
+                    const label = `${senderName} (${entry.amountSats.toLocaleString()} sats)`;
+                    return (
+                      <div
+                        key={entry.id}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border border-amber-400/35 bg-amber-400/10 flex-shrink-0"
+                      >
+                        {renderAvatarElement(
+                          entry.senderPubkey,
+                          senderName,
+                          'w-5 h-5',
+                          label,
+                          (e) =>
+                            handleAvatarClick(e, entry.senderPubkey, profiles[entry.senderPubkey])
+                        )}
+                        <span className="text-[11px] font-mono font-bold text-amber-300 pr-0.5">
+                          {formatZapAmount(entry.amountSats)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {focusedZapEntries.some((entry) => entry.comment) && (
+                <div className="pl-7 space-y-1 text-xs opacity-85">
+                  {focusedZapEntries
+                    .filter((entry) => entry.comment)
+                    .map((entry) => (
+                      <div key={`zap-comment-${entry.id}`} className="break-words">
+                        <span className="font-semibold text-amber-300 mr-1.5">
+                          {getDisplayName(entry.senderPubkey)}:
+                        </span>
+                        <span>{entry.comment}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="mt-1">
@@ -1588,8 +1709,22 @@ export function ThreadModal({
         targetEvent={zapTargetEvent}
         auth={auth}
         isDark={isDark}
-        onSuccess={(amountSats) => {
+        onSuccess={(amountSats, comment) => {
           if (!zapTargetEvent) return;
+          const nowSec = Math.floor(Date.now() / 1000);
+          const entryId = `local-${zapTargetEvent.id}-${nowSec}-${Math.random()
+            .toString(36)
+            .slice(2, 7)}`;
+
+          recordLocalZapHistory({
+            id: entryId,
+            targetEventId: zapTargetEvent.id,
+            senderPubkey: auth?.pubkey || 'unknown',
+            amountSats,
+            createdAt: nowSec,
+            comment,
+          });
+
           setZappedSatsMap((prev) => ({
             ...prev,
             [zapTargetEvent.id]: (prev[zapTargetEvent.id] || 0) + amountSats,
