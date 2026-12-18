@@ -18,6 +18,7 @@ interface UserProfileSummary {
 interface TimelineProps {
   posts: TimelinePost[];
   pendingPosts: TimelinePost[];
+  hideNewPostsBanner?: boolean;
   onLoadNew: () => void;
   onAtTopChange?: (isAtTop: boolean) => void;
   onAutoModeChange?: (mode: AppMode) => void;
@@ -26,6 +27,8 @@ interface TimelineProps {
   onSelectUser?: (pubkey: string, profile?: UserProfileSummary | null) => void;
   onOpenComposer?: () => void;
   onLoadMoreFromPhantom?: () => void;
+  onJumpToTop?: () => void;
+  onReturnToToday?: () => void;
   onLoadMoreHinotori?: () => void;
   isLoadingMoreHinotori?: boolean;
   onReturnToPhantom?: () => void;
@@ -130,6 +133,7 @@ function getTimelinePostVisualStyle(
 export function Timeline({
   posts,
   pendingPosts,
+  hideNewPostsBanner = false,
   onLoadNew,
   onAtTopChange,
   onAutoModeChange,
@@ -138,8 +142,11 @@ export function Timeline({
   onSelectUser,
   onOpenComposer,
   onLoadMoreFromPhantom,
+  onJumpToTop,
+  onReturnToToday,
   onLoadMoreHinotori,
   isLoadingMoreHinotori = false,
+  onReturnToPhantom,
   hinotoriDate,
   hinotoriFocusTimestamp,
   onHinotoriFocusApplied,
@@ -334,14 +341,28 @@ export function Timeline({
   };
 
   const handleScrollToTop = () => {
+    if (hideNewPostsBanner && onJumpToTop) {
+      onJumpToTop();
+      return;
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleReturnToTodayClick = () => {
+    if (onReturnToToday) {
+      onReturnToToday();
+      return;
+    }
+    onReturnToPhantom?.();
+  };
+
   const handleLoadMoreClick = onLoadMoreHinotori || onLoadMoreFromPhantom;
+  const shouldShowNewPostsBanner =
+    !hideNewPostsBanner && !scrolledToTop && pendingPosts.length > 0;
 
   return (
     <div className="flex-1 relative">
-      {!scrolledToTop && pendingPosts.length > 0 && (
+      {shouldShowNewPostsBanner && (
         <div className="fixed top-28 left-0 right-0 z-30 flex justify-center pointer-events-none px-4">
           <button
             type="button"
@@ -352,6 +373,21 @@ export function Timeline({
             <svg className="w-3.5 h-3.5 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 15l7-7 7 7" />
             </svg>
+          </button>
+        </div>
+      )}
+
+      {hideNewPostsBanner && (onReturnToToday || onReturnToPhantom) && (
+        <div className="px-4 py-2.5 border-b border-orange-500/20 bg-orange-500/10 flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-orange-700 dark:text-orange-300 truncate">
+            {hinotoriDate} のタイムラインを表示中
+          </span>
+          <button
+            type="button"
+            onClick={handleReturnToTodayClick}
+            className="px-3 py-1 rounded-full font-bold bg-sky-600 hover:bg-sky-500 text-white transition flex-shrink-0 cursor-pointer"
+          >
+            今日に戻る
           </button>
         </div>
       )}
@@ -411,7 +447,7 @@ export function Timeline({
               type="button"
               onClick={handleScrollToTop}
               aria-label="一番上へ戻る"
-              title="一番上へ戻る"
+              title={hideNewPostsBanner ? '指定日の同じ時間へ戻る' : '一番上へ戻る'}
               className="w-14 h-14 bg-blue-600 hover:bg-blue-500 text-white rounded-full shadow-2xl overflow-hidden flex items-center justify-center transition-all duration-200 active:scale-95 hover:scale-105"
             >
               <img
