@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { PostCard, type PostCardPost } from './PostCard';
 import { getDefaultHinotoriDateString } from '../hooks/useNostrTimeline';
 import type { AppMode, TimelinePost } from '../types/nostr';
@@ -31,6 +31,8 @@ interface TimelineProps {
   onReturnToToday?: () => void;
   onLoadMoreHinotori?: () => void;
   isLoadingMoreHinotori?: boolean;
+  onLoadMoreNewerHinotori?: () => Promise<void> | void;
+  isLoadingNewerHinotori?: boolean;
   onReturnToPhantom?: () => void;
   hinotoriDate?: string;
   hinotoriFocusTimestamp?: number | null;
@@ -145,6 +147,8 @@ export function Timeline({
   onJumpToTop,
   onLoadMoreHinotori,
   isLoadingMoreHinotori = false,
+  onLoadMoreNewerHinotori,
+  isLoadingNewerHinotori = false,
   hinotoriDate,
   hinotoriFocusTimestamp,
   onHinotoriFocusApplied,
@@ -343,6 +347,20 @@ export function Timeline({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleLoadMoreNewerClick = async () => {
+    if (!onLoadMoreNewerHinotori || isLoadingNewerHinotori) return;
+    const prevHeight = document.documentElement.scrollHeight;
+    const prevScrollY = window.scrollY;
+    await onLoadMoreNewerHinotori();
+    requestAnimationFrame(() => {
+      const nextHeight = document.documentElement.scrollHeight;
+      const diff = nextHeight - prevHeight;
+      if (diff > 0) {
+        window.scrollTo({ top: prevScrollY + diff, behavior: 'auto' });
+      }
+    });
+  };
+
   const handleLoadMoreClick = onLoadMoreHinotori || onLoadMoreFromPhantom;
   const shouldShowNewPostsBanner =
     !hideNewPostsBanner && !scrolledToTop && pendingPosts.length > 0;
@@ -365,6 +383,20 @@ export function Timeline({
       )}
 
       <div>
+        {hideNewPostsBanner && posts.length > 0 && onLoadMoreNewerHinotori && (
+          <div className="py-4 px-4 border-b border-orange-500/20 flex flex-col items-center justify-center">
+            <button
+              type="button"
+              disabled={isLoadingNewerHinotori}
+              onClick={handleLoadMoreNewerClick}
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold bg-orange-500/15 hover:bg-orange-500/25 disabled:opacity-50 text-orange-600 dark:text-orange-400 border border-orange-500/30 transition active:scale-95 cursor-pointer"
+            >
+              <ChevronUp size={14} strokeWidth={2.2} />
+              <span>{isLoadingNewerHinotori ? '読み込み中...' : 'もっと読み込む（新しい投稿）'}</span>
+            </button>
+          </div>
+        )}
+
         {posts.map((post, idx) => {
           const itemKey = (post as any).timelineKey || post.id;
           const visual = getTimelinePostVisualStyle(post, nowSec, isDark);
