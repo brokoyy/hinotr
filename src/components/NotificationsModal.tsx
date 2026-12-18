@@ -1,5 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { MessageCircle, Repeat2, Star, Sparkles, Award, Check, Loader2, ExternalLink } from 'lucide-react';
+import {
+  MessageCircle,
+  Repeat2,
+  Star,
+  Sparkles,
+  Award,
+  Check,
+  Loader2,
+  ExternalLink,
+  Zap,
+} from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import type { NotificationItem } from '../hooks/useNostrNotifications';
 import type { StoredAuth } from '../lib/nostr';
@@ -108,6 +118,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           label: 'バッジ授与',
           color: 'text-purple-400 bg-purple-500/15',
         };
+      case 9735:
+        return {
+          icon: <Zap size={14} strokeWidth={2} />,
+          label: 'Zap',
+          color: 'text-yellow-400 bg-yellow-500/15',
+        };
       default:
         return {
           icon: <Sparkles size={14} strokeWidth={1.8} />,
@@ -156,6 +172,24 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       onClose();
       return;
     }
+
+    if (item.kind === 9735 && !item.targetEvent && item.zapInfo?.targetEventId) {
+      onSelectNotification?.({
+        ...item,
+        targetEvent: {
+          id: item.zapInfo.targetEventId,
+          pubkey: auth?.pubkey || '',
+          created_at: item.created_at,
+          kind: 1,
+          tags: [],
+          content: '',
+          sig: '',
+        },
+      });
+      onClose();
+      return;
+    }
+
     onSelectNotification?.(item);
     onClose();
   };
@@ -222,10 +256,15 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
           {notifications.map((item) => {
             const badge = getNotificationBadge(item.kind);
+            const actorPubkey =
+              item.kind === 9735 && item.zapInfo?.senderPubkey
+                ? item.zapInfo.senderPubkey
+                : item.pubkey;
             const profile = item.userProfile;
-            const userLabel = profile?.display_name || profile?.name || formatPubkey(item.pubkey);
+            const userLabel = profile?.display_name || profile?.name || formatPubkey(actorPubkey);
             const isReply = item.kind === 1 || item.kind === 1111;
             const isBadgeAward = item.kind === 8;
+            const isZap = item.kind === 9735;
             const badgeImage = item.badgeInfo?.thumb || item.badgeInfo?.image;
             const isEquipping = equippingId === item.id;
             const isEquipped = Boolean(equippedIds[item.id]);
@@ -263,7 +302,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                       />
                     ) : (
                       <DummyAvatar
-                        pubkey={item.pubkey}
+                        pubkey={actorPubkey}
                         alt={userLabel}
                         className="w-5 h-5 rounded-full object-cover flex-shrink-0"
                       />
@@ -273,6 +312,28 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {isZap && (
+                  <div
+                    className={`p-3 rounded-xl border space-y-1.5 min-w-0 ${
+                      isDark
+                        ? 'bg-yellow-500/10 border-yellow-400/25 text-yellow-100'
+                        : 'bg-yellow-50 border-yellow-200 text-yellow-950'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs opacity-80">受け取ったZap</span>
+                      <span className="text-sm font-extrabold font-mono text-yellow-400">
+                        ⚡ {(item.zapInfo?.amountSats ?? 0).toLocaleString()} sats
+                      </span>
+                    </div>
+                    {item.zapInfo?.comment && (
+                      <p className="text-xs whitespace-pre-wrap break-words opacity-90">
+                        「{item.zapInfo.comment}」
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {isBadgeAward && (
                   <div
