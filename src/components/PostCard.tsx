@@ -48,6 +48,15 @@ import {
   resolveReactionImageUrl,
   type StoredReactionInfo,
 } from '../lib/customReactions';
+import {
+  fetchRelayZapHistory,
+  formatShortPubkey,
+  loadLocalZapHistory,
+  mergeZapHistory,
+  recordLocalZapHistory,
+  ZAP_HISTORY_UPDATED_EVENT,
+  type ZapHistoryEntry,
+} from '../lib/zapHistory';
 import { DummyAvatar } from './DummyAvatar';
 import { PostContent } from './post/PostContent';
 import { RepostChoiceModal } from './post/RepostChoiceModal';
@@ -658,6 +667,10 @@ function PostCardInner({
 
   const [isZapModalOpen, setIsZapModalOpen] = useState(false);
   const [zappedSatsTotal, setZappedSatsTotal] = useState<number>(0);
+  const [zapEntries, setZapEntries] = useState<ZapHistoryEntry[]>(() =>
+    loadLocalZapHistory(post.id)
+  );
+  const [isZapHistoryOpen, setIsZapHistoryOpen] = useState(false);
 
   const [composerMode, setComposerMode] = useState<ComposerMode>(null);
 
@@ -671,6 +684,30 @@ function PostCardInner({
   const replyFileInputRef = useRef<HTMLInputElement>(null);
 
   const activePubkey = auth?.pubkey ?? resolvedPubkey;
+
+  useEffect(() => {
+    setZapEntries(loadLocalZapHistory(post.id));
+    setIsZapHistoryOpen(false);
+  }, [post.id]);
+
+  useEffect(() => {
+    const handleZapUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        targetEventId?: string;
+        entries?: ZapHistoryEntry[];
+      }>).detail;
+      if (!detail?.targetEventId || detail.targetEventId !== post.id) return;
+
+      setZapEntries((prev) => {
+        const relayOnly = prev.filter((item) => item.source === 'relay');
+        const localEntries = detail.entries ?? loadLocalZapHistory(post.id);
+        return mergeZapHistory(localEntries, relayOnly);
+      });
+    };
+
+    window.addEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
+    return () => window.removeEventListener(ZAP_HISTORY_UPDATED_EVENT, handleZapUpdated);
+  }, [post.id]);
 
   useEffect(() => {
     if (auth?.pubkey) {
@@ -768,7 +805,7 @@ function PostCardInner({
       }
 
       try {
-        const [replies, reposts, kind7Reactions] = await Promise.all([
+        const [replies, reposts, kind7Reactions, zapGrouped] = await Promise.all([
           pool.querySync(relays, {
             '#e': [post.id],
             kinds: [1, 1111],
@@ -784,9 +821,16 @@ function PostCardInner({
             kinds: [7],
             limit: 100,
           } as any),
+          fetchRelayZapHistory([post.id], relays).catch(
+            () => ({} as Record<string, ZapHistoryEntry[]>)
+          ),
         ]);
 
         if (!isMounted) return;
+
+        const relayZaps = zapGrouped[post.id] || [];
+        const localZaps = loadLocalZapHistory(post.id);
+        setZapEntries(mergeZapHistory(localZaps, relayZaps));
 
         const existingCached = countsCache.get(post.id)?.reactions ?? [];
         const mergedMap = new Map<string, NostrEvent>();
@@ -1267,6 +1311,9 @@ function PostCardInner({
       ? fetchedExtraReactions.length + 1
       : fetchedExtraReactions.length;
 
+  const historySatsTotal = zapEntries.reduce((sum, entry) => sum + (entry.amountSats || 0), 0);
+  const effectiveZappedSats = Math.max(zappedSatsTotal, historySatsTotal);
+
   const hasReplyCount = replyCount > 0;
   const hasRepostCount = repostCount > 0;
   const hasReactionBadge = Boolean(myReaction) || finalDisplayCount > 0;
@@ -1537,15 +1584,15 @@ function PostCardInner({
                   aria-label="Zap"
                   title={profile?.lud16 ? `Zap (${profile.lud16})` : 'Zap'}
                   className={`flex items-center justify-center h-8 rounded-full border transition-colors flex-shrink-0 ${
-                    zappedSatsTotal > 0
+                    effectiveZappedSats > 0
                       ? 'gap-1 px-2.5 border-amber-400 text-amber-400 bg-amber-400/10'
                       : 'w-8 border-slate-700 hover:border-amber-400 hover:text-amber-400'
                   }`}
                 >
                   <Zap size={14} strokeWidth={1.9} />
-                  {zappedSatsTotal > 0 && (
+                  {effectiveZappedSats > 0 && (
                     <span className="text-[11px] font-mono font-bold leading-none">
-                      {formatZapAmount(zappedSatsTotal)}
+                      {formatZapAmount(effectiveZappedSats)}
                     </span>
                   )}
                 </button>
@@ -1633,6 +1680,70 @@ function PostCardInner({
               )}
             </div>
           </div>
+
+          {(zapEntries.length > 0 || effectiveZappedSats > 0) && (
+            <div onClick={(e) => e.stopPropagation()} className="mt-2 space-y-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setIsZapHistoryOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border border-amber-400/35 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20 transition cursor-pointer"
+                >
+                  <Zap size={11} strokeWidth={2} />
+                  <span>{effectiveZappedSats.toLocaleString()} sats</span>
+                  <span className="opacity-75">({zapEntries.length}件)</span>
+                </button>
+
+                {zapEntries.slice(0, 6).map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectUser?.(entry.senderPubkey, null);
+                    }}
+                    title={`${formatShortPubkey(entry.senderPubkey)} (${entry.amountSats.toLocaleString()} sats)`}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono border border-amber-400/25 bg-amber-400/5 text-amber-200 hover:bg-amber-400/15 transition cursor-pointer"
+                  >
+                    <DummyAvatar
+                      pubkey={entry.senderPubkey}
+                      className="w-4 h-4 rounded-full object-cover flex-shrink-0"
+                    />
+                    <span>{formatZapAmount(entry.amountSats)}</span>
+                  </button>
+                ))}
+              </div>
+
+              {isZapHistoryOpen && zapEntries.length > 0 && (
+                <div className="rounded-xl border border-amber-400/30 bg-slate-900/90 text-slate-100 p-2.5 text-xs space-y-1">
+                  {zapEntries.map((entry) => (
+                    <div
+                      key={`detail-${entry.id}`}
+                      className="flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onSelectUser?.(entry.senderPubkey, null)}
+                          className="font-mono text-[11px] text-amber-300 hover:underline cursor-pointer"
+                        >
+                          {formatShortPubkey(entry.senderPubkey)}
+                        </button>
+                        {entry.comment && (
+                          <div className="text-[11px] opacity-85 break-words">
+                            {entry.comment}
+                          </div>
+                        )}
+                      </div>
+                      <span className="font-mono font-bold text-amber-300 flex-shrink-0">
+                        ⚡ {entry.amountSats.toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {isInlineReplyOpen && (
             <form
@@ -1753,7 +1864,21 @@ function PostCardInner({
         targetEvent={post}
         auth={auth}
         isDark={true}
-        onSuccess={(amountSats) => {
+        onSuccess={(amountSats, comment) => {
+          const nowSec = Math.floor(Date.now() / 1000);
+          const entryId = `local-${post.id}-${nowSec}-${Math.random()
+            .toString(36)
+            .slice(2, 7)}`;
+
+          recordLocalZapHistory({
+            id: entryId,
+            targetEventId: post.id,
+            senderPubkey: activePubkey || 'unknown',
+            amountSats,
+            createdAt: nowSec,
+            comment,
+          });
+
           setZappedSatsTotal((prev) => prev + amountSats);
         }}
       />
