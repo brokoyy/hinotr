@@ -20,18 +20,26 @@ export async function loginWithNosskey(
 
   const mgr = getNosskeyManager() as any;
 
-  if (mode === 'register' && typeof mgr.create === 'function') {
-    await mgr.create();
-  } else if (typeof mgr.authenticate === 'function') {
-    await mgr.authenticate();
-  } else if (typeof mgr.login === 'function') {
-    await mgr.login();
+  if (mode === 'register') {
+    const passkey = await mgr.createPasskey?.();
+    const credentialId = passkey?.credentialId ?? passkey?.id;
+    const keyInfo = await mgr.createNostrKey?.(credentialId);
+    if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
+      mgr.setCurrentKeyInfo(keyInfo);
+    }
+  } else {
+    if (typeof mgr.loginWithPasskey !== 'function') {
+      throw new Error('NosskeyManager.loginWithPasskey が見つかりません。');
+    }
+    const result = await mgr.loginWithPasskey();
+    const keyInfo = result?.keyInfo ?? result;
+    if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
+      mgr.setCurrentKeyInfo(keyInfo);
+    }
   }
 
   const pubkey: string =
-    typeof mgr.getPublicKey === 'function'
-      ? await mgr.getPublicKey()
-      : mgr.pubkey;
+    typeof mgr.getPublicKey === 'function' ? await mgr.getPublicKey() : '';
 
   if (!pubkey) {
     throw new Error('Nosskey から公開鍵を取得できませんでした。');
