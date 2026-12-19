@@ -76,6 +76,17 @@ function getReplyTargetEventId(ev: NostrEvent): string | undefined {
   return undefined;
 }
 
+function getReactionTargetEventIds(ev: NostrEvent): string[] {
+  if (!Array.isArray(ev.tags)) return [];
+  const ids = new Set<string>();
+  for (const t of ev.tags) {
+    if ((t[0] === 'e' || t[0] === 'E') && t[1]) {
+      ids.add(t[1]);
+    }
+  }
+  return Array.from(ids);
+}
+
 function isReplyPost(post: Pick<NostrEvent, 'kind' | 'tags' | 'content'>): boolean {
   if (post.kind !== 1) return false;
   if (hasQuoteReference(post as NostrEvent)) return false;
@@ -371,6 +382,7 @@ export function useNostrTimeline(
 
   const allowedAuthorsRef = useRef<Set<string>>(new Set(pubkey ? [pubkey] : []));
   const replyIdsByParentRef = useRef(new Map<string, Set<string>>());
+  const reactionsByTargetRef = useRef(new Map<string, Map<string, NostrEvent>>());
   const metadataFetchedForPubkeyRef = useRef<string | null>(null);
   const oldestCursorRef = useRef<number | null>(null);
   const isFetchingMoreRef = useRef<boolean>(false);
@@ -405,17 +417,97 @@ export function useNostrTimeline(
     return changed;
   }, []);
 
-  const applyReplyCounts = useCallback(
+  const registerReactionEvents = useCallback((events: NostrEvent[]) => {
+    let changed = false;
+    for (const ev of events) {
+      if (!ev?.id || ev.kind !== 7) continue;
+      const targetIds = getReactionTargetEventIds(ev);
+      if (targetIds.length === 0) continue;
+
+      for (const targetId of targetIds) {
+        let map = reactionsByTargetRef.current.get(targetId);
+        if (!map) {
+          map = new Map<string, NostrEvent>();
+          reactionsByTargetRef.current.set(targetId, map);
+        }
+        if (!map.has(ev.id)) {
+          map.set(ev.id, ev);
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }, []);
+
+  const fetchReactionsForPosts = useCallback(
+    async (relayList: string[], posts: ExtendedTimelinePost[]) => {
+      const targetIds = Array.from(
+        new Set(
+          posts
+            .flatMap((p) => [p.id, p.repostedBy?.repostEventId])
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      if (targetIds.length === 0) return false;
+
+      const chunks: string[][] = [];
+      for (let i = 0; i < targetIds.length; i += AUTHORS_CHUNK_SIZE) {
+        chunks.push(targetIds.slice(i, i + AUTHORS_CHUNK_SIZE));
+      }
+
+      const results = await Promise.all(
+        chunks.map((chunk) =>
+          queryWithTimeout<NostrEvent>(relayList, {
+            kinds: [7],
+            '#e': chunk,
+            limit: 500,
+          })
+        )
+      );
+
+      const allReactions = results.flat();
+      return registerReactionEvents(allReactions);
+    },
+    [registerReactionEvents]
+  );
+
+  const applyPostAnnotations = useCallback(
     (list: ExtendedTimelinePost[]): ExtendedTimelinePost[] => {
-      if (replyIdsByParentRef.current.size === 0) return list;
+      const hasReplies = replyIdsByParentRef.current.size > 0;
+      const hasReactions = reactionsByTargetRef.current.size > 0;
+      if (!hasReplies && !hasReactions) return list;
+
       let mutated = false;
       const next = list.map((p) => {
-        const count = replyIdsByParentRef.current.get(p.id)?.size ?? 0;
-        if (count > 0 && count !== (p.replyCount ?? 0)) {
-          mutated = true;
-          return { ...p, replyCount: Math.max(p.replyCount ?? 0, count) };
+        let updated = p;
+
+        if (hasReplies) {
+          const count = replyIdsByParentRef.current.get(p.id)?.size ?? 0;
+          if (count > 0 && count !== (p.replyCount ?? 0)) {
+            mutated = true;
+            updated = { ...updated, replyCount: Math.max(p.replyCount ?? 0, count) };
+          }
         }
-        return p;
+
+        if (hasReactions) {
+          const reactionMap = reactionsByTargetRef.current.get(p.id);
+          if (reactionMap && reactionMap.size > 0) {
+            const merged = new Map<string, NostrEvent>();
+            for (const r of p.reactions || []) {
+              if (r?.id) merged.set(r.id, r);
+            }
+            for (const [id, r] of reactionMap.entries()) {
+              merged.set(id, r);
+            }
+            const nextReactions = Array.from(merged.values());
+            if (nextReactions.length !== (p.reactions?.length ?? 0)) {
+              mutated = true;
+              updated = { ...updated, reactions: nextReactions };
+            }
+          }
+        }
+
+        return updated;
       });
       return mutated ? next : list;
     },
@@ -430,13 +522,13 @@ export function useNostrTimeline(
         const uniqueNew = items
           .filter(isTimelineVisiblePost)
           .filter((p) => !prevKeys.has(getPostUniqueKey(p)));
-        if (uniqueNew.length === 0) return applyReplyCounts(prev);
-        return applyReplyCounts([...uniqueNew, ...prev]).sort(
+        if (uniqueNew.length === 0) return applyPostAnnotations(prev);
+        return applyPostAnnotations([...uniqueNew, ...prev]).sort(
           (a, b) => getPostSortTime(b) - getPostSortTime(a)
         );
       });
     },
-    [applyReplyCounts]
+    [applyPostAnnotations]
   );
 
   const loadNewPosts = useCallback(() => {
@@ -498,13 +590,17 @@ export function useNostrTimeline(
 
       oldestCursorRef.current = sinceTime;
       mergePosts(formatted);
+      const reactionsChanged = await fetchReactionsForPosts(targetRelays, formatted);
+      if (reactionsChanged && isMountedRef.current) {
+        setTimelinePosts((prev) => applyPostAnnotations(prev));
+      }
     } catch (err) {
       console.error('過去投稿の追加読み込みエラー:', err);
     } finally {
       isFetchingMoreRef.current = false;
       setIsLoadingMoreHinotori(false);
     }
-  }, [pubkey, registerReplyEvents, mergePosts]);
+  }, [pubkey, registerReplyEvents, mergePosts, fetchReactionsForPosts, applyPostAnnotations]);
 
   // 現在の先頭より新しい側（178分後まで）を追加取得
   const loadNewerHinotori = useCallback(async () => {
@@ -548,13 +644,17 @@ export function useNostrTimeline(
       );
 
       mergePosts(formatted);
+      const reactionsChanged = await fetchReactionsForPosts(targetRelays, formatted);
+      if (reactionsChanged && isMountedRef.current) {
+        setTimelinePosts((prev) => applyPostAnnotations(prev));
+      }
     } catch (err) {
       console.error('未来投稿の追加読み込みエラー:', err);
     } finally {
       isFetchingNewerRef.current = false;
       setIsLoadingNewerHinotori(false);
     }
-  }, [pubkey, registerReplyEvents, mergePosts]);
+  }, [pubkey, registerReplyEvents, mergePosts, fetchReactionsForPosts, applyPostAnnotations]);
 
   // 初期取得（現在〜178分前、または指定日〜178分前）＆メタデータ取得＆1秒ポーリング
   useEffect(() => {
@@ -565,6 +665,7 @@ export function useNostrTimeline(
       setHasLoadedOnce(false);
       allowedAuthorsRef.current = new Set();
       replyIdsByParentRef.current = new Map();
+      reactionsByTargetRef.current = new Map();
       metadataFetchedForPubkeyRef.current = null;
       oldestCursorRef.current = null;
       return;
@@ -718,12 +819,17 @@ export function useNostrTimeline(
             (p) => !existingKeys.has(getPostUniqueKey(p))
           );
           if (newItems.length === 0 && prev.length > 0) {
-            return applyReplyCounts(prev);
+            return applyPostAnnotations(prev);
           }
-          return applyReplyCounts([...newItems, ...prev]).sort(
+          return applyPostAnnotations([...newItems, ...prev]).sort(
             (a, b) => getPostSortTime(b) - getPostSortTime(a)
           );
         });
+
+        const reactionsChanged = await fetchReactionsForPosts(userRelays, visiblePosts);
+        if (reactionsChanged && isMounted) {
+          setTimelinePosts((prev) => applyPostAnnotations(prev));
+        }
       } catch (err) {
         console.error('タイムライン初期取得エラー:', err);
       } finally {
@@ -781,7 +887,7 @@ export function useNostrTimeline(
             }
           );
 
-          if (!isMounted || newRawEvents.length === 0) return;
+          if (!isMounted) return;
 
           const replyCountsChanged = registerReplyEvents(newRawEvents);
 
@@ -803,20 +909,27 @@ export function useNostrTimeline(
             (p) => !existingKeys.has(getPostUniqueKey(p))
           );
 
-          if (uniqueNew.length > 0 || replyCountsChanged) {
+          const reactionsChanged = await fetchReactionsForPosts(
+            activeRelays,
+            timelinePostsRef.current
+          );
+
+          if (!isMounted) return;
+
+          if (uniqueNew.length > 0 || replyCountsChanged || reactionsChanged) {
             if (isAtTopRef.current) {
               setTimelinePosts((prev) => {
                 const prevKeys = new Set(prev.map(getPostUniqueKey));
                 const trulyNew = uniqueNew.filter(
                   (p) => !prevKeys.has(getPostUniqueKey(p))
                 );
-                return applyReplyCounts([...trulyNew, ...prev]).sort(
+                return applyPostAnnotations([...trulyNew, ...prev]).sort(
                   (a, b) => getPostSortTime(b) - getPostSortTime(a)
                 );
               });
             } else {
-              if (replyCountsChanged) {
-                setTimelinePosts((prev) => applyReplyCounts(prev));
+              if (replyCountsChanged || reactionsChanged) {
+                setTimelinePosts((prev) => applyPostAnnotations(prev));
               }
               if (uniqueNew.length > 0) {
                 setPendingPosts((prev) => {
@@ -850,7 +963,8 @@ export function useNostrTimeline(
     pubkey,
     hinotoriDate,
     registerReplyEvents,
-    applyReplyCounts,
+    fetchReactionsForPosts,
+    applyPostAnnotations,
   ]);
 
   return {
