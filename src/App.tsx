@@ -426,9 +426,9 @@ export default function App() {
     }
   };
 
-  const handleLoginNosskey = async () => {
+  const handleLoginNosskey = async (mode: 'register' | 'authenticate' = 'authenticate') => {
     const returnPubkey = pendingProfileAfterAuth;
-    const key = await loginWithNosskey();
+    const key = await loginWithNosskey(mode);
     if (key) {
       setAuth({ method: 'nosskey', pubkey: key });
       setPendingProfileAfterAuth(null);
