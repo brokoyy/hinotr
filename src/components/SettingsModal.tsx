@@ -362,6 +362,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const encodeHexToNsec = (hex: string): string => {
+    try {
+      const matched = hex.trim().toLowerCase().match(/.{1,2}/g);
+      if (!matched) return hex;
+      const bytes = new Uint8Array(matched.map((b) => parseInt(b, 16)));
+      return nip19.nsecEncode(bytes);
+    } catch {
+      return hex;
+    }
+  };
+
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+
+    // モバイル/WebAuthn後のフォールバック（textarea 経由）
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
   const handleToggleShowNsec = async () => {
     if (showNsecValue) {
       setShowNsecValue(false);
@@ -375,26 +412,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleCopyNsec = async () => {
-    let valueToCopy = encodedNsec || activePrivkeyHex;
-    if (!valueToCopy && isNosskeyLogin) {
-      const hex = await ensureNosskeyPrivkeyHex();
+    let hex = activePrivkeyHex;
+    if (!hex && isNosskeyLogin) {
+      hex = await ensureNosskeyPrivkeyHex();
       if (!hex) return;
-      try {
-        const matched = hex.match(/.{1,2}/g);
-        valueToCopy = matched
-          ? nip19.nsecEncode(new Uint8Array(matched.map((b) => parseInt(b, 16))))
-          : hex;
-      } catch {
-        valueToCopy = hex;
-      }
     }
-    if (!valueToCopy) return;
-    try {
-      await navigator.clipboard.writeText(valueToCopy);
+    if (!hex) return;
+
+    const valueToCopy = encodeHexToNsec(hex);
+    const ok = await copyTextToClipboard(valueToCopy);
+
+    if (ok) {
+      setNosskeyExportError(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
+      // コピー権限が拒否された場合のみ画面表示して手動回収できるようにする
       setShowNsecValue(true);
+      setNosskeyExportError(
+        '自動コピーできなかったため、下の秘密鍵を長押しまたは選択してコピーしてください。'
+      );
     }
   };
 
