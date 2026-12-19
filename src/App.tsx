@@ -431,6 +431,13 @@ export default function App() {
     const key = await loginWithNosskey(mode);
     if (key) {
       setAuth({ method: 'nosskey', pubkey: key });
+      if (mode === 'register') {
+        setHinotoriFocusTimestamp(null);
+        setMode('PHANTOM');
+        setPostDraftContent(INITIAL_INTRO_POST_TEXT);
+        setIsPostFormOpen(true);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
       setPendingProfileAfterAuth(null);
       if (returnPubkey) {
         setProfileTarget({ pubkey: returnPubkey });
