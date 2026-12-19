@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Fingerprint, KeyRound, ShieldCheck, UserPlus } from 'lucide-react';
+import { ArrowLeft, Fingerprint, KeyRound, ShieldCheck } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 
 interface LoginViewProps {
@@ -80,15 +80,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
             >
               <Fingerprint size={16} />
               <span>Nosskey でログイン</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onLoginNosskey('register')}
-              className={`w-60 py-2.5 px-5 rounded-full text-xs font-bold border flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer ${createAccountButtonClass}`}
-            >
-              <UserPlus size={14} />
-              <span>Nosskeyで新規アカウントを作成</span>
             </button>
 
             <button
