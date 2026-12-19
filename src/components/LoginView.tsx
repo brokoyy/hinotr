@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Fingerprint, KeyRound, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Fingerprint, KeyRound, ShieldCheck, UserPlus } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 
 interface LoginViewProps {
   theme: Theme;
   onLoginNip07: () => void;
-  onLoginNosskey: () => void;
+  onLoginNosskey: (mode?: 'register' | 'authenticate') => void;
   onOpenPrivateKeyModal: () => void;
   onOpenCreateAccount: () => void;
 }
@@ -75,11 +75,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <button
               type="button"
-              onClick={onLoginNosskey}
+              onClick={() => onLoginNosskey('authenticate')}
               className={`w-60 py-3 px-5 rounded-full text-sm font-bold border flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer ${secondaryButtonClass}`}
             >
               <Fingerprint size={16} />
               <span>Nosskey でログイン</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onLoginNosskey('register')}
+              className={`w-60 py-2.5 px-5 rounded-full text-xs font-bold border flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer ${createAccountButtonClass}`}
+            >
+              <UserPlus size={14} />
+              <span>Nosskey（パスキー）を新規登録</span>
             </button>
 
             <button
