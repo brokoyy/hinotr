@@ -166,9 +166,11 @@ export async function loginWithNip07(): Promise<string | null> {
   }
 }
 
-export async function loginWithNosskey(): Promise<string | null> {
+export async function loginWithNosskey(
+  mode: 'register' | 'authenticate' = 'authenticate'
+): Promise<string | null> {
   try {
-    const pubkey = await authWithNosskey('authenticate');
+    const pubkey = await authWithNosskey(mode);
     return pubkey;
   } catch (error) {
     console.error('Nosskey ログインに失敗しました:', error);
