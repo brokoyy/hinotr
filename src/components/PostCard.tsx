@@ -495,6 +495,11 @@ function PostCardInner({
   auth,
   isFirstPost = false,
 }: PostCardProps) {
+  const repostEventId = post.repostedBy?.repostEventId;
+  const reactionTargetIds = Array.from(
+    new Set([post.id, repostEventId].filter((id): id is string => Boolean(id)))
+  );
+
   const [profile, setProfile] = useState<Profile | null>(() => profileCache.get(post.pubkey) ?? null);
   const [isProfileResolved, setIsProfileResolved] = useState<boolean>(() =>
     profileCache.has(post.pubkey)
@@ -634,7 +639,7 @@ function PostCardInner({
     const handleReactionSync = (event: Event) => {
       const customEvent = event as CustomEvent<ReactionSyncDetail>;
       const detail = customEvent.detail;
-      if (!detail || detail.targetEventId !== post.id) return;
+      if (!detail || !reactionTargetIds.includes(detail.targetEventId)) return;
 
       setMyReaction(detail.reaction);
 
@@ -657,7 +662,7 @@ function PostCardInner({
     return () => {
       window.removeEventListener(REACTION_SYNC_EVENT, handleReactionSync);
     };
-  }, [post.id, replyCount, repostCount]);
+  }, [post.id, repostEventId, replyCount, repostCount]);
 
   const [isReacting, setIsReacting] = useState(false);
   const [hasReposted, setHasReposted] = useState(false);
@@ -815,9 +820,9 @@ function PostCardInner({
             limit: 100,
           } as any),
           pool.querySync(relays, {
-            '#e': [post.id],
+            '#e': reactionTargetIds,
             kinds: [7],
-            limit: 100,
+            limit: 200,
           } as any),
           fetchRelayZapHistory([post.id], relays).catch(
             () => ({} as Record<string, ZapHistoryEntry[]>)
@@ -878,7 +883,7 @@ function PostCardInner({
     return () => {
       isMounted = false;
     };
-  }, [post.id, post.pubkey, post.tags, post.repostedBy?.pubkey, activePubkey]);
+  }, [post.id, post.pubkey, post.tags, post.repostedBy?.pubkey, repostEventId, activePubkey]);
 
   const formatPubkey = (hex: string) => {
     try {
@@ -1187,10 +1192,12 @@ function PostCardInner({
     try {
       localStorage.setItem(`hinotr_reaction_${post.id}`, serializeStoredReaction(nextReaction));
     } catch {}
-    broadcastReactionUpdate({
-      targetEventId: post.id,
-      reaction: nextReaction,
-    });
+    for (const targetId of reactionTargetIds) {
+      broadcastReactionUpdate({
+        targetEventId: targetId,
+        reaction: nextReaction,
+      });
+    }
 
     try {
       const template = {
@@ -1221,11 +1228,13 @@ function PostCardInner({
         });
         return next;
       });
-      broadcastReactionUpdate({
-        targetEventId: post.id,
-        reaction: nextReaction,
-        signedEvent,
-      });
+      for (const targetId of reactionTargetIds) {
+        broadcastReactionUpdate({
+          targetEventId: targetId,
+          reaction: nextReaction,
+          signedEvent,
+        });
+      }
     } catch (err) {
       console.error('リアクション失敗:', err);
       setMyReaction(prevReaction);
@@ -1236,10 +1245,12 @@ function PostCardInner({
           localStorage.removeItem(`hinotr_reaction_${post.id}`);
         }
       } catch {}
-      broadcastReactionUpdate({
-        targetEventId: post.id,
-        reaction: prevReaction,
-      });
+      for (const targetId of reactionTargetIds) {
+        broadcastReactionUpdate({
+          targetEventId: targetId,
+          reaction: prevReaction,
+        });
+      }
       alert('リアクションの送信に失敗しました。ログイン状態を確認してください。');
     } finally {
       setIsReacting(false);
