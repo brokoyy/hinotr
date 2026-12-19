@@ -3,10 +3,16 @@ import type { EventTemplate } from 'nostr-tools';
 import type { NostrEvent } from '../types/nostr';
 
 let managerInstance: NosskeyManager | null = null;
+const NOSSKEY_CACHE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 function getNosskeyManager(): NosskeyManager {
   if (!managerInstance) {
-    managerInstance = new NosskeyManager();
+    managerInstance = new NosskeyManager({
+      cacheOptions: {
+        enabled: true,
+        timeoutMs: NOSSKEY_CACHE_TIMEOUT_MS,
+      },
+    } as any);
   }
   return managerInstance;
 }
