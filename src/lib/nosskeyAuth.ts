@@ -133,6 +133,38 @@ export async function importExistingKeyToNosskey(
   }
 }
 
+export async function exportCurrentKeyFromNosskey(): Promise<string> {
+  if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+    throw new Error('このブラウザはパスキー（WebAuthn）に対応していません。');
+  }
+
+  const mgr = getNosskeyManager() as any;
+  if (typeof mgr.exportNostrKey !== 'function') {
+    throw new Error('NosskeyManager.exportNostrKey が見つかりません。');
+  }
+
+  const keyInfo =
+    typeof mgr.getCurrentKeyInfo === 'function'
+      ? await mgr.getCurrentKeyInfo()
+      : null;
+
+  if (!keyInfo) {
+    throw new Error('現在の Nosskey の鍵情報（NostrKeyInfo）が見つかりません。');
+  }
+
+  const exported = await mgr.exportNostrKey(keyInfo);
+  const privkeyHex =
+    typeof exported === 'string'
+      ? exported.trim().toLowerCase()
+      : exported?.privkeyHex ?? exported?.seckey ?? '';
+
+  if (typeof privkeyHex !== 'string' || !/^[0-9a-f]{64}$/.test(privkeyHex)) {
+    throw new Error('秘密鍵のエクスポートに失敗しました。');
+  }
+
+  return privkeyHex;
+}
+
 export async function signWithNosskey(
   template: EventTemplate
 ): Promise<NostrEvent> {
