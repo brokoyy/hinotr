@@ -11,6 +11,8 @@ import {
   Wrench,
   AlertTriangle,
   AlertCircle,
+  Fingerprint,
+  Copy,
 } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 import {
@@ -23,9 +25,11 @@ import {
   publishNip65Relays,
   getDefaultRelayConfigs,
   normalizeRelayUrl,
+  parsePrivateKeyInput,
   type RelayConfig,
   type StoredAuth,
 } from '../lib/nostr';
+import { importExistingKeyToNosskey } from '../lib/nosskeyAuth';
 import {
   loadMediaCompressionSettings,
   saveMediaCompressionSettings,
@@ -68,6 +72,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showNsecValue, setShowNsecValue] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // パスキー（Nosskey）作成用ステート
+  const [manualKeyInput, setManualKeyInput] = useState('');
+  const [isCreatingPasskey, setIsCreatingPasskey] = useState(false);
+  const [passkeyResult, setPasskeyResult] = useState<{
+    ok: boolean;
+    text: string;
+    npub?: string;
+  } | null>(null);
+  const [passkeyCopied, setPasskeyCopied] = useState(false);
+
   // リレー設定用ステート
   const [relayConfigs, setRelayConfigs] = useState<RelayConfig[]>(() =>
     loadStoredRelayConfigs()
@@ -108,6 +122,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConfirmNsecLogout(false);
       setShowNsecValue(false);
       setCopied(false);
+      setManualKeyInput('');
+      setPasskeyResult(null);
+      setPasskeyCopied(false);
       setHandlerResult(null);
       setNewRelayUrl('');
       setRelayError(null);
@@ -131,6 +148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const isDark = theme === 'dark';
   const isNsecLogin = auth?.method === 'nsec';
+  const isNosskeyLogin = auth?.method === 'nosskey';
   const isCreator = auth?.pubkey === HINOTR_CREATOR_PUBKEY_HEX;
   const currentCompression = compressionSettings ?? localCompression;
 
@@ -145,6 +163,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const next = !loadProfilePictures;
     setLoadProfilePictures(next);
     saveProfilePicturesSetting(next);
+  };
+
+  // 既存アカウントのパスキー（Nosskey）作成（wrap mode）
+  const handleCreatePasskeyForExistingAccount = async () => {
+    if (!auth || isCreatingPasskey || isNosskeyLogin) return;
+
+    setIsCreatingPasskey(true);
+    setPasskeyResult(null);
+    setPasskeyCopied(false);
+
+    try {
+      let privkeyHex = auth.method === 'nsec' ? auth.privkeyHex : undefined;
+
+      if (!privkeyHex) {
+        const parsed = parsePrivateKeyInput(manualKeyInput);
+        if (!parsed) {
+          throw new Error(
+            'NIP-07 ログイン中のため、秘密鍵（nsec1... または 64桁hex）を入力してください。'
+          );
+        }
+        privkeyHex = parsed.privkeyHex;
+      }
+
+      const linkedPubkey = await importExistingKeyToNosskey(privkeyHex);
+      const npub = nip19.npubEncode(linkedPubkey);
+
+      if (linkedPubkey !== auth.pubkey) {
+        setPasskeyResult({
+          ok: true,
+          npub,
+          text: `パスキーを作成しましたが、現在のアカウントと公開鍵が異なります: ${npub}`,
+        });
+      } else {
+        setPasskeyResult({
+          ok: true,
+          npub,
+          text: `現在のアカウントに紐づくパスキーを作成しました: ${npub}`,
+        });
+      }
+      setManualKeyInput('');
+    } catch (e: any) {
+      setPasskeyResult({
+        ok: false,
+        text: e?.message || 'パスキーの作成に失敗しました。',
+      });
+    } finally {
+      setIsCreatingPasskey(false);
+    }
+  };
+
+  const handleCopyPasskeyNpub = async () => {
+    if (!passkeyResult?.npub) return;
+    try {
+      await navigator.clipboard.writeText(passkeyResult.npub);
+      setPasskeyCopied(true);
+      setTimeout(() => setPasskeyCopied(false), 2000);
+    } catch {}
   };
 
   // リレー追加
@@ -434,6 +509,84 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* パスキー（Nosskey）作成セクション */}
+        {auth && (
+          <div className="space-y-3">
+            <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">
+              パスキー（Nosskey）
+            </h3>
+            <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 p-3.5 space-y-2.5 text-xs">
+              <div className="font-bold flex items-center gap-1.5">
+                <Fingerprint size={15} className="text-sky-500" />
+                <span>既存アカウントのパスキー化</span>
+              </div>
+
+              {isNosskeyLogin ? (
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
+                  すでに Nosskey（パスキー）でログイン中です。別端末へ引き継ぐ場合は、端末のパスキー同期に加えて鍵情報（NostrKeyInfo）のバックアップも控えておいてください。
+                </p>
+              ) : (
+                <>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
+                    {isNsecLogin
+                      ? '現在ログイン中の秘密鍵をパスキーで暗号化して登録します（現在のログイン状態は維持されます）。'
+                      : 'NIP-07 拡張機能からは秘密鍵を取得できないため、パスキー化する秘密鍵（nsec1... または 64桁hex）を入力してください。'}
+                  </p>
+
+                  {!isNsecLogin && (
+                    <input
+                      type="password"
+                      value={manualKeyInput}
+                      onChange={(e) => setManualKeyInput(e.target.value)}
+                      placeholder="nsec1... または 64桁 hex"
+                      autoComplete="off"
+                      className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono"
+                    />
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleCreatePasskeyForExistingAccount}
+                    disabled={isCreatingPasskey || (!isNsecLogin && !manualKeyInput.trim())}
+                    className="w-full py-2 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold transition"
+                  >
+                    {isCreatingPasskey ? 'パスキーを作成中...' : 'パスキーを作成'}
+                  </button>
+                </>
+              )}
+
+              {passkeyResult && (
+                <div className="space-y-1.5 pt-1">
+                  <p
+                    className={`text-[11px] break-all flex items-start gap-1 ${
+                      passkeyResult.ok
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-red-500'
+                    }`}
+                  >
+                    {passkeyResult.ok ? (
+                      <CheckCircle2 size={13} className="flex-shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle size={13} className="flex-shrink-0 mt-0.5" />
+                    )}
+                    <span>{passkeyResult.text}</span>
+                  </p>
+                  {passkeyResult.ok && passkeyResult.npub && (
+                    <button
+                      type="button"
+                      onClick={handleCopyPasskeyNpub}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-600 text-[11px] font-semibold"
+                    >
+                      <Copy size={12} />
+                      <span>{passkeyCopied ? 'npub をコピーしました' : 'npub をコピー'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* リレー設定（Read / Write / 追加 / 削除） */}
         <div className="space-y-3">
