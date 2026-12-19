@@ -20,22 +20,32 @@ export async function loginWithNosskey(
 
   const mgr = getNosskeyManager() as any;
 
-  if (mode === 'register') {
-    const passkey = await mgr.createPasskey?.();
-    const credentialId = passkey?.credentialId ?? passkey?.id;
-    const keyInfo = await mgr.createNostrKey?.(credentialId);
-    if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
-      mgr.setCurrentKeyInfo(keyInfo);
+  try {
+    if (mode === 'register') {
+      const passkey = await mgr.createPasskey?.();
+      const credentialId = passkey?.credentialId ?? passkey?.id;
+      const keyInfo = await mgr.createNostrKey?.(credentialId);
+      if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
+        mgr.setCurrentKeyInfo(keyInfo);
+      }
+    } else {
+      if (typeof mgr.loginWithPasskey !== 'function') {
+        throw new Error('NosskeyManager.loginWithPasskey が見つかりません。');
+      }
+      const result = await mgr.loginWithPasskey();
+      const keyInfo = result?.keyInfo ?? result;
+      if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
+        mgr.setCurrentKeyInfo(keyInfo);
+      }
     }
-  } else {
-    if (typeof mgr.loginWithPasskey !== 'function') {
-      throw new Error('NosskeyManager.loginWithPasskey が見つかりません。');
+  } catch (error: any) {
+    // パスキー未登録やキャンセル時の分かりやすいメッセージ
+    if (error?.name === 'NotAllowedError') {
+      throw new Error(
+        'パスキーが見つからないか、操作がキャンセルされました。\n初めての場合は「パスキーを新規作成」から登録してください。'
+      );
     }
-    const result = await mgr.loginWithPasskey();
-    const keyInfo = result?.keyInfo ?? result;
-    if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
-      mgr.setCurrentKeyInfo(keyInfo);
-    }
+    throw error;
   }
 
   const pubkey: string =
