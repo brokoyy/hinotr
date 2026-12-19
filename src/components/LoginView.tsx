@@ -88,7 +88,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               className={`w-60 py-2.5 px-5 rounded-full text-xs font-bold border flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer ${createAccountButtonClass}`}
             >
               <UserPlus size={14} />
-              <span>Nosskey（パスキー）を新規登録</span>
+              <span>Nosskeyで新規アカウントを作成</span>
             </button>
 
             <button
