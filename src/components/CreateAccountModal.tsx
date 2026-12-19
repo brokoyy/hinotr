@@ -64,10 +64,6 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
     ? 'bg-orange-400/20 hover:bg-orange-400/30 text-orange-200 border border-orange-300/30'
     : 'bg-[#FEE9D6] hover:bg-[#FDD8B5] text-orange-950 border border-orange-200/90 shadow-xs';
 
-  const secondaryPasskeyButtonClass = isDark
-    ? 'bg-white/5 hover:bg-white/10 text-zinc-100 border border-white/15'
-    : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border border-gray-300';
-
   const resetAndClose = () => {
     setStep('intro');
     setUsername('');
@@ -298,7 +294,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
               <button
                 type="button"
                 onClick={handleOpenPasskeyStep}
-                className={`w-full py-3.5 px-5 rounded-full font-bold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer ${secondaryPasskeyButtonClass}`}
+                className={`w-full py-3.5 px-5 rounded-full font-bold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer ${primaryOrangeButtonClass}`}
               >
                 <Fingerprint size={16} />
                 <span>Nosskeyで新規アカウントを作成</span>
