@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowLeft, KeyRound, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Fingerprint, KeyRound, ShieldCheck } from 'lucide-react';
 import type { Theme } from '../types/nostr';
 
 interface LoginViewProps {
   theme: Theme;
   onLoginNip07: () => void;
+  onLoginNosskey: () => void;
   onOpenPrivateKeyModal: () => void;
   onOpenCreateAccount: () => void;
 }
@@ -12,6 +13,7 @@ interface LoginViewProps {
 export const LoginView: React.FC<LoginViewProps> = ({
   theme,
   onLoginNip07,
+  onLoginNosskey,
   onOpenPrivateKeyModal,
   onOpenCreateAccount,
 }) => {
@@ -26,12 +28,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
     ? 'bg-orange-400/20 hover:bg-orange-400/30 text-orange-200 border border-orange-300/30'
     : 'bg-[#FEE9D6] hover:bg-[#FDD8B5] text-orange-950 border border-orange-200/90';
 
+  const secondaryButtonClass = isDark
+    ? 'bg-slate-800/80 hover:bg-slate-700/80 text-slate-100 border-white/15'
+    : 'bg-white/90 hover:bg-slate-50 text-slate-800 border-slate-200 shadow-2xs';
+
   return (
     <div className="flex-1 flex flex-col justify-between px-6 pt-6 pb-6 text-center">
       {/* 上部案内＆アクションボタン群 */}
       <div className="flex-1 flex flex-col items-center justify-center gap-5 min-h-[220px]">
         <p className="text-sm leading-relaxed opacity-85 max-w-xs">
-          NIP-07 拡張機能または秘密鍵でログインすると
+          NIP-07 拡張機能、パスキー（Nosskey）、
+          <br />
+          または秘密鍵でログインすると
           <br />
           タイムラインが表示されます。
         </p>
@@ -67,12 +75,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <button
               type="button"
+              onClick={onLoginNosskey}
+              className={`w-60 py-3 px-5 rounded-full text-sm font-bold border flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer ${secondaryButtonClass}`}
+            >
+              <Fingerprint size={16} />
+              <span>Nosskey でログイン</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onOpenPrivateKeyModal}
-              className={`w-60 py-3 px-5 rounded-full text-sm font-bold border flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer ${
-                isDark
-                  ? 'bg-slate-800/80 hover:bg-slate-700/80 text-slate-100 border-white/15'
-                  : 'bg-white/90 hover:bg-slate-50 text-slate-800 border-slate-200 shadow-2xs'
-              }`}
+              className={`w-60 py-3 px-5 rounded-full text-sm font-bold border flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer ${secondaryButtonClass}`}
             >
               <KeyRound size={16} />
               <span>秘密鍵でログイン</span>
