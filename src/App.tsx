@@ -332,7 +332,6 @@ export default function App() {
     const nowSec = Math.floor(Date.now() / 1000);
     const boundaryTs = nowSec - BOUNDARY_30M_SECONDS;
 
-    // 30分ちょうど、または30分より古い投稿（ts <= boundaryTs）の中で最も新しいものを探す
     let bestOlderOrEqualTs: number | null = null;
     let oldestTs = Infinity;
 
@@ -364,7 +363,6 @@ export default function App() {
   }, [hinotoriDate, buildTimestampForDateAndClock, posts, loadMoreHinotori]);
 
   const handleHinotoriFocusApplied = useCallback(() => {
-    // フォーカス適用後は再取得を誘発しない（今日モードのみ null に戻す）
     if (hinotoriDate !== getDefaultHinotoriDateString()) {
       return;
     }
@@ -445,6 +443,21 @@ export default function App() {
     }
   };
 
+  const handleCreatePasskeyAccount = async ({
+    publishProfile,
+  }: {
+    username: string;
+    publishProfile: (authData: StoredAuth) => Promise<void>;
+  }): Promise<StoredAuth | null> => {
+    const key = await loginWithNosskey('register');
+    if (!key) {
+      return null;
+    }
+    const nextAuth: StoredAuth = { method: 'nosskey', pubkey: key };
+    await publishProfile(nextAuth);
+    return nextAuth;
+  };
+
   const handlePrivateKeyLoginSuccess = ({
     pubkey: derivedPubkey,
     privkeyHex,
@@ -468,7 +481,7 @@ export default function App() {
     auth: createdAuth,
   }: {
     pubkey: string;
-    privkeyHex: string;
+    privkeyHex?: string;
     auth: StoredAuth;
   }) => {
     const returnPubkey = pendingProfileAfterAuth;
@@ -652,6 +665,7 @@ export default function App() {
             setPendingProfileAfterAuth(null);
           }}
           theme={theme}
+          onCreatePasskey={handleCreatePasskeyAccount}
           onSuccess={handleCreateAccountSuccess}
         />
 
