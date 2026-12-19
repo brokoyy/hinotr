@@ -29,7 +29,10 @@ import {
   type RelayConfig,
   type StoredAuth,
 } from '../lib/nostr';
-import { importExistingKeyToNosskey } from '../lib/nosskeyAuth';
+import {
+  importExistingKeyToNosskey,
+  exportCurrentKeyFromNosskey,
+} from '../lib/nosskeyAuth';
 import {
   loadMediaCompressionSettings,
   saveMediaCompressionSettings,
@@ -71,6 +74,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmNsecLogout, setConfirmNsecLogout] = useState(false);
   const [showNsecValue, setShowNsecValue] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [exportedNosskeyPrivkeyHex, setExportedNosskeyPrivkeyHex] = useState<string | null>(null);
+  const [isExportingNosskeyKey, setIsExportingNosskeyKey] = useState(false);
+  const [nosskeyExportError, setNosskeyExportError] = useState<string | null>(null);
 
   // パスキー（Nosskey）作成用ステート
   const [manualKeyInput, setManualKeyInput] = useState('');
@@ -122,6 +128,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConfirmNsecLogout(false);
       setShowNsecValue(false);
       setCopied(false);
+      setExportedNosskeyPrivkeyHex(null);
+      setIsExportingNosskeyKey(false);
+      setNosskeyExportError(null);
       setManualKeyInput('');
       setPasskeyResult(null);
       setPasskeyCopied(false);
@@ -132,17 +141,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [isOpen]);
 
+  const activePrivkeyHex =
+    auth?.method === 'nsec' ? auth.privkeyHex : exportedNosskeyPrivkeyHex;
+
   const encodedNsec = useMemo(() => {
-    if (auth?.method !== 'nsec' || !auth.privkeyHex) return null;
+    if (!activePrivkeyHex) return null;
     try {
-      const matched = auth.privkeyHex.match(/.{1,2}/g);
+      const matched = activePrivkeyHex.match(/.{1,2}/g);
       if (!matched) return null;
       const bytes = new Uint8Array(matched.map((byte) => parseInt(byte, 16)));
       return nip19.nsecEncode(bytes);
     } catch {
       return null;
     }
-  }, [auth]);
+  }, [activePrivkeyHex]);
 
   if (!isOpen) return null;
 
@@ -186,7 +198,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         privkeyHex = parsed.privkeyHex;
       }
 
-      const linkedPubkey = await importExistingKeyToNosskey(privkeyHex);
+      const linkedPubkey = await importExistingKeyToNosskey(privkeyHex, {
+        preserveCurrentKey: true,
+      });
       const npub = nip19.npubEncode(linkedPubkey);
 
       if (linkedPubkey !== auth.pubkey) {
@@ -316,20 +330,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setConfirmNsecLogout(false);
     setShowNsecValue(false);
     setCopied(false);
+    setExportedNosskeyPrivkeyHex(null);
+    setNosskeyExportError(null);
     onLogout();
     onClose();
   };
 
   const handleLogoutClick = () => {
-    if (isNsecLogin) {
+    if (isNsecLogin || isNosskeyLogin) {
       setConfirmNsecLogout(true);
       return;
     }
     executeLogout();
   };
 
+  const ensureNosskeyPrivkeyHex = async (): Promise<string | null> => {
+    if (exportedNosskeyPrivkeyHex) return exportedNosskeyPrivkeyHex;
+    setNosskeyExportError(null);
+    setIsExportingNosskeyKey(true);
+    try {
+      const hex = await exportCurrentKeyFromNosskey();
+      setExportedNosskeyPrivkeyHex(hex);
+      return hex;
+    } catch (e: any) {
+      setNosskeyExportError(
+        e?.message || 'パスキーから秘密鍵を取得できませんでした。'
+      );
+      return null;
+    } finally {
+      setIsExportingNosskeyKey(false);
+    }
+  };
+
+  const handleToggleShowNsec = async () => {
+    if (showNsecValue) {
+      setShowNsecValue(false);
+      return;
+    }
+    if (isNosskeyLogin && !exportedNosskeyPrivkeyHex) {
+      const hex = await ensureNosskeyPrivkeyHex();
+      if (!hex) return;
+    }
+    setShowNsecValue(true);
+  };
+
   const handleCopyNsec = async () => {
-    const valueToCopy = encodedNsec || auth?.privkeyHex;
+    let valueToCopy = encodedNsec || activePrivkeyHex;
+    if (!valueToCopy && isNosskeyLogin) {
+      const hex = await ensureNosskeyPrivkeyHex();
+      if (!hex) return;
+      try {
+        const matched = hex.match(/.{1,2}/g);
+        valueToCopy = matched
+          ? nip19.nsecEncode(new Uint8Array(matched.map((b) => parseInt(b, 16))))
+          : hex;
+      } catch {
+        valueToCopy = hex;
+      }
+    }
     if (!valueToCopy) return;
     try {
       await navigator.clipboard.writeText(valueToCopy);
@@ -795,30 +853,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span>秘密鍵の回収忘れにご注意ください</span>
               </div>
               <p className="text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
-                秘密鍵ログイン中のため、ログアウトするとこの端末に保存されている秘密鍵が削除されます。再ログイン用に秘密鍵を控えているか必ずご確認ください。
+                {isNosskeyLogin
+                  ? 'パスキー（Nosskey）ログイン中です。ログアウト前に、念のため秘密鍵（nsec）を控えておくことをおすすめします。'
+                  : '秘密鍵ログイン中のため、ログアウトするとこの端末に保存されている秘密鍵が削除されます。再ログイン用に秘密鍵を控えているか必ずご確認ください。'}
               </p>
 
-              {(encodedNsec || auth?.privkeyHex) && (
+              {(isNsecLogin || isNosskeyLogin) && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowNsecValue((prev) => !prev)}
-                      className="underline text-amber-800 dark:text-amber-300 font-semibold"
+                      onClick={handleToggleShowNsec}
+                      disabled={isExportingNosskeyKey}
+                      className="underline text-amber-800 dark:text-amber-300 font-semibold disabled:opacity-50"
                     >
-                      {showNsecValue ? '秘密鍵を隠す' : '秘密鍵を表示する'}
+                      {isExportingNosskeyKey
+                        ? '取得中...'
+                        : showNsecValue
+                          ? '秘密鍵を隠す'
+                          : '秘密鍵を表示する'}
                     </button>
                     <button
                       type="button"
                       onClick={handleCopyNsec}
-                      className="px-2.5 py-1 rounded-lg bg-amber-200/80 dark:bg-amber-800/70 text-amber-950 dark:text-amber-100 font-semibold hover:opacity-90 transition"
+                      disabled={isExportingNosskeyKey}
+                      className="px-2.5 py-1 rounded-lg bg-amber-200/80 dark:bg-amber-800/70 text-amber-950 dark:text-amber-100 font-semibold hover:opacity-90 disabled:opacity-50 transition"
                     >
                       {copied ? 'コピーしました' : '秘密鍵をコピー'}
                     </button>
                   </div>
-                  {showNsecValue && (
+                  {nosskeyExportError && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400">
+                      {nosskeyExportError}
+                    </p>
+                  )}
+                  {showNsecValue && (encodedNsec || activePrivkeyHex) && (
                     <div className="p-2 rounded-lg bg-black/10 dark:bg-black/40 font-mono text-[11px] break-all select-all">
-                      {encodedNsec || auth?.privkeyHex}
+                      {encodedNsec || activePrivkeyHex}
                     </div>
                   )}
                 </div>
@@ -830,6 +901,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => {
                     setConfirmNsecLogout(false);
                     setShowNsecValue(false);
+                    setExportedNosskeyPrivkeyHex(null);
+                    setNosskeyExportError(null);
                   }}
                   className="px-3 py-1.5 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 font-semibold"
                 >
@@ -840,7 +913,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={executeLogout}
                   className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold transition"
                 >
-                  秘密鍵を削除してログアウト
+                  {isNosskeyLogin ? 'ログアウト' : '秘密鍵を削除してログアウト'}
                 </button>
               </div>
             </div>
