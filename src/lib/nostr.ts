@@ -1,5 +1,6 @@
 import { SimplePool, getPublicKey, nip19, finalizeEvent, type EventTemplate } from 'nostr-tools';
 import type { NostrEvent } from '../types/nostr';
+import { loginWithNosskey as authWithNosskey, signWithNosskey } from './nosskeyAuth';
 
 // デフォルト接続用リレー
 export const DEFAULT_RELAYS = [
@@ -143,7 +144,7 @@ export function buildClientTag(): string[] {
   ];
 }
 
-export type AuthMethod = 'nip07' | 'nsec';
+export type AuthMethod = 'nip07' | 'nsec' | 'nosskey';
 
 export interface StoredAuth {
   method: AuthMethod;
@@ -161,6 +162,21 @@ export async function loginWithNip07(): Promise<string | null> {
     return pubkey;
   } catch (error) {
     console.error('ログインに失敗しました:', error);
+    return null;
+  }
+}
+
+export async function loginWithNosskey(): Promise<string | null> {
+  try {
+    const pubkey = await authWithNosskey('authenticate');
+    return pubkey;
+  } catch (error) {
+    console.error('Nosskey ログインに失敗しました:', error);
+    alert(
+      error instanceof Error
+        ? error.message
+        : 'Nosskey（パスキー）ログインに失敗しました。'
+    );
     return null;
   }
 }
@@ -214,6 +230,10 @@ export async function signNostrEvent(
   if (auth?.method === 'nsec' && auth.privkeyHex) {
     const bytes = hexToBytes(auth.privkeyHex);
     return finalizeEvent(template, bytes) as unknown as NostrEvent;
+  }
+
+  if (auth?.method === 'nosskey') {
+    return await signWithNosskey(template);
   }
 
   if (auth?.method === 'nip07' || !auth) {
