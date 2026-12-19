@@ -3,6 +3,7 @@ import { nip19 } from 'nostr-tools';
 import type { AppMode, Theme } from './types/nostr';
 import {
   loginWithNip07,
+  loginWithNosskey,
   pool,
   getReadRelays,
   DEFAULT_RELAYS,
@@ -36,7 +37,10 @@ function loadInitialAuth(): StoredAuth | null {
     const savedAuth = localStorage.getItem(STORAGE_KEY_AUTH);
     if (savedAuth) {
       const parsed = JSON.parse(savedAuth) as StoredAuth;
-      if (parsed?.pubkey && (parsed.method === 'nip07' || parsed.method === 'nsec')) {
+      if (
+        parsed?.pubkey &&
+        (parsed.method === 'nip07' || parsed.method === 'nsec' || parsed.method === 'nosskey')
+      ) {
         return parsed;
       }
     }
@@ -422,6 +426,18 @@ export default function App() {
     }
   };
 
+  const handleLoginNosskey = async () => {
+    const returnPubkey = pendingProfileAfterAuth;
+    const key = await loginWithNosskey();
+    if (key) {
+      setAuth({ method: 'nosskey', pubkey: key });
+      setPendingProfileAfterAuth(null);
+      if (returnPubkey) {
+        setProfileTarget({ pubkey: returnPubkey });
+      }
+    }
+  };
+
   const handlePrivateKeyLoginSuccess = ({
     pubkey: derivedPubkey,
     privkeyHex,
@@ -513,6 +529,7 @@ export default function App() {
             <LoginView
               theme={theme}
               onLoginNip07={handleLogin}
+              onLoginNosskey={handleLoginNosskey}
               onOpenPrivateKeyModal={() => setIsPrivateKeyModalOpen(true)}
               onOpenCreateAccount={() => setIsCreateAccountModalOpen(true)}
             />
