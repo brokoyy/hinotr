@@ -11,6 +11,18 @@ function getNosskeyManager(): NosskeyManager {
   return managerInstance;
 }
 
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(clean)) {
+    throw new Error('秘密鍵（64桁hex）の形式が正しくありません。');
+  }
+  const matched = clean.match(/.{1,2}/g);
+  if (!matched) {
+    throw new Error('秘密鍵（64桁hex）の解析に失敗しました。');
+  }
+  return new Uint8Array(matched.map((byte) => parseInt(byte, 16)));
+}
+
 export async function loginWithNosskey(
   mode: 'register' | 'authenticate' = 'authenticate'
 ): Promise<string> {
@@ -23,7 +35,7 @@ export async function loginWithNosskey(
   try {
     if (mode === 'register') {
       const passkey = await mgr.createPasskey?.();
-      const credentialId = passkey?.credentialId ?? passkey?.id;
+      const credentialId = passkey?.credentialId ?? passkey?.id ?? passkey;
       const keyInfo = await mgr.createNostrKey?.(credentialId);
       if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
         mgr.setCurrentKeyInfo(keyInfo);
@@ -56,6 +68,63 @@ export async function loginWithNosskey(
   }
 
   return pubkey;
+}
+
+export async function importExistingKeyToNosskey(
+  privkeyHex: string,
+  options: { preserveCurrentKey?: boolean } = {}
+): Promise<string> {
+  if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+    throw new Error('このブラウザはパスキー（WebAuthn）に対応していません。');
+  }
+
+  const mgr = getNosskeyManager() as any;
+  if (typeof mgr.importNostrKey !== 'function') {
+    throw new Error('NosskeyManager.importNostrKey が見つかりません。');
+  }
+
+  const prevKeyInfo =
+    options.preserveCurrentKey && typeof mgr.getCurrentKeyInfo === 'function'
+      ? await mgr.getCurrentKeyInfo()
+      : null;
+
+  try {
+    const passkey =
+      typeof mgr.createPasskey === 'function' ? await mgr.createPasskey() : undefined;
+    const credentialId = passkey?.credentialId ?? passkey?.id ?? passkey;
+    const seckeyBytes = hexToBytes(privkeyHex);
+
+    const keyInfo = await mgr.importNostrKey(seckeyBytes, credentialId);
+    if (keyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
+      mgr.setCurrentKeyInfo(keyInfo);
+    }
+
+    const pubkey: string =
+      typeof mgr.getPublicKey === 'function' ? await mgr.getPublicKey() : '';
+
+    if (!pubkey) {
+      throw new Error('Nosskey から公開鍵を取得できませんでした。');
+    }
+
+    if (options.preserveCurrentKey && prevKeyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
+      mgr.setCurrentKeyInfo(prevKeyInfo);
+    }
+
+    return pubkey;
+  } catch (error: any) {
+    if (options.preserveCurrentKey && prevKeyInfo && typeof mgr.setCurrentKeyInfo === 'function') {
+      try {
+        mgr.setCurrentKeyInfo(prevKeyInfo);
+      } catch {}
+    }
+
+    if (error?.name === 'NotAllowedError') {
+      throw new Error(
+        'パスキーの作成がキャンセルされたか、許可されませんでした。'
+      );
+    }
+    throw error;
+  }
 }
 
 export async function signWithNosskey(
