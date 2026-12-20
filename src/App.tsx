@@ -29,7 +29,7 @@ const STORAGE_KEY_PUBKEY = 'hinotr_pubkey';
 const STORAGE_KEY_AUTH = 'hinotr_auth';
 const STORAGE_KEY_THEME = 'hinotr_theme';
 const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
-const INITIAL_INTRO_POST_TEXT = 'Hello Nostr！ #Introduction #hinotr';
+const INITIAL_INTRO_POST_TEXT = 'Hello Nostr！ Nostrで初投稿！ #Introductions #hinotr';
 const BOUNDARY_30M_SECONDS = 30 * 60;
 
 function loadInitialAuth(): StoredAuth | null {
