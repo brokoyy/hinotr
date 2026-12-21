@@ -23,6 +23,7 @@ import { CreateAccountModal } from './components/CreateAccountModal';
 import { LoginView } from './components/LoginView';
 import { ThreadModal } from './components/ThreadModal';
 import { HashtagModal } from './components/HashtagModal';
+import { MyLiveHistory } from './pages/MyLiveHistory';
 import type { PostCardPost } from './components/PostCard';
 
 const STORAGE_KEY_PUBKEY = 'hinotr_pubkey';
@@ -32,7 +33,7 @@ const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
 const INITIAL_INTRO_POST_TEXT = 'Hello Nostr！ Nostrで初投稿！ #Introductions #hinotr';
 const BOUNDARY_30M_SECONDS = 30 * 60;
 
-type OverlayKind = 'thread' | 'hashtag' | 'profile';
+type OverlayKind = 'thread' | 'hashtag' | 'profile' | 'liveHistory';
 
 function loadInitialAuth(): StoredAuth | null {
   try {
@@ -159,6 +160,7 @@ export default function App() {
       website?: string;
     } | null;
   } | null>(null);
+  const [liveHistoryTargetPubkey, setLiveHistoryTargetPubkey] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedThreadPost, setSelectedThreadPost] = useState<PostCardPost | null>(null);
@@ -203,6 +205,14 @@ export default function App() {
     (targetPubkey: string, targetProfile?: any) => {
       setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile });
       pushOverlay('profile');
+    },
+    [pushOverlay]
+  );
+
+  const openLiveHistoryOverlay = useCallback(
+    (targetPubkey: string) => {
+      setLiveHistoryTargetPubkey(targetPubkey);
+      pushOverlay('liveHistory');
     },
     [pushOverlay]
   );
@@ -542,6 +552,7 @@ export default function App() {
 
   const handleLogout = () => {
     setAuth(null);
+    setLiveHistoryTargetPubkey(null);
     setOverlayStack([]);
     resetUrlToHome();
   };
@@ -740,6 +751,7 @@ export default function App() {
               resetUrlToHome();
             }}
             onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenLiveHistory={(targetPubkey) => openLiveHistoryOverlay(targetPubkey)}
             onOpenLogin={() => {
               const targetPk = profileTarget?.pubkey ?? null;
               setPendingProfileAfterAuth(targetPk);
@@ -760,6 +772,20 @@ export default function App() {
               openProfileOverlay(targetPubkey, targetProfile as any)
             }
             isDark={theme === 'dark'}
+          />
+        </div>
+
+        <div className="relative" style={{ zIndex: getOverlayZIndex('liveHistory') }}>
+          <MyLiveHistory
+            isOpen={Boolean(liveHistoryTargetPubkey)}
+            targetPubkey={liveHistoryTargetPubkey}
+            auth={auth}
+            mode={mode}
+            isDark={theme === 'dark'}
+            onClose={() => {
+              setLiveHistoryTargetPubkey(null);
+              removeOverlay('liveHistory');
+            }}
           />
         </div>
 
