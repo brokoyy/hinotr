@@ -3,6 +3,22 @@ import type { LiveTour } from '../types/liveHistoryTypes';
 export const LIVE_TOURS: LiveTour[] = [
   // LIVE-GYM
   {
+    id: 'livegym-2026-fyop-naked',
+    year: 2026,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM 2026 -FYOP naked-",
+    shortName: 'FYOP naked',
+    sortOrder: 202602,
+  },
+  {
+    id: 'livegym-2026-fyop-plus',
+    year: 2026,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM 2026 -FYOP＋-",
+    shortName: 'FYOP＋',
+    sortOrder: 202601,
+  },
+  {
     id: 'livegym-2025-fyop',
     year: 2025,
     category: 'live-gym',
@@ -253,6 +269,14 @@ export const LIVE_TOURS: LiveTour[] = [
 
   // Showcase
   {
+    id: 'showcase-2026-jonetsu-gigs',
+    year: 2026,
+    category: 'showcase',
+    name: "B'z SHOWCASE 2026 -情熱GIGS-",
+    shortName: '情熱GIGS',
+    sortOrder: 202601,
+  },
+  {
     id: 'showcase-2020-5-eras-8820',
     year: 2020,
     category: 'showcase',
@@ -327,6 +351,14 @@ export const LIVE_TOURS: LiveTour[] = [
 
   // B'z presents
   {
+    id: 'bz-presents-2026-fyod',
+    year: 2026,
+    category: 'bz-presents',
+    name: "B'z PARTY presents -FYOD-",
+    shortName: 'FYOD',
+    sortOrder: 202601,
+  },
+  {
     id: 'bz-presents-2025-unite-02',
     year: 2025,
     category: 'bz-presents',
@@ -349,5 +381,121 @@ export const LIVE_TOURS: LiveTour[] = [
     name: "B'z presents LIVE FRIENDS",
     shortName: 'LIVE FRIENDS',
     sortOrder: 202101,
+  },
+
+  // Koshi Inaba（稲葉ソロ / INABA/SALAS）
+  {
+    id: 'koshi-inaba-2025-inaba-salas-never-goodbye-only-hello',
+    year: 2025,
+    category: 'koshi-inaba',
+    name: 'INABA／SALAS TOUR 2025 -Never Goodbye Only Hello-',
+    shortName: 'Never Goodbye Only Hello',
+    sortOrder: 202501,
+  },
+  {
+    id: 'koshi-inaba-2024-en4',
+    year: 2024,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2024 ～enⅣ～',
+    shortName: 'enⅣ',
+    sortOrder: 202402,
+  },
+  {
+    id: 'koshi-inaba-2024-en-zepp',
+    year: 2024,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2024 ～en-Zepp～',
+    shortName: 'en-Zepp',
+    sortOrder: 202401,
+  },
+  {
+    id: 'koshi-inaba-2023-en3-5',
+    year: 2023,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2023 ～en3.5～',
+    shortName: 'en3.5',
+    sortOrder: 202301,
+  },
+  {
+    id: 'koshi-inaba-2017-chubby-groove',
+    year: 2017,
+    category: 'koshi-inaba',
+    name: 'INABA／SALAS “CHUBBY GROOVE TOUR 2017”',
+    shortName: 'CHUBBY GROOVE',
+    sortOrder: 201701,
+  },
+  {
+    id: 'koshi-inaba-2016-en3',
+    year: 2016,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2016 ～enⅢ～',
+    shortName: 'enⅢ',
+    sortOrder: 201601,
+  },
+  {
+    id: 'koshi-inaba-2014-en-ball',
+    year: 2014,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2014 ～en-ball～',
+    shortName: 'en-ball',
+    sortOrder: 201401,
+  },
+  {
+    id: 'koshi-inaba-2010-en2',
+    year: 2010,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2010 ～enⅡ～',
+    shortName: 'enⅡ',
+    sortOrder: 201001,
+  },
+  {
+    id: 'koshi-inaba-2004-en',
+    year: 2004,
+    category: 'koshi-inaba',
+    name: 'Inaba Koshi LIVE 2004 ～en～',
+    shortName: 'en',
+    sortOrder: 200401,
+  },
+
+  // Tak Matsumoto（松本ソロ / TMG）
+  {
+    id: 'tak-matsumoto-2024-tmg-still-dodging-the-bullets',
+    year: 2024,
+    category: 'tak-matsumoto',
+    name: 'TMG LIVE 2024 -Still Dodging The Bullets-',
+    shortName: 'Still Dodging The Bullets',
+    sortOrder: 202402,
+  },
+  {
+    id: 'tak-matsumoto-2024-here-comes-the-bluesman',
+    year: 2024,
+    category: 'tak-matsumoto',
+    name: 'Tak Matsumoto Tour 2024 -Here Comes the Bluesman-',
+    shortName: 'Here Comes the Bluesman',
+    sortOrder: 202401,
+  },
+  {
+    id: 'tak-matsumoto-2016-the-voyage',
+    year: 2016,
+    category: 'tak-matsumoto',
+    name: 'Tak Matsumoto Tour 2016 -The Voyage-',
+    shortName: 'The Voyage',
+    sortOrder: 201601,
+  },
+  {
+    id: 'tak-matsumoto-2014-new-horizon',
+    year: 2014,
+    category: 'tak-matsumoto',
+    name: 'Tak Matsumoto LIVE 2014 -New Horizon-',
+    shortName: 'New Horizon',
+    sortOrder: 201401,
+  },
+  {
+    id: 'tak-matsumoto-2004-tmg-dodge-the-bullet',
+    year: 2004,
+    category: 'tak-matsumoto',
+    name: 'TMG LIVE "Dodge The Bullet" Tour',
+    shortName: 'Dodge The Bullet',
+    sortOrder: 200401,
   },
 ];
