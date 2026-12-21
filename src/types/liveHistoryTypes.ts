@@ -2,6 +2,8 @@ export type LiveCategory =
   | 'live-gym'
   | 'showcase'
   | 'bz-presents'
+  | 'koshi-inaba'
+  | 'tak-matsumoto'
   | 'other';
 
 export interface LiveTour {
