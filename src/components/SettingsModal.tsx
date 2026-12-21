@@ -724,7 +724,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
-                初期設定は「非公開」です。非公開に変更するとアプリ上の公開表示は停止されますが、Nostrリレーに一度公開されたデータは完全に削除できない場合があります。
+                初期設定は「非公開」です。「公開」に変更するとLIVEの参加履歴がリレーに送信されます。
               </p>
 
               {liveHistoryStatus && (
