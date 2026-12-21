@@ -57,7 +57,7 @@ export function usePublicLiveHistory({
       setUpdatedAt(null);
       setError(err?.message || '公開履歴の取得に失敗しました。');
     } finally {
-      setIsLoading(false);
+      setIsSyncing(false);
     }
   }, [pubkey, enabled]);
 
@@ -122,6 +122,8 @@ export function usePublicLiveHistory({
       'live-gym': [],
       showcase: [],
       'bz-presents': [],
+      'koshi-inaba': [],
+      'tak-matsumoto': [],
       other: [],
     };
     for (const entry of entries) {
