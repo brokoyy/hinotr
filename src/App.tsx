@@ -32,6 +32,8 @@ const STORAGE_KEY_LAST_READ = 'hinotr_last_read_time';
 const INITIAL_INTRO_POST_TEXT = 'Hello Nostr！ Nostrで初投稿！ #Introductions #hinotr';
 const BOUNDARY_30M_SECONDS = 30 * 60;
 
+type OverlayKind = 'thread' | 'hashtag' | 'profile';
+
 function loadInitialAuth(): StoredAuth | null {
   try {
     const savedAuth = localStorage.getItem(STORAGE_KEY_AUTH);
@@ -161,8 +163,49 @@ export default function App() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedThreadPost, setSelectedThreadPost] = useState<PostCardPost | null>(null);
   const [selectedHashtag, setSelectedHashtag] = useState<string | null>(null);
+  const [overlayStack, setOverlayStack] = useState<OverlayKind[]>([]);
   const [isAtTop, setIsAtTop] = useState(true);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const pushOverlay = useCallback((kind: OverlayKind) => {
+    setOverlayStack((prev) => [...prev.filter((k) => k !== kind), kind]);
+  }, []);
+
+  const removeOverlay = useCallback((kind: OverlayKind) => {
+    setOverlayStack((prev) => prev.filter((k) => k !== kind));
+  }, []);
+
+  const getOverlayZIndex = useCallback(
+    (kind: OverlayKind) => {
+      const idx = overlayStack.indexOf(kind);
+      return idx === -1 ? 60 : 60 + idx * 10;
+    },
+    [overlayStack]
+  );
+
+  const openThreadOverlay = useCallback(
+    (targetPost: PostCardPost) => {
+      setSelectedThreadPost(targetPost);
+      pushOverlay('thread');
+    },
+    [pushOverlay]
+  );
+
+  const openHashtagOverlay = useCallback(
+    (tag: string) => {
+      setSelectedHashtag(tag);
+      pushOverlay('hashtag');
+    },
+    [pushOverlay]
+  );
+
+  const openProfileOverlay = useCallback(
+    (targetPubkey: string, targetProfile?: any) => {
+      setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile });
+      pushOverlay('profile');
+    },
+    [pushOverlay]
+  );
 
   const pubkey = auth?.pubkey ?? null;
   const todayStr = getDefaultHinotoriDateString();
@@ -216,12 +259,12 @@ export default function App() {
     resetUrlToHome();
 
     if (decoded.type === 'npub') {
-      setProfileTarget({ pubkey: decoded.data });
+      openProfileOverlay(decoded.data);
       return;
     }
 
     if (decoded.type === 'nprofile') {
-      setProfileTarget({ pubkey: decoded.data.pubkey });
+      openProfileOverlay(decoded.data.pubkey);
       return;
     }
 
@@ -241,7 +284,7 @@ export default function App() {
         .querySync(queryRelays, { ids: [eventId], limit: 1 } as any)
         .then((events) => {
           if (events && events[0]) {
-            setSelectedThreadPost(events[0] as unknown as PostCardPost);
+            openThreadOverlay(events[0] as unknown as PostCardPost);
           }
         })
         .catch((err) => console.error('URLビーコン（note/nevent）取得失敗:', err));
@@ -264,14 +307,14 @@ export default function App() {
         } as any)
         .then((events) => {
           if (events && events[0]) {
-            setSelectedThreadPost(events[0] as unknown as PostCardPost);
+            openThreadOverlay(events[0] as unknown as PostCardPost);
           } else {
-            setProfileTarget({ pubkey: addrPubkey });
+            openProfileOverlay(addrPubkey);
           }
         })
         .catch((err) => console.error('URLビーコン（naddr）取得失敗:', err));
     }
-  }, []);
+  }, [openProfileOverlay, openThreadOverlay]);
 
   const {
     posts,
@@ -391,16 +434,16 @@ export default function App() {
   const handleSelectNotification = (item: NotificationItem) => {
     const isDirectPost = item.kind === 1 || item.kind === 1111;
     if (isDirectPost) {
-      setSelectedThreadPost(item as unknown as PostCardPost);
+      openThreadOverlay(item as unknown as PostCardPost);
       return;
     }
     if (item.targetEvent) {
-      setSelectedThreadPost(item as unknown as PostCardPost);
+      openThreadOverlay(item as unknown as PostCardPost);
       return;
     }
     const targetId = getNotificationTargetId(item);
     if (targetId) {
-      setSelectedThreadPost({
+      openThreadOverlay({
         id: targetId,
         pubkey: '',
         created_at: 0,
@@ -419,7 +462,7 @@ export default function App() {
       setAuth({ method: 'nip07', pubkey: key });
       setPendingProfileAfterAuth(null);
       if (returnPubkey) {
-        setProfileTarget({ pubkey: returnPubkey });
+        openProfileOverlay(returnPubkey);
       }
     }
   };
@@ -438,7 +481,7 @@ export default function App() {
       }
       setPendingProfileAfterAuth(null);
       if (returnPubkey) {
-        setProfileTarget({ pubkey: returnPubkey });
+        openProfileOverlay(returnPubkey);
       }
     }
   };
@@ -473,7 +516,7 @@ export default function App() {
     );
     setPendingProfileAfterAuth(null);
     if (returnPubkey) {
-      setProfileTarget({ pubkey: returnPubkey });
+      openProfileOverlay(returnPubkey);
     }
   };
 
@@ -492,13 +535,14 @@ export default function App() {
     setIsPostFormOpen(true);
     setPendingProfileAfterAuth(null);
     if (returnPubkey) {
-      setProfileTarget({ pubkey: returnPubkey });
+      openProfileOverlay(returnPubkey);
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleLogout = () => {
     setAuth(null);
+    setOverlayStack([]);
     resetUrlToHome();
   };
 
@@ -529,7 +573,7 @@ export default function App() {
           onLogin={handleLogin}
           onOpenSettings={() => {
             if (pubkey) {
-              setProfileTarget({ pubkey, initialProfile: userProfile });
+              openProfileOverlay(pubkey, userProfile);
             }
           }}
           onOpenNotifications={handleOpenNotifications}
@@ -569,11 +613,9 @@ export default function App() {
               onLoadNew={loadNewPosts}
               onAtTopChange={setIsAtTop}
               onAutoModeChange={setMode}
-              onOpenThread={(targetPost) => setSelectedThreadPost(targetPost)}
-              onSelectHashtag={(tag) => setSelectedHashtag(tag)}
-              onSelectUser={(targetPubkey, targetProfile) =>
-                setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile })
-              }
+              onOpenThread={openThreadOverlay}
+              onSelectHashtag={openHashtagOverlay}
+              onSelectUser={openProfileOverlay}
               onOpenComposer={() => {
                 setPostDraftContent('');
                 setIsPostFormOpen(true);
@@ -616,38 +658,42 @@ export default function App() {
           )}
         </main>
 
-        <ThreadModal
-          post={selectedThreadPost}
-          onClose={() => {
-            setSelectedThreadPost(null);
-            resetUrlToHome();
-          }}
-          onSelectHashtag={(tag) => setSelectedHashtag(tag)}
-          onOpenThread={(targetPost) => setSelectedThreadPost(targetPost as PostCardPost)}
-          onSelectUser={(targetPubkey, targetProfile) =>
-            setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile as any })
-          }
-          mode={mode}
-          theme={theme}
-          auth={auth}
-        />
+        <div className="relative" style={{ zIndex: getOverlayZIndex('thread') }}>
+          <ThreadModal
+            post={selectedThreadPost}
+            onClose={() => {
+              setSelectedThreadPost(null);
+              removeOverlay('thread');
+              resetUrlToHome();
+            }}
+            onSelectHashtag={openHashtagOverlay}
+            onOpenThread={(targetPost) => openThreadOverlay(targetPost as PostCardPost)}
+            onSelectUser={(targetPubkey, targetProfile) =>
+              openProfileOverlay(targetPubkey, targetProfile as any)
+            }
+            mode={mode}
+            theme={theme}
+            auth={auth}
+          />
+        </div>
 
-        <HashtagModal
-          hashtag={selectedHashtag}
-          onClose={() => setSelectedHashtag(null)}
-          onSelectHashtag={(tag) => setSelectedHashtag(tag)}
-          onOpenThread={(targetPost) => {
-            setSelectedHashtag(null);
-            setSelectedThreadPost(targetPost as PostCardPost);
-          }}
-          onSelectUser={(targetPubkey, targetProfile) => {
-            setSelectedHashtag(null);
-            setProfileTarget({ pubkey: targetPubkey, initialProfile: targetProfile as any });
-          }}
-          mode={mode}
-          theme={theme}
-          auth={auth}
-        />
+        <div className="relative" style={{ zIndex: getOverlayZIndex('hashtag') }}>
+          <HashtagModal
+            hashtag={selectedHashtag}
+            onClose={() => {
+              setSelectedHashtag(null);
+              removeOverlay('hashtag');
+            }}
+            onSelectHashtag={openHashtagOverlay}
+            onOpenThread={(targetPost) => openThreadOverlay(targetPost as PostCardPost)}
+            onSelectUser={(targetPubkey, targetProfile) =>
+              openProfileOverlay(targetPubkey, targetProfile as any)
+            }
+            mode={mode}
+            theme={theme}
+            auth={auth}
+          />
+        </div>
 
         <PrivateKeyLoginModal
           isOpen={isPrivateKeyModalOpen}
@@ -680,43 +726,42 @@ export default function App() {
           initialContent={postDraftContent}
         />
 
-        <ProfileModal
-          isOpen={Boolean(profileTarget?.pubkey)}
-          pubkey={profileTarget?.pubkey ?? null}
-          auth={auth}
-          mode={mode}
-          initialProfile={profileTarget?.initialProfile}
-          badgeRefreshKey={badgeRefreshKey}
-          onClose={() => {
-            setProfileTarget(null);
-            resetUrlToHome();
-          }}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenLogin={() => {
-            const targetPk = profileTarget?.pubkey ?? null;
-            setPendingProfileAfterAuth(targetPk);
-            setProfileTarget(null);
-            setIsPrivateKeyModalOpen(true);
-          }}
-          onOpenCreateAccount={() => {
-            const targetPk = profileTarget?.pubkey ?? null;
-            setPendingProfileAfterAuth(targetPk);
-            setProfileTarget(null);
-            setIsCreateAccountModalOpen(true);
-          }}
-          onSelectHashtag={(tag: string) => setSelectedHashtag(tag)}
-          onOpenThread={(targetPost: PostCardPost) => {
-            setProfileTarget(null);
-            setSelectedThreadPost(targetPost);
-          }}
-          onSelectUser={(targetPubkey: string, targetProfile?: any) => {
-            setProfileTarget({
-              pubkey: targetPubkey,
-              initialProfile: targetProfile as any,
-            });
-          }}
-          isDark={theme === 'dark'}
-        />
+        <div className="relative" style={{ zIndex: getOverlayZIndex('profile') }}>
+          <ProfileModal
+            isOpen={Boolean(profileTarget?.pubkey)}
+            pubkey={profileTarget?.pubkey ?? null}
+            auth={auth}
+            mode={mode}
+            initialProfile={profileTarget?.initialProfile}
+            badgeRefreshKey={badgeRefreshKey}
+            onClose={() => {
+              setProfileTarget(null);
+              removeOverlay('profile');
+              resetUrlToHome();
+            }}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenLogin={() => {
+              const targetPk = profileTarget?.pubkey ?? null;
+              setPendingProfileAfterAuth(targetPk);
+              setProfileTarget(null);
+              removeOverlay('profile');
+              setIsPrivateKeyModalOpen(true);
+            }}
+            onOpenCreateAccount={() => {
+              const targetPk = profileTarget?.pubkey ?? null;
+              setPendingProfileAfterAuth(targetPk);
+              setProfileTarget(null);
+              removeOverlay('profile');
+              setIsCreateAccountModalOpen(true);
+            }}
+            onSelectHashtag={openHashtagOverlay}
+            onOpenThread={(targetPost: PostCardPost) => openThreadOverlay(targetPost)}
+            onSelectUser={(targetPubkey: string, targetProfile?: any) =>
+              openProfileOverlay(targetPubkey, targetProfile as any)
+            }
+            isDark={theme === 'dark'}
+          />
+        </div>
 
         <SettingsModal
           isOpen={isSettingsOpen}
