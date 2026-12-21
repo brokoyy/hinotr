@@ -384,6 +384,14 @@ export const LIVE_TOURS: LiveTour[] = [
   },
 
   // Koshi Inaba（稲葉ソロ / INABA/SALAS）
+    {
+    id: 'koshi-inaba-2026-env',
+    year: 2026,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2026-2027 〜enV〜',
+    shortName: 'enV',
+    sortOrder: 202601,
+  },
   {
     id: 'koshi-inaba-2025-inaba-salas-never-goodbye-only-hello',
     year: 2025,
@@ -458,6 +466,14 @@ export const LIVE_TOURS: LiveTour[] = [
   },
 
   // Tak Matsumoto（松本ソロ / TMG）
+    {
+    id: 'tak-matsumoto-2026-tmg-sayonara',
+    year: 2026,
+    category: 'tak-matsumoto',
+    name: 'TMG LIVE 2026 “SAYONARA”',
+    shortName: 'SAYONARA',
+    sortOrder: 202601,
+  },
   {
     id: 'tak-matsumoto-2024-tmg-still-dodging-the-bullets',
     year: 2024,
