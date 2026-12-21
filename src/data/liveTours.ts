@@ -385,6 +385,14 @@ export const LIVE_TOURS: LiveTour[] = [
 
   // Koshi Inaba（稲葉ソロ / INABA/SALAS）
     {
+    id: 'koshi-inaba-2027-en-dome',
+    year: 2027,
+    category: 'koshi-inaba',
+    name: 'Koshi Inaba LIVE 2027 〜 en-DOME 〜',
+    shortName: 'en-DOME',
+    sortOrder: 202701,
+  },
+    {
     id: 'koshi-inaba-2026-env',
     year: 2026,
     category: 'koshi-inaba',
