@@ -11,10 +11,12 @@ export interface LiveHistoryCardProps {
   onDelete?: (entry: LiveHistoryEntry) => void;
 }
 
-const CATEGORY_LABEL: Record<LiveCategory, string> = {
+const CATEGORY_LABELS: Record<LiveCategory, string> = {
   'live-gym': 'LIVE-GYM',
   showcase: 'Showcase',
   'bz-presents': "B'z presents",
+  'koshi-inaba': 'Koshi Inaba',
+  'tak-matsumoto': 'Tak Matsumoto',
   other: 'その他',
 };
 
