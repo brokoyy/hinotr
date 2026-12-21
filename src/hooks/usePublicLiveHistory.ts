@@ -57,7 +57,7 @@ export function usePublicLiveHistory({
       setUpdatedAt(null);
       setError(err?.message || '公開履歴の取得に失敗しました。');
     } finally {
-      setIsSyncing(false);
+      setIsLoading(false);
     }
   }, [pubkey, enabled]);
 
