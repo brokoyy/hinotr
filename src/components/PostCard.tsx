@@ -20,6 +20,8 @@ import {
   Share2,
   Code2,
   Check,
+  Braces,
+  Copy,
 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
@@ -522,6 +524,8 @@ function PostCardInner({
   const [isSyncingBookmark, setIsSyncingBookmark] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [embedCopied, setEmbedCopied] = useState(false);
+  const [isJsonModalOpen, setIsJsonModalOpen] = useState(false);
+  const [jsonCopied, setJsonCopied] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -529,6 +533,8 @@ function PostCardInner({
     setIsMoreMenuOpen(false);
     setShareCopied(false);
     setEmbedCopied(false);
+    setIsJsonModalOpen(false);
+    setJsonCopied(false);
   }, [post.id]);
 
   useEffect(() => {
@@ -565,6 +571,21 @@ function PostCardInner({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isMoreMenuOpen]);
+
+  useEffect(() => {
+    if (!isJsonModalOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsJsonModalOpen(false);
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isJsonModalOpen]);
 
   useEffect(() => {
     const cached = profileCache.get(post.pubkey) ?? null;
@@ -907,6 +928,35 @@ function PostCardInner({
     if (!Array.isArray(tags)) return null;
     const clientTag = tags.find((tag) => tag[0] === 'client');
     return clientTag?.[1] || null;
+  };
+
+  const getCleanEventJson = () => {
+    const {
+      repostedBy: _repostedBy,
+      reactions: _reactions,
+      replyCount: _replyCount,
+      sortTimestamp: _sortTimestamp,
+      ...cleanEvent
+    } = post as any;
+    return JSON.stringify(cleanEvent, null, 2);
+  };
+
+  const handleOpenJsonModal = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setJsonCopied(false);
+    setIsMoreMenuOpen(false);
+    setIsJsonModalOpen(true);
+  };
+
+  const handleCopyJson = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const ok = await copyTextToClipboard(getCleanEventJson());
+    if (ok) {
+      setJsonCopied(true);
+      setTimeout(() => setJsonCopied(false), 1500);
+    } else {
+      alert('JSONのコピーに失敗しました。');
+    }
   };
 
   const handleToggleBookmark = async (e: React.MouseEvent) => {
@@ -1668,6 +1718,15 @@ function PostCardInner({
 
                   <button
                     type="button"
+                    onClick={handleOpenJsonModal}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    <Braces size={14} strokeWidth={1.8} />
+                    <span>JSONを見る</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleShareLink}
                     className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-800 transition cursor-pointer"
                   >
@@ -1805,6 +1864,60 @@ function PostCardInner({
           )}
         </div>
       </div>
+
+      {isJsonModalOpen && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsJsonModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[#151D28] text-slate-100 shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700/80">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <Braces size={16} className="text-sky-400" />
+                <span>イベント JSON</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyJson}
+                  aria-label="JSONをコピー"
+                  title={jsonCopied ? 'コピーしました' : 'JSONをコピー'}
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg hover:bg-slate-800 transition cursor-pointer text-slate-200"
+                >
+                  {jsonCopied ? (
+                    <Check size={16} className="text-emerald-400" />
+                  ) : (
+                    <Copy size={16} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsJsonModalOpen(false);
+                  }}
+                  aria-label="閉じる"
+                  title="閉じる"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg hover:bg-slate-800 transition cursor-pointer text-slate-300"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="p-4 overflow-auto">
+              <pre className="text-xs font-mono leading-relaxed text-slate-200 whitespace-pre-wrap break-all select-text">
+                {getCleanEventJson()}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ZapModal
         isOpen={isZapModalOpen}
