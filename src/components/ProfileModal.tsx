@@ -22,6 +22,7 @@ import {
   Bookmark,
   Share2,
   Code2,
+  Ticket,
 } from 'lucide-react';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import {
@@ -59,6 +60,7 @@ import {
   type ZapHistoryEntry,
 } from '../lib/zapHistory';
 import { useBackButton } from '../hooks/useBackButton';
+import { usePublicLiveHistory } from '../hooks/usePublicLiveHistory';
 import { DummyAvatar } from './DummyAvatar';
 import { PostContent } from './post/PostContent';
 import { MentionText } from './post/MentionText';
@@ -77,6 +79,7 @@ interface ProfileModalProps {
   badgeRefreshKey?: number;
   onClose: () => void;
   onOpenSettings: () => void;
+  onOpenLiveHistory?: (targetPubkey: string) => void;
   onOpenLogin?: () => void;
   onOpenCreateAccount?: () => void;
   onSelectHashtag?: (tag: string) => void;
@@ -524,6 +527,7 @@ export function ProfileModal({
   badgeRefreshKey = 0,
   onClose,
   onOpenSettings,
+  onOpenLiveHistory,
   onOpenLogin,
   onOpenCreateAccount,
   onSelectHashtag,
@@ -594,6 +598,17 @@ export function ProfileModal({
   const [isEditing, setIsEditing] = useState(false);
 
   const activePubkey = auth?.pubkey ?? resolvedPubkey;
+  const isGuest = !auth?.pubkey;
+  const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
+
+  const publicLiveHistory = usePublicLiveHistory({
+    pubkey: !isOwnProfile ? pubkey : null,
+    enabled: Boolean(isOpen && pubkey && !isOwnProfile),
+  });
+
+  const canShowLiveHistoryButton = Boolean(
+    onOpenLiveHistory && pubkey && (isOwnProfile || publicLiveHistory.isPublic)
+  );
 
   useEffect(() => {
     if (auth?.pubkey) {
@@ -684,9 +699,6 @@ export function ProfileModal({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [openMenuEntryKey]);
-
-  const isGuest = !auth?.pubkey;
-  const isOwnProfile = Boolean(auth?.pubkey && pubkey && auth.pubkey === pubkey);
 
   const promptGuestAction = (message: string) => {
     setGuestPromptMsg(message);
@@ -1875,6 +1887,15 @@ export function ProfileModal({
         ? 'border-blue-400 text-blue-400'
         : 'border-blue-600 text-blue-700';
 
+  const liveHistoryBtnClass =
+    mode === 'HINOTORI'
+      ? isDark
+        ? 'border-orange-500/40 bg-orange-500/15 text-orange-200 hover:bg-orange-500/25'
+        : 'border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100'
+      : isDark
+        ? 'border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+        : 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100';
+
   return (
     <div
       ref={modalScrollRef}
@@ -2097,6 +2118,19 @@ export function ProfileModal({
                         </a>
                       );
                     })()}
+
+                  {canShowLiveHistoryButton && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onOpenLiveHistory?.(pubkey)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${liveHistoryBtnClass}`}
+                      >
+                        <Ticket size={13} strokeWidth={2} />
+                        <span>MY LIVE-GYM HISTORY</span>
+                      </button>
+                    </div>
+                  )}
 
                   {badges.length > 0 && (
                     <div className="pt-2">
