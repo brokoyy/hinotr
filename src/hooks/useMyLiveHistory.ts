@@ -194,6 +194,8 @@ export function useMyLiveHistory({ pubkey, auth }: UseMyLiveHistoryOptions) {
       'live-gym': [],
       showcase: [],
       'bz-presents': [],
+      'koshi-inaba': [],
+      'tak-matsumoto': [],
       other: [],
     };
     for (const entry of entries) {
