@@ -22,6 +22,8 @@ const TABS: { key: LiveCategory; label: string }[] = [
   { key: 'live-gym', label: 'LIVE-GYM' },
   { key: 'showcase', label: 'Showcase' },
   { key: 'bz-presents', label: "B'z presents" },
+  { key: 'koshi-inaba', label: 'Koshi Inaba' },
+  { key: 'tak-matsumoto', label: 'Tak Matsumoto' },
   { key: 'other', label: 'その他' },
 ];
 
@@ -295,7 +297,7 @@ export function LiveHistorySelector({
           )}
         </div>
 
-        {/* フッター（4タイプで高さを揃えるため常時表示） */}
+        {/* フッター（全タブで高さを揃えるため常時表示） */}
         <div
           className={`shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-t ${borderCol}`}
         >
