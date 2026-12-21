@@ -11,7 +11,7 @@ export interface LiveHistoryCardProps {
   onDelete?: (entry: LiveHistoryEntry) => void;
 }
 
-const CATEGORY_LABELS: Record<LiveCategory, string> = {
+const CATEGORY_LABEL: Record<LiveCategory, string> = {
   'live-gym': 'LIVE-GYM',
   showcase: 'Showcase',
   'bz-presents': "B'z presents",
@@ -57,6 +57,24 @@ function getCategoryAccent(category: LiveCategory, mode: AppMode, isDark: boolea
           ? 'bg-purple-500/20 text-purple-300 border-purple-400/30'
           : 'bg-purple-100 text-purple-800 border-purple-300',
         border: isDark ? 'border-purple-500/30' : 'border-purple-200',
+      };
+    case 'koshi-inaba':
+      return {
+        stubBg: isDark ? 'bg-rose-500/20' : 'bg-rose-100',
+        stubText: isDark ? 'text-rose-300' : 'text-rose-700',
+        badge: isDark
+          ? 'bg-rose-500/20 text-rose-300 border-rose-400/30'
+          : 'bg-rose-100 text-rose-800 border-rose-300',
+        border: isDark ? 'border-rose-500/30' : 'border-rose-200',
+      };
+    case 'tak-matsumoto':
+      return {
+        stubBg: isDark ? 'bg-amber-500/20' : 'bg-amber-100',
+        stubText: isDark ? 'text-amber-300' : 'text-amber-700',
+        badge: isDark
+          ? 'bg-amber-500/20 text-amber-300 border-amber-400/30'
+          : 'bg-amber-100 text-amber-800 border-amber-300',
+        border: isDark ? 'border-amber-500/30' : 'border-amber-200',
       };
     case 'other':
     default:
