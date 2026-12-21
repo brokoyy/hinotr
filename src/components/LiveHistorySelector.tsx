@@ -143,46 +143,50 @@ export function LiveHistorySelector({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[85vh] ${modalBg}`}
+        className={`w-full max-w-lg h-[82dvh] max-h-[760px] min-h-[520px] rounded-2xl border shadow-2xl overflow-hidden flex flex-col ${modalBg}`}
       >
         {/* ヘッダー */}
-        <div className={`flex items-center justify-between px-4 py-3 border-b ${borderCol}`}>
+        <div
+          className={`shrink-0 flex items-center justify-between px-4 py-3 border-b ${borderCol}`}
+        >
           <h2 className="text-sm sm:text-base font-bold">ツアー・イベントを追加</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="閉じる"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition cursor-pointer"
+            className="shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition cursor-pointer"
           >
             <X size={18} />
           </button>
         </div>
 
         {/* カテゴリータブ */}
-        <div className={`flex gap-1.5 px-4 py-3 overflow-x-auto border-b ${borderCol}`}>
-          {TABS.map((tab) => {
-            const isActive = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setActiveTab(tab.key)}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap transition cursor-pointer ${
-                  isActive
-                    ? accentTabActive
-                    : isDark
-                      ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+        <div className={`shrink-0 px-4 py-3 border-b ${borderCol}`}>
+          <div className="flex items-center gap-2 overflow-x-auto py-0.5">
+            {TABS.map((tab) => {
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`h-9 px-3.5 rounded-full text-xs font-bold leading-none border whitespace-nowrap shrink-0 inline-flex items-center justify-center transition cursor-pointer ${
+                    isActive
+                      ? accentTabActive
+                      : isDark
+                        ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 本体 */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4">
           {activeTab !== 'other' ? (
             <div className="space-y-2">
               {toursForActiveTab.map((tour) => {
@@ -291,35 +295,53 @@ export function LiveHistorySelector({
           )}
         </div>
 
-        {/* フッター（ツアー選択タブ用） */}
-        {activeTab !== 'other' && (
-          <div className={`flex items-center justify-between gap-3 px-4 py-3 border-t ${borderCol}`}>
-            <span className={`text-xs ${subText}`}>
-              選択中: <strong className="font-mono">{draftTourIds.length}</strong> 件
-            </span>
-            <div className="flex items-center gap-2">
+        {/* フッター（4タイプで高さを揃えるため常時表示） */}
+        <div
+          className={`shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-t ${borderCol}`}
+        >
+          {activeTab !== 'other' ? (
+            <>
+              <span className={`text-xs ${subText}`}>
+                選択中: <strong className="font-mono">{draftTourIds.length}</strong> 件
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className={`h-9 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 ${
+                    isDark
+                      ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveSelections}
+                  disabled={isSaving}
+                  className={`h-9 px-4 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 shrink-0 ${accentBtn}`}
+                >
+                  {isSaving ? '保存中...' : '保存する'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="w-full h-9 flex items-center justify-end">
               <button
                 type="button"
                 onClick={onClose}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                className={`h-9 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 ${
                   isDark
                     ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
                     : 'border-slate-300 text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                キャンセル
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveSelections}
-                disabled={isSaving}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 ${accentBtn}`}
-              >
-                {isSaving ? '保存中...' : '保存する'}
+                閉じる
               </button>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
