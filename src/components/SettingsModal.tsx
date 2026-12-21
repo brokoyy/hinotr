@@ -13,8 +13,12 @@ import {
   AlertCircle,
   Fingerprint,
   Copy,
+  Ticket,
+  Globe,
+  Lock,
 } from 'lucide-react';
 import type { Theme } from '../types/nostr';
+import type { LiveHistoryVisibility } from '../types/liveHistoryTypes';
 import {
   HINOTR_CLIENT_NAME,
   HINOTR_CREATOR_PUBKEY_HEX,
@@ -42,6 +46,13 @@ import {
   loadProfilePicturesSetting,
   saveProfilePicturesSetting,
 } from '../lib/avatarSettings';
+import {
+  DEFAULT_LIVE_HISTORY_SETTINGS,
+  loadLiveHistorySettings,
+  saveLiveHistorySettings,
+  loadMyLiveHistory,
+} from '../utils/liveHistoryStorage';
+import { publishPublicLiveHistory } from '../lib/liveHistoryNostr';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -71,6 +82,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
     loadProfilePicturesSetting()
   );
+  const [liveHistoryVisibility, setLiveHistoryVisibility] = useState<LiveHistoryVisibility>(
+    DEFAULT_LIVE_HISTORY_SETTINGS.visibility
+  );
+  const [isSyncingLiveHistory, setIsSyncingLiveHistory] = useState(false);
+  const [liveHistoryStatus, setLiveHistoryStatus] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
   const [confirmNsecLogout, setConfirmNsecLogout] = useState(false);
   const [showNsecValue, setShowNsecValue] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -122,6 +142,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (isOpen) {
       setLoadProfilePictures(loadProfilePicturesSetting());
       setRelayConfigs(loadStoredRelayConfigs());
+      setLiveHistoryVisibility(
+        auth?.pubkey
+          ? loadLiveHistorySettings(auth.pubkey).visibility
+          : DEFAULT_LIVE_HISTORY_SETTINGS.visibility
+      );
+      setLiveHistoryStatus(null);
       setRelayError(null);
       setRelayStatusMessage(null);
     } else {
@@ -138,8 +164,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNewRelayUrl('');
       setRelayError(null);
       setRelayStatusMessage(null);
+      setLiveHistoryStatus(null);
     }
-  }, [isOpen]);
+  }, [isOpen, auth?.pubkey]);
 
   const activePrivkeyHex =
     auth?.method === 'nsec' ? auth.privkeyHex : exportedNosskeyPrivkeyHex;
@@ -175,6 +202,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const next = !loadProfilePictures;
     setLoadProfilePictures(next);
     saveProfilePicturesSetting(next);
+  };
+
+  const handleChangeLiveHistoryVisibility = async (
+    nextVisibility: LiveHistoryVisibility
+  ) => {
+    if (!auth?.pubkey || isSyncingLiveHistory) return;
+
+    saveLiveHistorySettings(auth.pubkey, { visibility: nextVisibility });
+    setLiveHistoryVisibility(nextVisibility);
+    setLiveHistoryStatus(null);
+
+    if (nextVisibility === 'private') {
+      setLiveHistoryStatus({
+        ok: true,
+        text: '非公開に設定しました（アプリ上の公開表示を停止）。',
+      });
+      return;
+    }
+
+    setIsSyncingLiveHistory(true);
+    try {
+      const history = loadMyLiveHistory(auth.pubkey);
+      const signed = await publishPublicLiveHistory({
+        pubkey: auth.pubkey,
+        auth: auth ?? null,
+        history,
+      });
+      setLiveHistoryStatus({
+        ok: true,
+        text: `公開に設定し、Nostrリレーへ同期しました (${signed.id.slice(0, 10)}...)`,
+      });
+    } catch (e: any) {
+      console.error('MY LIVE-GYM HISTORY 公開同期エラー:', e);
+      setLiveHistoryStatus({
+        ok: false,
+        text:
+          e?.message ||
+          '公開設定は保存しましたが、Nostrリレーへの同期に失敗しました。',
+      });
+    } finally {
+      setIsSyncingLiveHistory(false);
+    }
   };
 
   // 既存アカウントのパスキー（Nosskey）作成（wrap mode）
@@ -604,6 +673,79 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* MY LIVE-GYM HISTORY 公開設定 */}
+        {auth?.pubkey && (
+          <div className="space-y-3">
+            <h3 className="font-semibold text-sm text-gray-500 dark:text-gray-400">
+              MY LIVE-GYM HISTORY
+            </h3>
+            <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold inline-flex items-center gap-1.5">
+                  <Ticket size={14} className="text-orange-500" />
+                  <span>公開設定</span>
+                </span>
+                {isSyncingLiveHistory && (
+                  <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                    同期中...
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isSyncingLiveHistory}
+                  onClick={() => handleChangeLiveHistoryVisibility('public')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                    liveHistoryVisibility === 'public'
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200'
+                  }`}
+                >
+                  <Globe size={13} />
+                  <span>公開</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSyncingLiveHistory}
+                  onClick={() => handleChangeLiveHistoryVisibility('private')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                    liveHistoryVisibility === 'private'
+                      ? 'bg-slate-800 dark:bg-slate-200 border-slate-800 dark:border-slate-200 text-white dark:text-slate-900'
+                      : 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200'
+                  }`}
+                >
+                  <Lock size={13} />
+                  <span>非公開</span>
+                </button>
+              </div>
+
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
+                初期設定は「非公開」です。非公開に変更するとアプリ上の公開表示は停止されますが、Nostrリレーに一度公開されたデータは完全に削除できない場合があります。
+              </p>
+
+              {liveHistoryStatus && (
+                <p
+                  className={`text-[11px] break-all flex items-start gap-1 ${
+                    liveHistoryStatus.ok
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-500'
+                  }`}
+                >
+                  {liveHistoryStatus.ok ? (
+                    <CheckCircle2 size={13} className="flex-shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle size={13} className="flex-shrink-0 mt-0.5" />
+                  )}
+                  <span>{liveHistoryStatus.text}</span>
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* パスキー（Nosskey）作成セクション */}
         {auth && (
