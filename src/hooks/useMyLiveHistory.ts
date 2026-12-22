@@ -19,7 +19,9 @@ import {
   normalizeCustomLiveName,
 } from '../utils/liveHistoryStorage';
 import {
+  fetchPrivateLiveHistory,
   fetchPublicLiveHistory,
+  publishPrivateLiveHistory,
   publishPublicLiveHistory,
 } from '../lib/liveHistoryNostr';
 
@@ -58,64 +60,81 @@ export function useMyLiveHistory({ pubkey, auth }: UseMyLiveHistoryOptions) {
     setSettings(localSettings);
     setSyncError(null);
 
-    // 端末が変わっても npub ごとに復元できるよう、リレーから取得
-    const loadFromRelay = async () => {
+    const restoreFromRelay = async () => {
       try {
-        const result = await fetchPublicLiveHistory(pubkey);
-        if (isCancelled || !result?.history) return;
-
         const isLocalEmpty =
           localHistory.tourIds.length === 0 &&
           localHistory.customLives.length === 0;
 
-        if (isLocalEmpty || localSettings.visibility === 'public') {
-          saveMyLiveHistory(pubkey, result.history);
-          setHistory(result.history);
-
-          if (localSettings.visibility !== 'public') {
-            const nextSettings: LiveHistorySettings = { visibility: 'public' };
-            saveLiveHistorySettings(pubkey, nextSettings);
-            setSettings(nextSettings);
+        if (localSettings.visibility === 'private') {
+          const privateRes = await fetchPrivateLiveHistory(pubkey, auth ?? null);
+          if (isCancelled) return;
+          if (privateRes?.history) {
+            saveMyLiveHistory(pubkey, privateRes.history);
+            setHistory(privateRes.history);
+            setLastSyncedAt(privateRes.createdAt);
+            return;
           }
 
-          if (result.createdAt) {
-            setLastSyncedAt(result.createdAt);
+          if (isLocalEmpty) {
+            const publicRes = await fetchPublicLiveHistory(pubkey);
+            if (isCancelled) return;
+            if (publicRes?.history) {
+              saveMyLiveHistory(pubkey, publicRes.history);
+              setHistory(publicRes.history);
+              setLastSyncedAt(publicRes.createdAt);
+            }
           }
+          return;
+        }
+
+        const publicRes = await fetchPublicLiveHistory(pubkey);
+        if (isCancelled) return;
+        if (publicRes?.history) {
+          saveMyLiveHistory(pubkey, publicRes.history);
+          setHistory(publicRes.history);
+          setLastSyncedAt(publicRes.createdAt);
         }
       } catch (err) {
         console.error('MY LIVE-GYM HISTORY リレー復元エラー:', err);
       }
     };
 
-    loadFromRelay();
+    restoreFromRelay();
 
     return () => {
       isCancelled = true;
     };
-  }, [pubkey]);
+  }, [pubkey, auth]);
 
-  const syncToNostrIfPublic = useCallback(
+  const syncToNostr = useCallback(
     async (
       nextHistory: MyLiveHistory,
       nextVisibility: LiveHistoryVisibility
     ) => {
-      if (!pubkey || nextVisibility !== 'public') {
-        return;
-      }
+      if (!pubkey) return;
 
       setIsSyncing(true);
       setSyncError(null);
       try {
-        await publishPublicLiveHistory({
-          pubkey,
-          auth: auth ?? null,
-          history: nextHistory,
-        });
+        if (nextVisibility === 'public') {
+          await publishPublicLiveHistory({
+            pubkey,
+            auth: auth ?? null,
+            history: nextHistory,
+          });
+        } else {
+          await publishPrivateLiveHistory({
+            pubkey,
+            auth: auth ?? null,
+            history: nextHistory,
+          });
+        }
         setLastSyncedAt(Math.floor(Date.now() / 1000));
       } catch (err: any) {
-        console.error('MY LIVE-GYM HISTORY 公開同期エラー:', err);
+        console.error('MY LIVE-GYM HISTORY 同期エラー:', err);
         setSyncError(
-          err?.message || 'Nostrリレーへの公開同期に失敗しました。'
+          err?.message || 'Nostrリレーへの同期に失敗しました。'
         );
       } finally {
         setIsSyncing(false);
@@ -136,9 +155,9 @@ export function useMyLiveHistory({ pubkey, auth }: UseMyLiveHistoryOptions) {
 
       saveMyLiveHistory(pubkey, normalized);
       setHistory(normalized);
-      await syncToNostrIfPublic(normalized, settings.visibility);
+      await syncToNostr(normalized, settings.visibility);
     },
-    [pubkey, settings.visibility, syncToNostrIfPublic]
+    [pubkey, settings.visibility, syncToNostr]
   );
 
   const updateTourSelections = useCallback(
@@ -222,12 +241,9 @@ export function useMyLiveHistory({ pubkey, auth }: UseMyLiveHistoryOptions) {
       saveLiveHistorySettings(pubkey, nextSettings);
       setSettings(nextSettings);
       setSyncError(null);
-
-      if (visibility === 'public') {
-        await syncToNostrIfPublic(history, 'public');
-      }
+      await syncToNostr(history, visibility);
     },
-    [pubkey, history, syncToNostrIfPublic]
+    [pubkey, history, syncToNostr]
   );
 
   const entries = useMemo(() => buildLiveHistoryEntries(history), [history]);
@@ -264,6 +280,6 @@ export function useMyLiveHistory({ pubkey, auth }: UseMyLiveHistoryOptions) {
     addCustomLive,
     removeCustomLive,
     setVisibility,
-    resyncPublicHistory: () => syncToNostrIfPublic(history, settings.visibility),
+    resyncPublicHistory: () => syncToNostr(history, settings.visibility),
   };
 }
