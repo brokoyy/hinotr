@@ -41,7 +41,9 @@ export function extractXPostInfo(rawUrl: string): XPostInfo | null {
       return null;
     }
 
-    const match = parsed.pathname.match(/\/(?:[^/]+\/)?(?:status|statuses|i\/web\/status)\/(\d+)/i);
+    const match = parsed.pathname.match(
+      /\/(?:[^/]+\/)?(?:status|statuses|i\/web\/status)\/(\d+)/i
+    );
     if (!match?.[1]) return null;
 
     return { id: match[1], url: cleaned };
@@ -62,20 +64,28 @@ function loadTwitterWidgets(): Promise<void> {
     const existing = document.querySelector<HTMLScriptElement>(
       'script[src="https://platform.twitter.com/widgets.js"]'
     );
-    if (existing) {
+
+    const onReady = () => {
       if (window.twttr?.widgets?.createTweet) {
         resolve();
-        return;
+      } else {
+        twitterWidgetsPromise = null;
+        reject(new Error('twttr.widgets.createTweet unavailable'));
       }
-      existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener(
-        'error',
-        () => {
-          twitterWidgetsPromise = null;
-          reject(new Error('Failed to load X widgets.js'));
-        },
-        { once: true }
-      );
+    };
+
+    const onError = () => {
+      twitterWidgetsPromise = null;
+      reject(new Error('Failed to load X widgets.js'));
+    };
+
+    if (existing) {
+      existing.addEventListener('load', onReady, { once: true });
+      existing.addEventListener('error', onError, { once: true });
+      // すでに読み込み済みでイベントが発火しないケースの保険
+      window.setTimeout(() => {
+        if (window.twttr?.widgets?.createTweet) resolve();
+      }, 300);
       return;
     }
 
@@ -83,11 +93,8 @@ function loadTwitterWidgets(): Promise<void> {
     script.src = 'https://platform.twitter.com/widgets.js';
     script.async = true;
     script.charset = 'utf-8';
-    script.onload = () => resolve();
-    script.onerror = () => {
-      twitterWidgetsPromise = null;
-      reject(new Error('Failed to load X widgets.js'));
-    };
+    script.onload = onReady;
+    script.onerror = onError;
     document.head.appendChild(script);
   });
 
@@ -125,14 +132,19 @@ export function XEmbedCard({ info }: { info: XPostInfo }) {
     setStatus('loading');
 
     const timeoutId = window.setTimeout(() => {
-      if (!cancelled && container.childElementCount === 0) {
+      if (cancelled) return;
+      const hasIframeOrTweet =
+        container.querySelector('iframe, .twitter-tweet') !== null;
+      if (!hasIframeOrTweet) {
         setStatus('fallback');
       }
-    }, 8000);
+    }, 4500);
 
     loadTwitterWidgets()
       .then(() => {
-        if (cancelled || !window.twttr?.widgets?.createTweet) return undefined;
+        if (cancelled || !window.twttr?.widgets?.createTweet) {
+          return undefined;
+        }
         return window.twttr.widgets.createTweet(info.id, container, {
           theme: isDark ? 'dark' : 'light',
           lang: 'ja',
@@ -143,15 +155,16 @@ export function XEmbedCard({ info }: { info: XPostInfo }) {
       .then((el) => {
         if (cancelled) return;
         window.clearTimeout(timeoutId);
-        if (el) {
+        if (el && container.querySelector('iframe, .twitter-tweet')) {
           setStatus('ready');
         } else {
           setStatus('fallback');
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
         window.clearTimeout(timeoutId);
+        console.debug('XEmbedCard fallback:', err);
         setStatus('fallback');
       });
 
