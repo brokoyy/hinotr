@@ -26,7 +26,7 @@ const INLINE_EVENT_BEACON_REGEX =
   /((?:nostr:)?(?:nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 
-const HINOTR_BANNER_SRC = '/Hinotr_banner_1200x630.png';
+const HINOTR_BANNER_SRC = '/hinotr_banner_1200x630.png';
 
 function extractSfxSongNaddr(text: string | undefined): string | null {
   if (!text) return null;
