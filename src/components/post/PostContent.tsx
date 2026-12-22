@@ -15,6 +15,8 @@ import {
 } from './SfxSongCard';
 import { ImageLightboxModal } from '../ImageLightboxModal';
 
+const MAX_QUOTE_DEPTH = 3;
+
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
 const INLINE_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 const VIDEO_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:mp4|webm|mov)(?:\?[^\s]*)?$/i;
@@ -188,10 +190,23 @@ function YouTubeLinkCard({ info }: { info: YouTubeInfo }) {
   );
 }
 
+function QuoteEllipsis({ keyId }: { keyId: string }) {
+  return (
+    <span
+      key={keyId}
+      className="inline-block my-1 px-2 py-0.5 rounded bg-slate-800/70 text-xs text-slate-400 select-none"
+      title="引用は3回まで表示されます"
+    >
+      …
+    </span>
+  );
+}
+
 interface PostContentProps {
   content: string;
   tags: string[][];
   isMain?: boolean;
+  quoteDepth?: number;
   clampThreshold?: {
     chars?: number;
     lines?: number;
@@ -206,6 +221,7 @@ export function PostContent({
   content,
   tags,
   isMain = false,
+  quoteDepth = 0,
   clampThreshold,
   onSelectHashtag,
   onOpenThread,
@@ -349,15 +365,20 @@ export function PostContent({
         }
       }
 
-      nodes.push(
-        <EmbeddedNoteCard
-          key={`${keyPrefix}-card-${startIndex}`}
-          beacon={beacon}
-          onOpenThread={onOpenThread}
-          onSelectHashtag={onSelectHashtag}
-          onSelectUser={onSelectUser}
-        />
-      );
+      if (quoteDepth >= MAX_QUOTE_DEPTH) {
+        nodes.push(<QuoteEllipsis keyId={`${keyPrefix}-card-${startIndex}`} />);
+      } else {
+        nodes.push(
+          <EmbeddedNoteCard
+            key={`${keyPrefix}-card-${startIndex}`}
+            beacon={beacon}
+            quoteDepth={quoteDepth + 1}
+            onOpenThread={onOpenThread}
+            onSelectHashtag={onSelectHashtag}
+            onSelectUser={onSelectUser}
+          />
+        );
+      }
 
       lastIndex = startIndex + beacon.length;
     }
@@ -388,10 +409,14 @@ export function PostContent({
     }
 
     if (STANDALONE_EVENT_BEACON_REGEX.test(trimmed)) {
+      if (quoteDepth >= MAX_QUOTE_DEPTH) {
+        return <QuoteEllipsis keyId={`beacon-${lineIndex}`} />;
+      }
       return (
         <EmbeddedNoteCard
           key={`beacon-${lineIndex}`}
           beacon={trimmed}
+          quoteDepth={quoteDepth + 1}
           onOpenThread={onOpenThread}
           onSelectHashtag={onSelectHashtag}
           onSelectUser={onSelectUser}
