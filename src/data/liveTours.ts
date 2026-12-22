@@ -291,12 +291,28 @@ export const LIVE_TOURS: LiveTour[] = [
     sortOrder: 199200,
   },
   {
+    id: 'livegym-1991-in-the-life',
+    year: 1991,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM '91-'92 \"IN THE LIFE\"",
+    shortName: 'IN THE LIFE',
+    sortOrder: 199101,
+  },
+  {
     id: 'livegym-1991-pleasure',
     year: 1991,
     category: 'live-gym',
     name: "B'z LIVE-GYM \"Pleasure '91\"",
     shortName: "Pleasure '91",
     sortOrder: 199100,
+  },
+  {
+    id: 'livegym-1990-risky',
+    year: 1990,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM '90-'91 \"RISKY\"",
+    shortName: 'RISKY',
+    sortOrder: 199001,
   },
   {
     id: 'livegym-1990-break-through',
@@ -429,6 +445,14 @@ export const LIVE_TOURS: LiveTour[] = [
     sortOrder: 200702,
   },
   {
+    id: 'showcase-2006-live-in-namba',
+    year: 2006,
+    category: 'showcase',
+    name: "B'z Live in なんば",
+    shortName: 'Live in なんば',
+    sortOrder: 200601,
+  },
+  {
     id: 'showcase-2006-yokosuka-monster',
     year: 2006,
     category: 'showcase',
@@ -459,6 +483,22 @@ export const LIVE_TOURS: LiveTour[] = [
     name: "B'z SHOWCASE \"コブシヲニギレ\"",
     shortName: 'コブシヲニギレ',
     sortOrder: 200100,
+  },
+  {
+    id: 'showcase-1999-brotherhood-bzepp',
+    year: 1999,
+    category: 'showcase',
+    name: "B'z LIVE-GYM '99 Brotherhood SHOWCASE -B’Zepp-",
+    shortName: "B’Zepp",
+    sortOrder: 199900,
+  },
+  {
+    id: 'showcase-1997-go-go-heaven',
+    year: 1997,
+    category: 'showcase',
+    name: "B'z SHOWCASE \"GO! GO! HEAVEN\"",
+    shortName: 'GO! GO! HEAVEN',
+    sortOrder: 199700,
   },
 
   // B'z presents
@@ -493,6 +533,14 @@ export const LIVE_TOURS: LiveTour[] = [
     name: "B'z presents LIVE FRIENDS",
     shortName: 'LIVE FRIENDS',
     sortOrder: 202101,
+  },
+  {
+    id: 'bz-presents-2018-pleasure-in-hawaii',
+    year: 2018,
+    category: 'bz-presents',
+    name: "B'z PARTY Presents B'z Pleasure in Hawaii",
+    shortName: 'Pleasure in Hawaii',
+    sortOrder: 201800,
   },
 
   // Koshi Inaba（稲葉ソロ / INABA/SALAS）
