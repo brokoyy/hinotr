@@ -83,12 +83,28 @@ export const LIVE_TOURS: LiveTour[] = [
     sortOrder: 201300,
   },
   {
+    id: 'livegym-2012-into-free',
+    year: 2012,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM 2012 -Into Free-",
+    shortName: 'Into Free',
+    sortOrder: 201200,
+  },
+  {
     id: 'livegym-2011-cmon',
     year: 2011,
     category: 'live-gym',
     name: "B'z LIVE-GYM 2011 -C'mon-",
     shortName: "C'mon",
-    sortOrder: 201100,
+    sortOrder: 201102,
+  },
+  {
+    id: 'livegym-2011-long-time-no-see',
+    year: 2011,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM 2011-long time no see-",
+    shortName: 'long time no see',
+    sortOrder: 201101,
   },
   {
     id: 'livegym-2010-aint-no-magic',
@@ -136,6 +152,14 @@ export const LIVE_TOURS: LiveTour[] = [
     category: 'live-gym',
     name: "B'z LIVE-GYM The Final Pleasure \"IT'S SHOWTIME!!\"",
     shortName: "IT'S SHOWTIME!!",
+    sortOrder: 200303,
+  },
+  {
+    id: 'livegym-2003-banzai-in-north-america',
+    year: 2003,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM 2003\"BANZAI IN NORTH AMERICA\"",
+    shortName: 'BANZAI IN NORTH AMERICA',
     sortOrder: 200302,
   },
   {
@@ -147,12 +171,36 @@ export const LIVE_TOURS: LiveTour[] = [
     sortOrder: 200301,
   },
   {
+    id: 'livegym-2002-rock-n-california-roll',
+    year: 2002,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM 2002\"Rock n' California Roll\"",
+    shortName: "Rock n' California Roll",
+    sortOrder: 200201,
+  },
+  {
     id: 'livegym-2002-green',
     year: 2002,
     category: 'live-gym',
     name: "B'z LIVE-GYM 2002 \"GREEN ～GO★FIGHT★WIN～\"",
     shortName: 'GREEN',
     sortOrder: 200200,
+  },
+  {
+    id: 'livegym-2001-in-hong-kong',
+    year: 2001,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM in Hong Kong 2001",
+    shortName: 'in Hong Kong 2001',
+    sortOrder: 200102,
+  },
+  {
+    id: 'livegym-2001-in-taipei',
+    year: 2001,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM in Taipei 2001",
+    shortName: 'in Taipei 2001',
+    sortOrder: 200101,
   },
   {
     id: 'livegym-2001-eleven',
@@ -259,6 +307,14 @@ export const LIVE_TOURS: LiveTour[] = [
     sortOrder: 199000,
   },
   {
+    id: 'livegym-1989-off-the-lock-001',
+    year: 1989,
+    category: 'live-gym',
+    name: "B'z LIVE-GYM #001 \"OFF THE LOCK\"",
+    shortName: '#001 OFF THE LOCK',
+    sortOrder: 198901,
+  },
+  {
     id: 'livegym-1989-off-the-lock',
     year: 1989,
     category: 'live-gym',
@@ -283,6 +339,22 @@ export const LIVE_TOURS: LiveTour[] = [
     name: "B'z SHOWCASE 2020 -5 ERAS 8820- Day1～5",
     shortName: '5 ERAS 8820',
     sortOrder: 202000,
+  },
+  {
+    id: 'showcase-2019-makaitensho',
+    year: 2019,
+    category: 'showcase',
+    name: "B'z SHOWCASE 2019 -魔界転翔-",
+    shortName: '魔界転翔',
+    sortOrder: 201900,
+  },
+  {
+    id: 'showcase-2018-the-wall-of-rock',
+    year: 2018,
+    category: 'showcase',
+    name: "B'z SHOWCASE 2018-The Wall Of Rock-",
+    shortName: 'The Wall Of Rock',
+    sortOrder: 201800,
   },
   {
     id: 'showcase-2017-hissatsu-hiyoko',
@@ -317,12 +389,28 @@ export const LIVE_TOURS: LiveTour[] = [
     sortOrder: 201502,
   },
   {
+    id: 'showcase-2013-pleasure75',
+    year: 2013,
+    category: 'showcase',
+    name: "B'z SHOWCASE 2013 -Pleasure75-",
+    shortName: 'Pleasure75',
+    sortOrder: 201300,
+  },
+  {
     id: 'showcase-2009-in-your-town',
     year: 2009,
     category: 'showcase',
     name: "B'z SHOWCASE 2009 -B'z In Your Town-",
     shortName: "B'z In Your Town 2009",
     sortOrder: 200900,
+  },
+  {
+    id: 'showcase-2008-kiyotake-action',
+    year: 2008,
+    category: 'showcase',
+    name: "B'z SHOWCASE 2008 \"清武ACTION\"",
+    shortName: '清武ACTION',
+    sortOrder: 200800,
   },
   {
     id: 'showcase-2007-19',
@@ -341,12 +429,36 @@ export const LIVE_TOURS: LiveTour[] = [
     sortOrder: 200702,
   },
   {
+    id: 'showcase-2006-yokosuka-monster',
+    year: 2006,
+    category: 'showcase',
+    name: "B'z SHOWCASE 2006\"横須賀MONSTER\"",
+    shortName: '横須賀MONSTER',
+    sortOrder: 200600,
+  },
+  {
+    id: 'showcase-2005-abashiri-bangaihen',
+    year: 2005,
+    category: 'showcase',
+    name: "B'z SHOWCASE 2005 \"網走番外編\"",
+    shortName: '網走番外編',
+    sortOrder: 200500,
+  },
+  {
     id: 'showcase-2002-sizuoka',
     year: 2002,
     category: 'showcase',
     name: "B'z SHOWCASE 2002 \"SAPPORO DEVIL\"",
     shortName: 'SAPPORO DEVIL',
     sortOrder: 200201,
+  },
+  {
+    id: 'showcase-2001-kobushi-wo-nigire',
+    year: 2001,
+    category: 'showcase',
+    name: "B'z SHOWCASE \"コブシヲニギレ\"",
+    shortName: 'コブシヲニギレ',
+    sortOrder: 200100,
   },
 
   // B'z presents
@@ -384,7 +496,7 @@ export const LIVE_TOURS: LiveTour[] = [
   },
 
   // Koshi Inaba（稲葉ソロ / INABA/SALAS）
-    {
+  {
     id: 'koshi-inaba-2027-en-dome',
     year: 2027,
     category: 'koshi-inaba',
@@ -392,7 +504,7 @@ export const LIVE_TOURS: LiveTour[] = [
     shortName: 'en-DOME',
     sortOrder: 202701,
   },
-    {
+  {
     id: 'koshi-inaba-2026-env',
     year: 2026,
     category: 'koshi-inaba',
@@ -474,7 +586,7 @@ export const LIVE_TOURS: LiveTour[] = [
   },
 
   // Tak Matsumoto（松本ソロ / TMG）
-    {
+  {
     id: 'tak-matsumoto-2026-tmg-sayonara',
     year: 2026,
     category: 'tak-matsumoto',
