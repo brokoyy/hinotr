@@ -18,7 +18,10 @@ import {
   getFirstLiveEntry,
   normalizeCustomLiveName,
 } from '../utils/liveHistoryStorage';
-import { publishPublicLiveHistory } from '../lib/liveHistoryNostr';
+import {
+  fetchPublicLiveHistory,
+  publishPublicLiveHistory,
+} from '../lib/liveHistoryNostr';
 
 export interface UseMyLiveHistoryOptions {
   pubkey: string | null | undefined;
@@ -40,6 +43,8 @@ export function useMyLiveHistory({ pubkey, auth }: UseMyLiveHistoryOptions) {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   useEffect(() => {
+    let isCancelled = false;
+
     if (!pubkey) {
       setHistory(DEFAULT_LIVE_HISTORY);
       setSettings(DEFAULT_LIVE_HISTORY_SETTINGS);
@@ -47,9 +52,46 @@ export function useMyLiveHistory({ pubkey, auth }: UseMyLiveHistoryOptions) {
       return;
     }
 
-    setHistory(loadMyLiveHistory(pubkey));
-    setSettings(loadLiveHistorySettings(pubkey));
+    const localHistory = loadMyLiveHistory(pubkey);
+    const localSettings = loadLiveHistorySettings(pubkey);
+    setHistory(localHistory);
+    setSettings(localSettings);
     setSyncError(null);
+
+    // 端末が変わっても npub ごとに復元できるよう、リレーから取得
+    const loadFromRelay = async () => {
+      try {
+        const result = await fetchPublicLiveHistory(pubkey);
+        if (isCancelled || !result?.history) return;
+
+        const isLocalEmpty =
+          localHistory.tourIds.length === 0 &&
+          localHistory.customLives.length === 0;
+
+        if (isLocalEmpty || localSettings.visibility === 'public') {
+          saveMyLiveHistory(pubkey, result.history);
+          setHistory(result.history);
+
+          if (localSettings.visibility !== 'public') {
+            const nextSettings: LiveHistorySettings = { visibility: 'public' };
+            saveLiveHistorySettings(pubkey, nextSettings);
+            setSettings(nextSettings);
+          }
+
+          if (result.createdAt) {
+            setLastSyncedAt(result.createdAt);
+          }
+        }
+      } catch (err) {
+        console.error('MY LIVE-GYM HISTORY リレー復元エラー:', err);
+      }
+    };
+
+    loadFromRelay();
+
+    return () => {
+      isCancelled = true;
+    };
   }, [pubkey]);
 
   const syncToNostrIfPublic = useCallback(
