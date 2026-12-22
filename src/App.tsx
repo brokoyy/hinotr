@@ -6,14 +6,18 @@ import {
   loginWithNosskey,
   pool,
   getReadRelays,
+  getWriteRelays,
   DEFAULT_RELAYS,
   normalizeRelayUrl,
+  signNostrEvent,
+  buildClientTag,
   type StoredAuth,
 } from './lib/nostr';
 import { useNostrTimeline, getDefaultHinotoriDateString } from './hooks/useNostrTimeline';
 import { useNostrNotifications, type NotificationItem } from './hooks/useNostrNotifications';
 import { Header } from './components/Header';
 import { Timeline } from './components/Timeline';
+import { StarterPackCard } from './components/StarterPackCard';
 import { PostForm } from './components/PostForm';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -143,6 +147,12 @@ export default function App() {
   });
 
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadInitialAuth());
+  const [followingPubkeys, setFollowingPubkeys] = useState<string[]>([]);
+  const [contactTags, setContactTags] = useState<string[][]>([]);
+  const [contactContent, setContactContent] = useState<string>('');
+  const [isContactsLoaded, setIsContactsLoaded] = useState(false);
+  const [isEmptyTimelineSettled, setIsEmptyTimelineSettled] = useState(false);
+
   const [isPrivateKeyModalOpen, setIsPrivateKeyModalOpen] = useState(false);
   const [isCreateAccountModalOpen, setIsCreateAccountModalOpen] = useState(false);
   const [pendingProfileAfterAuth, setPendingProfileAfterAuth] = useState<string | null>(null);
@@ -254,6 +264,61 @@ export default function App() {
     }
   }, [theme]);
 
+  // 自分のフォローリスト（kind: 3）を取得
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!pubkey) {
+      setFollowingPubkeys([]);
+      setContactTags([]);
+      setContactContent('');
+      setIsContactsLoaded(true);
+      return;
+    }
+
+    setIsContactsLoaded(false);
+    const readRelays = Array.from(
+      new Set([...getReadRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+    );
+
+    pool
+      .querySync(readRelays, { kinds: [3], authors: [pubkey], limit: 5 } as any)
+      .then((events) => {
+        if (cancelled) return;
+        const latest = Array.isArray(events)
+          ? [...events].sort((a, b) => b.created_at - a.created_at)[0]
+          : null;
+
+        if (latest) {
+          const tags = Array.isArray(latest.tags) ? latest.tags : [];
+          const pTags = Array.from(
+            new Set(
+              tags
+                .filter((t) => t[0] === 'p' && typeof t[1] === 'string' && t[1])
+                .map((t) => t[1])
+            )
+          );
+          setFollowingPubkeys(pTags);
+          setContactTags(tags);
+          setContactContent(typeof latest.content === 'string' ? latest.content : '');
+        } else {
+          setFollowingPubkeys([]);
+          setContactTags([]);
+          setContactContent('');
+        }
+      })
+      .catch((err) => {
+        console.error('フォローリスト取得エラー:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsContactsLoaded(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pubkey]);
+
   useEffect(() => {
     const targetBech32 = extractBech32FromUrl();
     if (!targetBech32) return;
@@ -344,6 +409,67 @@ export default function App() {
     hinotoriFocusTimestamp
   );
   const { notifications, loading: notificationsLoading } = useNostrNotifications(pubkey);
+
+  // 空のタイムラインが一定時間続いたらスターターパックを表示する
+  useEffect(() => {
+    if (!pubkey || posts.length > 0) {
+      setIsEmptyTimelineSettled(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setIsEmptyTimelineSettled(true);
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+  }, [pubkey, posts.length, mode]);
+
+  const handleFollowManyUsers = useCallback(
+    async (targetPubkeys: string[]) => {
+      if (!pubkey || !auth) return;
+
+      const nextFollowing = Array.from(
+        new Set([...followingPubkeys, ...targetPubkeys.filter(Boolean)])
+      );
+      const existingPTags = new Set(
+        contactTags.filter((t) => t[0] === 'p' && t[1]).map((t) => t[1])
+      );
+      const nonPTags = contactTags.filter((t) => t[0] !== 'p');
+      const mergedPTags = Array.from(new Set([...existingPTags, ...nextFollowing])).map(
+        (pk) => ['p', pk]
+      );
+
+      const template = {
+        kind: 3,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [...nonPTags, ...mergedPTags, buildClientTag()],
+        content: contactContent,
+      };
+
+      const signed = await signNostrEvent(template, auth);
+      if (!signed) {
+        throw new Error('フォローリストの署名に失敗しました。');
+      }
+
+      const writeRelays = Array.from(
+        new Set([...getWriteRelays(), ...DEFAULT_RELAYS].map(normalizeRelayUrl).filter(Boolean))
+      );
+      await Promise.allSettled(pool.publish(writeRelays, signed as any));
+
+      setFollowingPubkeys(nextFollowing);
+      setContactTags(signed.tags);
+      loadNewPosts();
+      loadMoreHinotori?.();
+    },
+    [pubkey, auth, followingPubkeys, contactTags, contactContent, loadNewPosts, loadMoreHinotori]
+  );
+
+  const handleFollowUser = useCallback(
+    async (targetPubkey: string) => {
+      await handleFollowManyUsers([targetPubkey]);
+    },
+    [handleFollowManyUsers]
+  );
 
   const buildTimestampForDateAndClock = useCallback((dateStr: string) => {
     const [y, m, d] = dateStr.split('-').map(Number);
@@ -552,6 +678,9 @@ export default function App() {
 
   const handleLogout = () => {
     setAuth(null);
+    setFollowingPubkeys([]);
+    setContactTags([]);
+    setContactContent('');
     setLiveHistoryTargetPubkey(null);
     setOverlayStack([]);
     resetUrlToHome();
@@ -567,6 +696,13 @@ export default function App() {
       dark: 'bg-stone-950 text-orange-50',
     },
   }[mode][theme];
+
+  const shouldShowStarterPackOnEmpty =
+    Boolean(pubkey) &&
+    posts.length === 0 &&
+    !isHistoricalDateMode &&
+    isContactsLoaded &&
+    (followingPubkeys.length === 0 || isEmptyTimelineSettled);
 
   return (
     <div className={`min-h-screen overflow-x-clip ${themeClasses}`}>
@@ -610,9 +746,23 @@ export default function App() {
             />
           )}
 
-          {pubkey && posts.length === 0 && (
+          {pubkey && posts.length === 0 && !shouldShowStarterPackOnEmpty && (
             <div className="p-8 text-center text-xs opacity-70">
               タイムラインを読み込み中...
+            </div>
+          )}
+
+          {shouldShowStarterPackOnEmpty && (
+            <div className="p-4">
+              <StarterPackCard
+                myPubkey={pubkey}
+                followingPubkeys={followingPubkeys}
+                mode={mode}
+                isDark={theme === 'dark'}
+                onFollow={handleFollowUser}
+                onFollowMany={handleFollowManyUsers}
+                onOpenProfile={(targetPk) => openProfileOverlay(targetPk, null)}
+              />
             </div>
           )}
 
@@ -644,6 +794,9 @@ export default function App() {
               mode={mode}
               auth={auth}
               isDark={theme === 'dark'}
+              followingPubkeys={followingPubkeys}
+              onFollowUser={handleFollowUser}
+              onFollowManyUsers={handleFollowManyUsers}
             />
           )}
 
