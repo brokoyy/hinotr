@@ -12,6 +12,8 @@ import { DummyAvatar } from '../DummyAvatar';
 import { PostContent } from './PostContent';
 import { parseSfxSong, extractSfxSongTitleFromTags } from './SfxSongCard';
 
+const MAX_QUOTE_DEPTH = 3;
+
 interface EmbeddedProfile {
   name?: string;
   display_name?: string;
@@ -20,6 +22,7 @@ interface EmbeddedProfile {
 
 interface EmbeddedNoteCardProps {
   beacon: string;
+  quoteDepth?: number;
   onOpenThread?: (post: TimelinePost) => void;
   onSelectHashtag?: (tag: string) => void;
   onSelectUser?: (pubkey: string) => void;
@@ -45,6 +48,7 @@ function getAllCandidateRelays(extraRelays?: string[]): string[] {
 
 export function EmbeddedNoteCard({
   beacon,
+  quoteDepth = 1,
   onOpenThread,
   onSelectHashtag,
   onSelectUser,
@@ -52,7 +56,7 @@ export function EmbeddedNoteCard({
   const [targetEvent, setTargetEvent] = useState<NostrEvent | null>(null);
   const [mergedTags, setMergedTags] = useState<string[][]>([]);
   const [profile, setProfile] = useState<EmbeddedProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(quoteDepth <= MAX_QUOTE_DEPTH);
   const [attemptKey, setAttemptKey] = useState(0);
   const [loadProfilePictures, setLoadProfilePictures] = useState<boolean>(() =>
     loadProfilePicturesSetting()
@@ -126,12 +130,18 @@ export function EmbeddedNoteCard({
   };
 
   const retryFetch = useCallback(() => {
+    if (quoteDepth > MAX_QUOTE_DEPTH) return;
     setTargetEvent(null);
     setLoading(true);
     setAttemptKey((prev) => prev + 1);
-  }, []);
+  }, [quoteDepth]);
 
   useEffect(() => {
+    if (quoteDepth > MAX_QUOTE_DEPTH) {
+      setLoading(false);
+      return;
+    }
+
     let isMounted = true;
 
     const fetchTarget = async () => {
@@ -235,7 +245,19 @@ export function EmbeddedNoteCard({
     return () => {
       isMounted = false;
     };
-  }, [cleanBeacon, attemptKey]);
+  }, [cleanBeacon, attemptKey, quoteDepth]);
+
+  if (quoteDepth > MAX_QUOTE_DEPTH) {
+    return (
+      <span
+        onClick={(e) => e.stopPropagation()}
+        className="inline-block my-1 px-2 py-0.5 rounded bg-slate-800/70 text-xs text-slate-400 select-none"
+        title="引用は3回まで表示されます"
+      >
+        …
+      </span>
+    );
+  }
 
   if (loading) {
     return (
@@ -362,6 +384,7 @@ export function EmbeddedNoteCard({
         <PostContent
           content={displayContent}
           tags={mergedTags}
+          quoteDepth={quoteDepth}
           onSelectHashtag={onSelectHashtag}
           onOpenThread={onOpenThread}
           onSelectUser={onSelectUser}
