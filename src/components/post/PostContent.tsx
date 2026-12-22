@@ -13,6 +13,7 @@ import {
   SfxSongCard,
   type SfxSongData,
 } from './SfxSongCard';
+import { XEmbedCard, extractXPostInfo, type XPostInfo } from './XEmbedCard';
 import { ImageLightboxModal } from '../ImageLightboxModal';
 
 const IMAGE_URL_REGEX = /^https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?$/i;
@@ -132,6 +133,14 @@ function extractYouTubeInfo(rawUrl: string): YouTubeInfo | null {
 function findYouTubeInText(text: string): YouTubeInfo | null {
   for (const match of text.matchAll(ANY_URL_REGEX)) {
     const info = extractYouTubeInfo(match[0]);
+    if (info) return info;
+  }
+  return null;
+}
+
+function findXPostInText(text: string): XPostInfo | null {
+  for (const match of text.matchAll(ANY_URL_REGEX)) {
+    const info = extractXPostInfo(match[0]);
     if (info) return info;
   }
   return null;
@@ -418,6 +427,7 @@ export function PostContent({
 
     const ytFromLine = findYouTubeInText(trimmed);
     const hinotrFromLine = findHinotrUrlInText(trimmed);
+    const xFromLine = findXPostInText(trimmed);
 
     if (GENERAL_URL_REGEX.test(trimmed)) {
       if (hinotrFromLine) {
@@ -425,6 +435,9 @@ export function PostContent({
       }
       if (ytFromLine) {
         return <YouTubeLinkCard key={`yt-${lineIndex}`} info={ytFromLine} />;
+      }
+      if (xFromLine) {
+        return <XEmbedCard key={`x-${lineIndex}`} info={xFromLine} />;
       }
       return <LinkCard key={`url-${lineIndex}`} url={trimmed} />;
     }
@@ -449,6 +462,7 @@ export function PostContent({
           )}
           {hinotrFromLine && <HinotrLinkCard url={hinotrFromLine} />}
           {ytFromLine && <YouTubeLinkCard info={ytFromLine} />}
+          {xFromLine && <XEmbedCard info={xFromLine} />}
         </div>
       );
     }
@@ -476,6 +490,7 @@ export function PostContent({
           if (!trimmedPart) return null;
           const ytInPart = findYouTubeInText(part);
           const hinotrInPart = findHinotrUrlInText(part);
+          const xInPart = findXPostInText(part);
           const partEventNodes = renderTextWithEventCards(
             part,
             `inline-${lineIndex}-${partIndex}`
@@ -495,6 +510,7 @@ export function PostContent({
               )}
               {hinotrInPart && <HinotrLinkCard url={hinotrInPart} />}
               {ytInPart && <YouTubeLinkCard info={ytInPart} />}
+              {xInPart && <XEmbedCard info={xInPart} />}
             </div>
           );
         })}
