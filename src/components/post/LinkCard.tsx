@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { XEmbedCard, extractXPostInfo } from './XEmbedCard';
+
 interface OgpData {
   title?: string;
   description?: string;
@@ -14,6 +16,8 @@ export function LinkCard({ url }: LinkCardProps) {
   const [ogp, setOgp] = useState<OgpData | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const xPostInfo = extractXPostInfo(url);
+
   const getYouTubeInfo = (targetUrl: string) => {
     const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
     const match = targetUrl.match(regExp);
@@ -24,7 +28,7 @@ export function LinkCard({ url }: LinkCardProps) {
 
   useEffect(() => {
     let isMounted = true;
-    if (youtubeId) {
+    if (xPostInfo || youtubeId) {
       setLoading(false);
       return;
     }
@@ -44,7 +48,11 @@ export function LinkCard({ url }: LinkCardProps) {
     return () => {
       isMounted = false;
     };
-  }, [url, youtubeId]);
+  }, [url, xPostInfo, youtubeId]);
+
+  if (xPostInfo) {
+    return <XEmbedCard info={xPostInfo} />;
+  }
 
   if (youtubeId) {
     return (
