@@ -26,6 +26,8 @@ const INLINE_EVENT_BEACON_REGEX =
   /((?:nostr:)?(?:nevent1|note1|naddr1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)/gi;
 const ANY_IMAGE_REGEX = /(https?:\/\/[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)/gi;
 
+const HINOTR_BANNER_SRC = '/Hinotr_banner_1200x630.png';
+
 function extractSfxSongNaddr(text: string | undefined): string | null {
   if (!text) return null;
   const queryMatch = text.match(/[?&]song=(naddr1[0-9a-z]+)/i);
@@ -58,6 +60,8 @@ function findHinotrUrlInText(text: string): string | null {
 }
 
 function HinotrLinkCard({ url }: { url: string }) {
+  const [imgError, setImgError] = useState(false);
+
   return (
     <a
       href={url}
@@ -66,12 +70,19 @@ function HinotrLinkCard({ url }: { url: string }) {
       onClick={(e) => e.stopPropagation()}
       className="my-2 block rounded-xl overflow-hidden border border-slate-700/80 bg-slate-900/90 hover:border-blue-500/60 transition group max-w-md"
     >
-      <div className="w-full bg-slate-950 flex items-center justify-center py-6 px-4 border-b border-slate-800">
-        <img
-          src="/phantom.png"
-          alt="hinotr"
-          className="w-24 h-24 object-contain rounded-2xl group-hover:scale-105 transition-transform duration-200"
-        />
+      <div className="w-full aspect-[1200/630] bg-slate-950 overflow-hidden border-b border-slate-800">
+        {!imgError ? (
+          <img
+            src={HINOTR_BANNER_SRC}
+            alt="hinotr"
+            onError={() => setImgError(true)}
+            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+            hinotr
+          </div>
+        )}
       </div>
 
       <div className="px-3.5 py-2.5 space-y-1">
