@@ -18,7 +18,7 @@ export const DEFAULT_LIVE_HISTORY: MyLiveHistory = {
 };
 
 export const DEFAULT_LIVE_HISTORY_SETTINGS: LiveHistorySettings = {
-  visibility: 'public',
+  visibility: 'private',
 };
 
 export interface LiveHistoryEntry {
@@ -38,7 +38,7 @@ export function normalizeCustomLiveName(name: string): string {
 }
 
 function normalizeVisibility(value: unknown): LiveHistoryVisibility {
-  return value === 'private' ? 'private' : 'public';
+  return value === 'public' ? 'public' : 'private';
 }
 
 function sanitizeCustomLives(raw: unknown): CustomLive[] {
