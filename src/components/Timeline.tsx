@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { PostCard, type PostCardPost } from './PostCard';
+import { StarterPackCard } from './StarterPackCard';
 import { getDefaultHinotoriDateString } from '../hooks/useNostrTimeline';
 import type { AppMode, TimelinePost } from '../types/nostr';
 import type { StoredAuth } from '../lib/nostr';
@@ -40,6 +41,9 @@ interface TimelineProps {
   mode: AppMode;
   auth?: StoredAuth | null;
   isDark?: boolean;
+  followingPubkeys?: string[];
+  onFollowUser?: (pubkey: string) => Promise<void> | void;
+  onFollowManyUsers?: (pubkeys: string[]) => Promise<void> | void;
 }
 
 const TOP_THRESHOLD = 24;
@@ -155,6 +159,9 @@ export function Timeline({
   mode,
   auth,
   isDark = false,
+  followingPubkeys = [],
+  onFollowUser,
+  onFollowManyUsers,
 }: TimelineProps) {
   const [scrolledToTop, setScrolledToTop] = useState(true);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -181,7 +188,6 @@ export function Timeline({
     const activeDate = hinotoriDateRef.current;
     const isToday = !activeDate || activeDate === getDefaultHinotoriDateString();
 
-    // 今日以外の年月日指定中はスクロールでモードやタイムラインを書き換えない
     if (!isToday) {
       return;
     }
@@ -365,6 +371,11 @@ export function Timeline({
   const shouldShowNewPostsBanner =
     !hideNewPostsBanner && !scrolledToTop && pendingPosts.length > 0;
 
+  const shouldShowStarterPack =
+    !hideNewPostsBanner &&
+    posts.length === 0 &&
+    Boolean(onFollowUser);
+
   return (
     <div className="flex-1 relative">
       {shouldShowNewPostsBanner && (
@@ -397,37 +408,55 @@ export function Timeline({
           </div>
         )}
 
-        {posts.map((post, idx) => {
-          const itemKey = (post as any).timelineKey || post.id;
-          const visual = getTimelinePostVisualStyle(post, nowSec, isDark);
+        {shouldShowStarterPack ? (
+          <div className="p-4">
+            <StarterPackCard
+              myPubkey={auth?.pubkey ?? null}
+              followingPubkeys={followingPubkeys}
+              mode={mode}
+              isDark={isDark}
+              onFollow={onFollowUser!}
+              onFollowMany={onFollowManyUsers}
+              onOpenProfile={
+                onSelectUser
+                  ? (pubkey) => onSelectUser(pubkey, null)
+                  : undefined
+              }
+            />
+          </div>
+        ) : (
+          posts.map((post, idx) => {
+            const itemKey = (post as any).timelineKey || post.id;
+            const visual = getTimelinePostVisualStyle(post, nowSec, isDark);
 
-          return (
-            <div
-              key={itemKey}
-              ref={(node) => {
-                if (node) {
-                  postRefs.current.set(itemKey, node);
-                } else {
-                  postRefs.current.delete(itemKey);
-                }
-              }}
-              style={{
-                backgroundColor: visual.backgroundColor,
-              }}
-              className={visual.isGradientBand ? 'transition-colors duration-500' : undefined}
-            >
-              <PostCard
-                post={post as PostCardPost}
-                mode={mode}
-                auth={auth}
-                isFirstPost={idx === 0}
-                onOpenThread={onOpenThread}
-                onSelectHashtag={onSelectHashtag}
-                onSelectUser={onSelectUser}
-              />
-            </div>
-          );
-        })}
+            return (
+              <div
+                key={itemKey}
+                ref={(node) => {
+                  if (node) {
+                    postRefs.current.set(itemKey, node);
+                  } else {
+                    postRefs.current.delete(itemKey);
+                  }
+                }}
+                style={{
+                  backgroundColor: visual.backgroundColor,
+                }}
+                className={visual.isGradientBand ? 'transition-colors duration-500' : undefined}
+              >
+                <PostCard
+                  post={post as PostCardPost}
+                  mode={mode}
+                  auth={auth}
+                  isFirstPost={idx === 0}
+                  onOpenThread={onOpenThread}
+                  onSelectHashtag={onSelectHashtag}
+                  onSelectUser={onSelectUser}
+                />
+              </div>
+            );
+          })
+        )}
 
         {posts.length > 0 && handleLoadMoreClick && (
           <div className="py-6 px-4 border-t border-gray-200/60 dark:border-white/10 flex flex-col items-center justify-center gap-2">
