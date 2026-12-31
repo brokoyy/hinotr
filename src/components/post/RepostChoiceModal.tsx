@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Repeat2, Quote } from 'lucide-react';
 
 interface RepostChoiceModalProps {
@@ -15,18 +16,26 @@ export function RepostChoiceModal({
 }: RepostChoiceModalProps) {
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div
-      onClick={(e) => e.stopPropagation()}
-      className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+      style={{ zIndex: 9998 }}
+      className="fixed inset-0 bg-black/70 flex items-center justify-center p-4"
     >
-      <div className="bg-slate-900 border border-white/10 p-5 rounded-2xl w-full max-w-xs shadow-2xl text-white space-y-4">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border border-white/10 p-5 rounded-2xl w-full max-w-xs shadow-2xl text-white space-y-4"
+      >
         <h3 className="text-base font-bold text-center">リポストしますか？</h3>
 
         <div className="flex flex-col gap-2">
           <button
             type="button"
-            onClick={async () => {
+            onClick={async (e) => {
+              e.stopPropagation();
               onClose();
               await onDirectRepost();
             }}
@@ -38,7 +47,8 @@ export function RepostChoiceModal({
 
           <button
             type="button"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
               onClose();
               onQuoteRepost();
             }}
@@ -50,13 +60,17 @@ export function RepostChoiceModal({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
             className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-gray-300 transition"
           >
             キャンセル
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
