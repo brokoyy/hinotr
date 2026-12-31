@@ -324,7 +324,8 @@ export function PostComposerModal({
   return createPortal(
     <div
       onClick={(e) => e.stopPropagation()}
-      className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
+      style={{ zIndex: 9999 }}
+      className="fixed inset-0 bg-black/70 flex items-center justify-center p-4"
     >
       <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl w-full max-w-lg shadow-2xl text-white relative space-y-3">
         <h2 className="text-lg font-bold">
