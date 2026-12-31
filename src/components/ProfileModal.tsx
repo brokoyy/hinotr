@@ -2449,11 +2449,10 @@ export function ProfileModal({
         }}
         onQuoteRepost={() => {
           const target = repostTargetEvent;
+          if (!target) return;
+          setComposerTargetEvent(target);
+          setComposerMode('quote');
           setRepostTargetEvent(null);
-          if (target) {
-            setComposerTargetEvent(target);
-            setComposerMode('quote');
-          }
         }}
       />
 
