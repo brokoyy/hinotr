@@ -35,6 +35,7 @@ import {
   buildClientTag,
   type StoredAuth,
 } from '../lib/nostr';
+import { sanitizeMediaUrl } from '../lib/mediaUrl';
 import {
   loadProfilePicturesSetting,
   AVATAR_SETTINGS_CHANGED_EVENT,
@@ -210,8 +211,13 @@ function extractEmbedImageUrls(ev: NostrEvent): string[] {
   const imgRegex =
     /https?:\/\/[^\s<>()]+(?:\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s<>()]*)?|i\.imgur\.com\/[^\s<>()]+)/gi;
 
+  const pushSafe = (raw: string) => {
+    const safe = sanitizeMediaUrl(raw);
+    if (safe && !urls.includes(safe)) urls.push(safe);
+  };
+
   for (const m of (ev.content || '').matchAll(imgRegex)) {
-    if (m[0] && !urls.includes(m[0])) urls.push(m[0]);
+    if (m[0]) pushSafe(m[0]);
   }
 
   if (Array.isArray(ev.tags)) {
@@ -219,8 +225,7 @@ function extractEmbedImageUrls(ev: NostrEvent): string[] {
       if (t[0] === 'imeta') {
         for (const part of t.slice(1)) {
           if (part.startsWith('url ')) {
-            const u = part.slice(4).trim();
-            if (u && !urls.includes(u)) urls.push(u);
+            pushSafe(part.slice(4).trim());
           }
         }
       }
@@ -264,9 +269,10 @@ function buildEmbedHtml(
   const createdAtText = escapeHtml(formatEmbedDate(ev.created_at));
   const imageUrls = extractEmbedImageUrls(ev);
   const bodyHtml = formatEmbedContentHtml(ev, imageUrls);
+  const safeAvatarUrl = sanitizeMediaUrl(author?.picture);
 
-  const avatarHtml = author?.picture
-    ? `<img src="${escapeHtml(author.picture)}" alt="${displayName}" style="width:40px;height:40px;border-radius:9999px;object-fit:cover;flex-shrink:0;background:#334155;" />`
+  const avatarHtml = safeAvatarUrl
+    ? `<img src="${escapeHtml(safeAvatarUrl)}" alt="${displayName}" style="width:40px;height:40px;border-radius:9999px;object-fit:cover;flex-shrink:0;background:#334155;" />`
     : `<div style="width:40px;height:40px;border-radius:9999px;background:#0284c7;color:#ffffff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;">${displayName.slice(0, 1)}</div>`;
 
   const mediaHtml =
@@ -1261,6 +1267,8 @@ export function ProfileModal({
   const profileAuthor = toAuthorInfo(pubkey, metadata ?? undefined);
   const displayName = profileAuthor.name;
   const handle = profileAuthor.handle;
+  const safeBannerUrl = sanitizeMediaUrl(metadata?.banner);
+  const safeProfilePictureUrl = sanitizeMediaUrl(metadata?.picture);
 
   const mediaFeedItems = feedItems.filter((item) => eventHasImage(item.displayEvent));
   const visibleBookmarkItems = bookmarkItems.filter((item) =>
@@ -1647,6 +1655,7 @@ export function ProfileModal({
       ev.pubkey === pubkey
         ? profileAuthor
         : authorsMap[ev.pubkey] || toAuthorInfo(ev.pubkey);
+    const safeAuthorPicture = sanitizeMediaUrl(authorInfo.picture);
 
     const evReactions = reactionsByPost[ev.id] || [];
     const myReaction = myReactionsMap[ev.id];
@@ -1688,9 +1697,9 @@ export function ProfileModal({
         )}
 
         <div className="flex items-start gap-3 min-w-0">
-          {loadProfilePictures && authorInfo.picture ? (
+          {loadProfilePictures && safeAuthorPicture ? (
             <img
-              src={authorInfo.picture}
+              src={safeAuthorPicture}
               alt={authorInfo.name}
               onClick={(e) => {
                 if (!onSelectUser) return;
@@ -1832,7 +1841,7 @@ export function ProfileModal({
                     type="button"
                     onClick={() => {
                       if (isGuest) {
-                        promptGuestAction('Zap を送るにはログインまたは新規登録が必要です。');
+                        promptGuestAction('Zap を送るするにはログインまたは新規登録が必要です。');
                         return;
                       }
                       setZapTargetEvent(ev);
@@ -1972,9 +1981,9 @@ export function ProfileModal({
                 isDark ? 'bg-white/[0.04]' : 'bg-black/[0.04]'
               }`}
             >
-              {metadata?.banner && (
+              {safeBannerUrl && (
                 <img
-                  src={metadata.banner}
+                  src={safeBannerUrl}
                   alt="banner"
                   className="w-full h-full object-cover block"
                   onError={(e) => (e.currentTarget.style.display = 'none')}
@@ -1988,9 +1997,9 @@ export function ProfileModal({
               }`}
             >
               <div className="-mt-10 mb-3 flex items-end justify-between gap-2 flex-wrap">
-                {loadProfilePictures && metadata?.picture ? (
+                {loadProfilePictures && safeProfilePictureUrl ? (
                   <img
-                    src={metadata.picture}
+                    src={safeProfilePictureUrl}
                     alt={displayName}
                     className={`relative z-10 w-20 h-20 rounded-full object-cover flex-shrink-0 border-4 bg-slate-700 ${
                       isDark ? 'border-black' : 'border-white'
