@@ -3,6 +3,7 @@ import { nip19 } from 'nostr-tools';
 import { Play, ExternalLink } from 'lucide-react';
 import type { TimelinePost } from '../../types/nostr';
 import { pool, getReadRelays, DEFAULT_RELAYS, normalizeRelayUrl } from '../../lib/nostr';
+import { sanitizeMediaUrl } from '../../lib/mediaUrl';
 import { LinkCard } from './LinkCard';
 import { EmbeddedNoteCard } from './EmbeddedNoteCard';
 import { MentionText } from './MentionText';
@@ -425,14 +426,16 @@ export function PostContent({
     }
 
     if (IMAGE_URL_REGEX.test(trimmed)) {
+      const safeImgUrl = sanitizeMediaUrl(trimmed);
+      if (!safeImgUrl) return null;
       return (
         <img
           key={`img-${lineIndex}`}
-          src={trimmed}
+          src={safeImgUrl}
           alt="media"
           onClick={(e) => {
             e.stopPropagation();
-            setZoomedImageUrl(trimmed);
+            setZoomedImageUrl(safeImgUrl);
           }}
           className="my-2 rounded-lg max-h-96 max-w-full object-cover block cursor-zoom-in"
           onError={(e) => (e.currentTarget.style.display = 'none')}
@@ -441,10 +444,12 @@ export function PostContent({
     }
 
     if (VIDEO_URL_REGEX.test(trimmed)) {
+      const safeVidUrl = sanitizeMediaUrl(trimmed);
+      if (!safeVidUrl) return null;
       return (
         <video
           key={`vid-${lineIndex}`}
-          src={trimmed}
+          src={safeVidUrl}
           controls
           onClick={(e) => e.stopPropagation()}
           className="my-2 rounded-lg max-h-96 max-w-full w-full block"
@@ -495,14 +500,16 @@ export function PostContent({
           if (!part) return null;
           const trimmedPart = part.trim();
           if (IMAGE_URL_REGEX.test(trimmedPart)) {
+            const safeInlineImgUrl = sanitizeMediaUrl(trimmedPart);
+            if (!safeInlineImgUrl) return null;
             return (
               <img
                 key={`inline-img-${lineIndex}-${partIndex}`}
-                src={trimmedPart}
+                src={safeInlineImgUrl}
                 alt="media"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setZoomedImageUrl(trimmedPart);
+                  setZoomedImageUrl(safeInlineImgUrl);
                 }}
                 className="my-2 rounded-lg max-h-96 max-w-full object-cover block cursor-zoom-in"
                 onError={(e) => (e.currentTarget.style.display = 'none')}
