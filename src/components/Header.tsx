@@ -242,40 +242,38 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* 通知ボタン */}
+            {/* 通知ボタン（枠なし） */}
             <button
+              type="button"
               onClick={onOpenNotifications}
               aria-label="通知"
-              className={`p-1.5 text-sm rounded-xl transition border relative flex items-center justify-center ${
+              className={`p-1 text-sm transition relative flex items-center justify-center cursor-pointer hover:opacity-80 ${
                 hasUnread
                   ? isDark
-                    ? 'bg-orange-500/20 border-orange-500/50 text-orange-400 animate-pulse'
-                    : 'bg-orange-100 border-orange-300 text-orange-600 animate-pulse shadow-sm'
+                    ? 'text-orange-400 animate-pulse'
+                    : 'text-orange-600 animate-pulse'
                   : isDark
-                  ? 'bg-white/10 hover:bg-white/20 text-white border-white/10'
-                  : 'bg-gray-100 hover:bg-gray-200 text-gray-800 border-gray-200'
+                  ? 'text-white'
+                  : 'text-gray-800'
               }`}
               title="通知"
             >
               <img
                 src="/phantom.png"
                 alt=""
-                className="w-6 h-6 object-contain rounded-full pointer-events-none select-none"
+                className="w-7 h-7 object-contain rounded-full pointer-events-none select-none"
               />
               {hasUnread && (
-                <span className="absolute top-1 right-1 w-2 h-2 bg-orange-500 rounded-full animate-ping" />
+                <span className="absolute top-0.5 right-0.5 w-2 h-2 bg-orange-500 rounded-full animate-ping" />
               )}
             </button>
 
-            {/* ログイン後のプロフィール＆設定ボタン */}
+            {/* ログイン後のプロフィール＆設定ボタン（枠なし） */}
             {pubkey && (
               <button
+                type="button"
                 onClick={onOpenSettings}
-                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition border ${
-                  isDark
-                    ? 'bg-white/10 hover:bg-white/20 border-white/10'
-                    : 'bg-gray-100 hover:bg-gray-200 border-gray-200'
-                }`}
+                className="flex items-center gap-2 p-0.5 transition cursor-pointer hover:opacity-85"
                 title="設定"
               >
                 {loadProfilePictures && userProfile?.picture ? (
